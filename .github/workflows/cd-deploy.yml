@@ -1,0 +1,253 @@
+name: CD Container Build, Vulnerability Gate & Deploy (Frontend + Backend)
+
+on:
+  workflow_run:
+    workflows: ["CI & Security Pipeline"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target deployment environment"
+        required: true
+        default: "staging"
+        type: choice
+        options:
+          - staging
+          - production
+      target:
+        description: "Components to deploy"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - frontend
+          - backend
+
+permissions:
+  contents: read
+  packages: write
+  security-events: write
+
+env:
+  REGISTRY: ghcr.io
+  FRONTEND_IMAGE: ${{ github.repository }}
+  BACKEND_IMAGE: ${{ github.repository }}-backend
+
+jobs:
+  # ===========================================================================
+  # FRONTEND (Next.js App) - Container Build, Trivy Scan & Deploy
+  # ===========================================================================
+  build-and-scan-frontend:
+    name: Build & Scan Frontend Container
+    if: >-
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success') &&
+      (github.event.inputs.target == '' || github.event.inputs.target == 'all' || github.event.inputs.target == 'frontend')
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.meta.outputs.tags }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Frontend Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.FRONTEND_IMAGE }}
+          tags: |
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build frontend container image for security scanning
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          load: true
+          push: false
+          tags: ${{ env.REGISTRY }}/${{ env.FRONTEND_IMAGE }}:scan-${{ github.sha }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,scope=frontend,mode=max
+
+      - name: Trivy vulnerability scan on frontend image (CRITICAL/HIGH)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: "${{ env.REGISTRY }}/${{ env.FRONTEND_IMAGE }}:scan-${{ github.sha }}"
+          format: "sarif"
+          output: "trivy-frontend.sarif"
+          severity: "CRITICAL,HIGH"
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Upload Frontend Trivy SARIF report
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: "trivy-frontend.sarif"
+
+      - name: Push verified frontend image to GHCR
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=frontend
+
+  deploy-frontend:
+    name: Deploy Frontend (${{ github.event.inputs.environment || 'production' }})
+    needs: [build-and-scan-frontend]
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ github.event.inputs.environment || 'production' }}
+      url: ${{ vars.FRONTEND_HEALTHCHECK_URL || vars.DEPLOY_HEALTHCHECK_URL }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Deploy frontend container to Azure Web App
+        if: ${{ (secrets.AZURE_FRONTEND_PUBLISH_PROFILE != '' || secrets.AZURE_WEBAPP_PUBLISH_PROFILE != '') && (vars.AZURE_FRONTEND_WEBAPP_NAME != '' || vars.AZURE_WEBAPP_NAME != '') }}
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ vars.AZURE_FRONTEND_WEBAPP_NAME || vars.AZURE_WEBAPP_NAME }}
+          publish-profile: ${{ secrets.AZURE_FRONTEND_PUBLISH_PROFILE || secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+          images: ${{ needs.build-and-scan-frontend.outputs.image_tag }}
+
+      - name: Post-deploy frontend health & security smoke verification
+        if: ${{ (vars.FRONTEND_HEALTHCHECK_URL || vars.DEPLOY_HEALTHCHECK_URL) != '' }}
+        env:
+          CI_BASE_URL: ${{ vars.FRONTEND_HEALTHCHECK_URL || vars.DEPLOY_HEALTHCHECK_URL }}
+        run: node scripts/ci-smoke-security.mjs
+
+      - name: Frontend CD summary
+        run: |
+          echo "Frontend image ready: ${{ needs.build-and-scan-frontend.outputs.image_tag }}"
+
+  # ===========================================================================
+  # BACKEND (Express + Prisma Azure SQL API) - Container Build, Trivy Scan & Deploy
+  # ===========================================================================
+  build-and-scan-backend:
+    name: Build & Scan Backend Container
+    if: >-
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success') &&
+      (github.event.inputs.target == '' || github.event.inputs.target == 'all' || github.event.inputs.target == 'backend')
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.meta.outputs.tags }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Backend Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.BACKEND_IMAGE }}
+          tags: |
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build backend container image for security scanning
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          load: true
+          push: false
+          tags: ${{ env.REGISTRY }}/${{ env.BACKEND_IMAGE }}:scan-${{ github.sha }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,scope=backend,mode=max
+
+      - name: Trivy vulnerability scan on backend image (CRITICAL/HIGH)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: "${{ env.REGISTRY }}/${{ env.BACKEND_IMAGE }}:scan-${{ github.sha }}"
+          format: "sarif"
+          output: "trivy-backend.sarif"
+          severity: "CRITICAL,HIGH"
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Upload Backend Trivy SARIF report
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: "trivy-backend.sarif"
+
+      - name: Push verified backend image to GHCR
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=backend
+
+  deploy-backend:
+    name: Deploy Backend (${{ github.event.inputs.environment || 'production' }})
+    needs: [build-and-scan-backend]
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ github.event.inputs.environment || 'production' }}
+      url: ${{ vars.BACKEND_HEALTHCHECK_URL }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22 (for Azure SQL Prisma migration)
+        if: ${{ secrets.AZURE_SQL_DATABASE_URL != '' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Push Prisma schema to Azure SQL (when AZURE_SQL_DATABASE_URL is set)
+        if: ${{ secrets.AZURE_SQL_DATABASE_URL != '' }}
+        working-directory: backend
+        env:
+          DATABASE_URL: ${{ secrets.AZURE_SQL_DATABASE_URL }}
+        run: |
+          npm ci
+          npx prisma db push
+
+      - name: Deploy backend container to Azure Web App
+        if: ${{ secrets.AZURE_BACKEND_PUBLISH_PROFILE != '' && vars.AZURE_BACKEND_WEBAPP_NAME != '' }}
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ vars.AZURE_BACKEND_WEBAPP_NAME }}
+          publish-profile: ${{ secrets.AZURE_BACKEND_PUBLISH_PROFILE }}
+          images: ${{ needs.build-and-scan-backend.outputs.image_tag }}
+
+      - name: Post-deploy backend /api/health verification
+        if: ${{ vars.BACKEND_HEALTHCHECK_URL != '' }}
+        run: |
+          curl -sf "${{ vars.BACKEND_HEALTHCHECK_URL }}/api/health"
+
+      - name: Backend CD summary
+        run: |
+          echo "Backend image ready: ${{ needs.build-and-scan-backend.outputs.image_tag }}"

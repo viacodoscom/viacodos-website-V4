@@ -7,6 +7,11 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "typecheck": "tsc --noEmit",
+    "test:security": "tsx --test tests/security.test.ts",
+    "security:audit": "node scripts/security-audit.mjs",
+    "security:smoke": "node scripts/ci-smoke-security.mjs",
+    "ci:verify": "npm run typecheck && npm run test:security && npm run security:audit",
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",
     "db:studio": "prisma studio"

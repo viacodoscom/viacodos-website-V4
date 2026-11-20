@@ -1,0 +1,17 @@
+node_modules/
+.next/
+out/
+.git/
+.env
+.env.*
+!.env.example
+prisma/*.db
+prisma/*.db-*
+storage/uploads/*
+storage/cvs/*
+storage/interviews/*
+storage/signed-pdfs/*
+_generator/
+*.log
+*.tsbuildinfo
+

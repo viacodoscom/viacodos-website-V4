@@ -1,0 +1,273 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+
+import {
+  hashPassword,
+  verifyPassword,
+  signAdminToken,
+  verifyAdminToken,
+  signClientToken,
+  verifyClientToken,
+  signEngineerToken,
+  verifyEngineerToken,
+} from "../src/lib/auth";
+import {
+  encryptSensitive,
+  decryptSensitive,
+  generateTotpSecret,
+  verifyTotpCode,
+  checkRateLimit,
+  recordLoginFailure,
+  checkLoginLockout,
+  clearLoginFailures,
+  escapeHtml,
+  validateUploadFile,
+  validateAndScanUploadBuffer,
+} from "../src/lib/security";
+import { anonymizeTalentProfile, sanitizeRichHtml } from "../src/lib/sanitize";
+import { createPayHereCheckoutPayload, verifyPayHereNotifySignature } from "../src/lib/payments";
+
+test("Authentication: scrypt password hashing uses random salt and rejects bad passwords", () => {
+  const pw = "ViaCodos#Test2026!";
+  const h1 = hashPassword(pw);
+  const h2 = hashPassword(pw);
+
+  assert.notEqual(h1, h2, "Identical passwords must produce distinct salted hashes");
+  assert.match(h1, /^scrypt\$N=16384,r=8,p=1\$/);
+  assert.equal(verifyPassword(pw, h1), true);
+  assert.equal(verifyPassword("WrongPassword123", h1), false);
+});
+
+test("Authorization: Admin, Client, and Engineer JWTs reject cross-role replay", async () => {
+  const adminTok = await signAdminToken({
+    userId: "adm_1",
+    email: "admin@viacodos.com",
+    name: "Admin",
+    role: "SUPER_ADMIN",
+    kind: "admin",
+  });
+  const clientTok = await signClientToken({
+    clientId: "cli_1",
+    email: "client@acme.com",
+    name: "Client",
+    companyName: "Acme",
+    verificationStatus: "VERIFIED",
+    kind: "client",
+  });
+  const engTok = await signEngineerToken({
+    engineerId: "eng_1",
+    talentId: "tal_1",
+    profileCode: "VC-IT-102",
+    email: "eng@viacodos.com",
+    name: "Engineer",
+    roleTitle: "Senior Engineer",
+    kind: "engineer",
+  });
+
+  assert.equal((await verifyAdminToken(adminTok))?.userId, "adm_1");
+  assert.equal(await verifyClientToken(adminTok), null);
+  assert.equal(await verifyEngineerToken(adminTok), null);
+
+  assert.equal((await verifyClientToken(clientTok))?.clientId, "cli_1");
+  assert.equal(await verifyAdminToken(clientTok), null);
+  assert.equal(await verifyEngineerToken(clientTok), null);
+
+  assert.equal((await verifyEngineerToken(engTok))?.profileCode, "VC-IT-102");
+  assert.equal(await verifyAdminToken(engTok), null);
+  assert.equal(await verifyClientToken(engTok), null);
+});
+
+test("Cryptography: AES-256-GCM encryption preserves plaintext and detects tampering", () => {
+  const secret = "JBSWY3DPEHPK3PXP";
+  const sealed = encryptSensitive(secret);
+  assert.ok(sealed.startsWith("v1:"));
+  assert.equal(decryptSensitive(sealed), secret);
+
+  // Tamper final hex character of ciphertext
+  const tampered = sealed.slice(0, -1) + (sealed.endsWith("a") ? "b" : "a");
+  assert.equal(decryptSensitive(tampered), null);
+});
+
+test("MFA & Brute-Force Protection: TOTP rejects invalid tokens and login lockout triggers at 5 failures", () => {
+  const totpSecret = generateTotpSecret();
+  assert.match(totpSecret, /^[A-Z2-7]+$/);
+  assert.equal(verifyTotpCode(totpSecret, "000000-invalid"), false);
+
+  const key = `test-lockout-${crypto.randomUUID()}`;
+  for (let i = 0; i < 4; i++) {
+    const res = recordLoginFailure(key, 5);
+    assert.equal(res.locked, false);
+  }
+  const fifth = recordLoginFailure(key, 5);
+  assert.equal(fifth.locked, true);
+  assert.equal(checkLoginLockout(key).locked, true);
+
+  clearLoginFailures(key);
+  assert.equal(checkLoginLockout(key).locked, false);
+
+  const rlKey = `test-rl-${crypto.randomUUID()}`;
+  assert.equal(checkRateLimit(rlKey, 2, 10_000).allowed, true);
+  assert.equal(checkRateLimit(rlKey, 2, 10_000).allowed, true);
+  const blocked = checkRateLimit(rlKey, 2, 10_000);
+  assert.equal(blocked.allowed, false);
+  assert.ok(blocked.retryAfterSec >= 1);
+});
+
+test("XSS & Anonymization: HTML sanitizer strips scripts/handlers and talent anonymization hides names", () => {
+  const dirty = `<p onclick="alert(1)">Hello</p><script>steal()</script><iframe src="https://evil.test"></iframe><a href="javascript:alert(1)">Click</a>`;
+  const clean = sanitizeRichHtml(dirty);
+  assert.ok(!clean.includes("<script"));
+  assert.ok(!clean.includes("<iframe"));
+  assert.ok(!clean.includes("onclick="));
+  assert.ok(!clean.toLowerCase().includes("javascript:"));
+
+  assert.equal(escapeHtml(`<img src="x" onerror='y'>`), `&lt;img src=&quot;x&quot; onerror=&#39;y&#39;&gt;`);
+
+  const anon = anonymizeTalentProfile({
+    id: "tal_123",
+    profileCode: "VC-IT-103",
+    displayName: "Confidential Internal Name",
+    category: "IT_ENGINEERING",
+    domainSlug: "dotnet",
+    domainName: ".NET",
+    roleTitle: "Senior .NET Core Engineer",
+    summary: "Summary",
+    skillsJson: '["C#",".NET"]',
+    yearsExperience: 9,
+    projectsJson: "[]",
+    industriesJson: '["FinTech"]',
+    availability: "IMMEDIATE",
+    hourlyRateUsd: 45,
+    monthlyRateUsd: 5500,
+    vettingScoreJson: "{}",
+    vettingNotes: null,
+    isRealCandidate: true,
+    visibilityFlag: "PUBLIC",
+    placementStatus: "AVAILABLE",
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  } as never);
+  assert.equal(anon.displayName, null);
+  assert.equal(anon.profileCode, "VC-IT-103");
+});
+
+test("Upload Security: blocks traversal, double extensions, magic mismatch, PE binaries, EICAR, active PDFs", async () => {
+  assert.equal(validateUploadFile("../../etc/passwd.png", "image/png", 100, "media").ok, false);
+  assert.equal(validateUploadFile("shell.php.png", "image/png", 100, "media").ok, false);
+  assert.equal(validateUploadFile("xss.svg", "image/svg+xml", 100, "media").ok, false);
+
+  // Valid PNG magic bytes with clean payload passes
+  const pngMagic = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  ]);
+  const validPng = await validateAndScanUploadBuffer("logo.png", "image/png", pngMagic, "media");
+  assert.equal(validPng.ok, true);
+
+  // Polyglot PNG carrying <script> tag must be rejected
+  const polyglotPng = Buffer.concat([pngMagic, Buffer.from("<script>alert(1)</script>")]);
+  const blockedPoly = await validateAndScanUploadBuffer("evil.png", "image/png", polyglotPng, "media");
+  assert.equal(blockedPoly.ok, false);
+
+  // Fake PNG containing Windows MZ PE executable header
+  const fakePe = Buffer.from("MZ\x90\x00\x03\x00\x00\x00\x04\x00\x00\x00");
+  const blockedPe = await validateAndScanUploadBuffer("bad.png", "image/png", fakePe, "media");
+  assert.equal(blockedPe.ok, false);
+
+  // PDF containing /JavaScript action must be rejected; clean PDF allowed
+  const badPdf = Buffer.from("%PDF-1.7\n1 0 obj\n<< /JavaScript (app.alert(1)) >>\nendobj");
+  const blockedPdf = await validateAndScanUploadBuffer("cv.pdf", "application/pdf", badPdf, "cv");
+  assert.equal(blockedPdf.ok, false);
+
+  const goodPdf = Buffer.from("%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj");
+  const allowedPdf = await validateAndScanUploadBuffer("cv.pdf", "application/pdf", goodPdf, "cv");
+  assert.equal(allowedPdf.ok, true);
+
+  // EICAR test payload inside PDF must be rejected
+  const eicarPdf = Buffer.from(
+    "%PDF-1.7\nX5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+  );
+  const blockedEicar = await validateAndScanUploadBuffer("eicar.pdf", "application/pdf", eicarPdf, "cv");
+  assert.equal(blockedEicar.ok, false);
+});
+
+test("Payments Crypto: PayHere checkout hash and notify signature verification reject forged notifications", () => {
+  process.env.PAYHERE_MERCHANT_ID = "1220001";
+  process.env.PAYHERE_MERCHANT_SECRET = "test_secret_value";
+  process.env.PAYHERE_SANDBOX = "true";
+
+  const payload = createPayHereCheckoutPayload({
+    orderRef: "VC-TEST-001",
+    amountUsd: 2750,
+    itemTitle: "Test Retainer",
+    customerName: "Test Client",
+    customerEmail: "client@example.com",
+  });
+  assert.equal(payload.actionUrl, "https://sandbox.payhere.lk/pay/checkout");
+  assert.match(payload.fields.hash, /^[A-F0-9]{32}$/);
+
+  const hashedSecret = crypto.createHash("md5").update("test_secret_value").digest("hex").toUpperCase();
+  const validSig = crypto
+    .createHash("md5")
+    .update(`1220001VC-TEST-0012750.00USD2${hashedSecret}`)
+    .digest("hex")
+    .toUpperCase();
+
+  assert.equal(
+    verifyPayHereNotifySignature({
+      merchantId: "1220001",
+      orderId: "VC-TEST-001",
+      payhereAmount: "2750.00",
+      payhereCurrency: "USD",
+      statusCode: "2",
+      md5sig: validSig,
+    }),
+    true
+  );
+
+  // Tampered amount must fail signature check
+  assert.equal(
+    verifyPayHereNotifySignature({
+      merchantId: "1220001",
+      orderId: "VC-TEST-001",
+      payhereAmount: "1.00",
+      payhereCurrency: "USD",
+      statusCode: "2",
+      md5sig: validSig,
+    }),
+    false
+  );
+});
+
+test("API Authorization Policy: privileged admin, management, portal, and engineer routes enforce session guards", () => {
+  const apiRoot = path.resolve(process.cwd(), "src/app/api");
+  const protectedChecks: Array<{ relPath: string; requiredCall: string }> = [
+    { relPath: "admin/careers/route.ts", requiredCall: "getAdminSession" },
+    { relPath: "admin/talent/route.ts", requiredCall: "getAdminSession" },
+    { relPath: "admin/pipeline/route.ts", requiredCall: "getAdminSession" },
+    { relPath: "admin/legal/route.ts", requiredCall: "getAdminSession" },
+    { relPath: "admin/upload/route.ts", requiredCall: "getAdminSession" },
+    { relPath: "management/route.ts", requiredCall: "getAdminSession" },
+    { relPath: "portal/management/route.ts", requiredCall: "getClientSession" },
+    { relPath: "portal/contracts/route.ts", requiredCall: "getClientSession" },
+    { relPath: "portal/payments/route.ts", requiredCall: "getClientSession" },
+    { relPath: "portal/meetings/route.ts", requiredCall: "getClientSession" },
+    { relPath: "engineer/management/route.ts", requiredCall: "getEngineerSession" },
+    { relPath: "engineer/workspace/route.ts", requiredCall: "getEngineerSession" },
+    { relPath: "engineer/tasks/route.ts", requiredCall: "getEngineerSession" },
+    { relPath: "engineer/messages/route.ts", requiredCall: "getEngineerSession" },
+  ];
+
+  for (const item of protectedChecks) {
+    const filePath = path.join(apiRoot, item.relPath);
+    const src = fs.readFileSync(filePath, "utf8");
+    assert.ok(
+      src.includes(item.requiredCall),
+      `Expected ${item.relPath} to enforce ${item.requiredCall}`
+    );
+  }
+});
+
