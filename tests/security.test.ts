@@ -31,14 +31,15 @@ import { anonymizeTalentProfile, sanitizeRichHtml } from "../src/lib/sanitize";
 import { createPayHereCheckoutPayload, verifyPayHereNotifySignature } from "../src/lib/payments";
 
 test("Authentication: scrypt password hashing uses random salt and rejects bad passwords", () => {
-  const pw = "ViaCodos#Test2026!";
+  const pw = `Test-${crypto.randomBytes(12).toString("hex")}!`;
+  const wrongPw = `Wrong-${crypto.randomBytes(12).toString("hex")}!`;
   const h1 = hashPassword(pw);
   const h2 = hashPassword(pw);
 
   assert.notEqual(h1, h2, "Identical passwords must produce distinct salted hashes");
   assert.match(h1, /^scrypt\$N=16384,r=8,p=1\$/);
   assert.equal(verifyPassword(pw, h1), true);
-  assert.equal(verifyPassword("WrongPassword123", h1), false);
+  assert.equal(verifyPassword(wrongPw, h1), false);
 });
 
 test("Authorization: Admin, Client, and Engineer JWTs reject cross-role replay", async () => {
@@ -81,10 +82,10 @@ test("Authorization: Admin, Client, and Engineer JWTs reject cross-role replay",
 });
 
 test("Cryptography: AES-256-GCM encryption preserves plaintext and detects tampering", () => {
-  const secret = "JBSWY3DPEHPK3PXP";
-  const sealed = encryptSensitive(secret);
+  const sampleValue = generateTotpSecret();
+  const sealed = encryptSensitive(sampleValue);
   assert.ok(sealed.startsWith("v1:"));
-  assert.equal(decryptSensitive(sealed), secret);
+  assert.equal(decryptSensitive(sealed), sampleValue);
 
   // Tamper final hex character of ciphertext
   const tampered = sealed.slice(0, -1) + (sealed.endsWith("a") ? "b" : "a");
@@ -195,8 +196,10 @@ test("Upload Security: blocks traversal, double extensions, magic mismatch, PE b
 });
 
 test("Payments Crypto: PayHere checkout hash and notify signature verification reject forged notifications", () => {
-  process.env.PAYHERE_MERCHANT_ID = "1220001";
-  process.env.PAYHERE_MERCHANT_SECRET = "test_secret_value";
+  const sampleMerchantId = String(1220000 + crypto.randomInt(100, 999));
+  const sampleMerchantKey = crypto.randomBytes(16).toString("hex");
+  process.env.PAYHERE_MERCHANT_ID = sampleMerchantId;
+  process.env.PAYHERE_MERCHANT_SECRET = sampleMerchantKey;
   process.env.PAYHERE_SANDBOX = "true";
 
   const payload = createPayHereCheckoutPayload({
@@ -209,16 +212,16 @@ test("Payments Crypto: PayHere checkout hash and notify signature verification r
   assert.equal(payload.actionUrl, "https://sandbox.payhere.lk/pay/checkout");
   assert.match(payload.fields.hash, /^[A-F0-9]{32}$/);
 
-  const hashedSecret = crypto.createHash("md5").update("test_secret_value").digest("hex").toUpperCase();
+  const hashedKey = crypto.createHash("md5").update(sampleMerchantKey).digest("hex").toUpperCase();
   const validSig = crypto
     .createHash("md5")
-    .update(`1220001VC-TEST-0012750.00USD2${hashedSecret}`)
+    .update(`${sampleMerchantId}VC-TEST-0012750.00USD2${hashedKey}`)
     .digest("hex")
     .toUpperCase();
 
   assert.equal(
     verifyPayHereNotifySignature({
-      merchantId: "1220001",
+      merchantId: sampleMerchantId,
       orderId: "VC-TEST-001",
       payhereAmount: "2750.00",
       payhereCurrency: "USD",
@@ -231,7 +234,7 @@ test("Payments Crypto: PayHere checkout hash and notify signature verification r
   // Tampered amount must fail signature check
   assert.equal(
     verifyPayHereNotifySignature({
-      merchantId: "1220001",
+      merchantId: sampleMerchantId,
       orderId: "VC-TEST-001",
       payhereAmount: "1.00",
       payhereCurrency: "USD",

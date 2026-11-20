@@ -55,10 +55,14 @@ try {
   warnings.push("git ls-files skipped (not a git repository or git unavailable).");
 }
 
-// 3. Static SAST checks across src/ and backend/src/
+// 3. Static SAST checks across src/, backend/src/, workflows/, and tests/
 const sourceFiles = [
   ...walkFiles(path.join(ROOT, "src"), [".ts", ".tsx", ".js", ".mjs"]),
   ...walkFiles(path.join(ROOT, "backend", "src"), [".ts", ".tsx", ".js", ".mjs"]),
+];
+const configAndTestFiles = [
+  ...walkFiles(path.join(ROOT, ".github", "workflows"), [".yml", ".yaml"]),
+  ...walkFiles(path.join(ROOT, "tests"), [".ts", ".js", ".mjs"]),
 ];
 
 const secretPatterns = [
@@ -67,6 +71,19 @@ const secretPatterns = [
   { name: "Stripe live key", re: /\bsk_live_[0-9a-zA-Z]{16,}\b/ },
   { name: "GitHub PAT", re: /\bghp_[0-9a-zA-Z]{30,}\b/ },
 ];
+
+for (const fullPath of configAndTestFiles) {
+  const rel = path.relative(ROOT, fullPath).replace(/\\/g, "/");
+  const content = fs.readFileSync(fullPath, "utf8");
+  for (const pat of secretPatterns) {
+    if (pat.re.test(content)) {
+      errors.push(`Potential hardcoded ${pat.name} detected in ${rel}`);
+    }
+  }
+  if (/(?:AUTH_SECRET|DATA_ENCRYPTION_KEY|PAYHERE_MERCHANT_SECRET)\s*[:=]\s*["'][0-9a-zA-Z_-]{16,}["']/.test(content)) {
+    errors.push(`Hardcoded secret/key literal detected in ${rel}; generate at runtime instead.`);
+  }
+}
 
 for (const fullPath of sourceFiles) {
   const rel = path.relative(ROOT, fullPath).replace(/\\/g, "/");

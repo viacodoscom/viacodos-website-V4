@@ -25,10 +25,18 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Scan Git history for leaked secrets (Gitleaks)
+      - name: Scan Git commit diff for leaked secrets (Gitleaks)
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload Gitleaks findings (results.sarif) if generated
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitleaks-sarif
+          path: results.sarif
+          if-no-files-found: ignore
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -73,10 +81,10 @@ jobs:
         run: npm run typecheck
 
       - name: Run automated security test suite
-        env:
-          AUTH_SECRET: ${{ secrets.CI_AUTH_SECRET || 'ci-ephemeral-test-secret-32-bytes-min' }}
-          DATA_ENCRYPTION_KEY: ${{ secrets.CI_ENC_KEY || 'ci-ephemeral-encryption-key-32-bytes' }}
-        run: npm run test:security
+        run: |
+          export AUTH_SECRET="$(openssl rand -hex 32)"
+          export DATA_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+          npm run test:security
 
   build-and-dast-smoke:
     name: Production Build, Backend Verify & Live DAST Smoke
@@ -95,10 +103,10 @@ jobs:
       - name: Install dependencies & build Next.js production bundle
         env:
           DATABASE_URL: "file:./prisma/ci.db"
-          AUTH_SECRET: "ci-build-secret-not-for-production-32-bytes"
-          DATA_ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
           NEXT_PUBLIC_SITE_URL: "http://127.0.0.1:3000"
         run: |
+          export AUTH_SECRET="$(openssl rand -hex 32)"
+          export DATA_ENCRYPTION_KEY="$(openssl rand -hex 32)"
           npm ci
           npx prisma validate
           npx prisma generate
@@ -117,11 +125,11 @@ jobs:
       - name: Start production server & run live HTTP security smoke checks
         env:
           DATABASE_URL: "file:./prisma/ci.db"
-          AUTH_SECRET: "ci-runtime-secret-32-bytes-minimum-len"
-          DATA_ENCRYPTION_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
           NEXT_PUBLIC_SITE_URL: "http://127.0.0.1:3000"
           PORT: "3000"
         run: |
+          export AUTH_SECRET="$(openssl rand -hex 32)"
+          export DATA_ENCRYPTION_KEY="$(openssl rand -hex 32)"
           nohup npx next start -p 3000 -H 127.0.0.1 > /tmp/next-ci.log 2>&1 &
           echo $! > /tmp/next-ci.pid
           for i in $(seq 1 30); do
