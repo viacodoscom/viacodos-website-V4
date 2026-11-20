@@ -21,6 +21,7 @@ export interface ManagementPortalRoomRow {
   title: string;
   targetRole: string; // CLIENT | ENGINEER
   clientId: string;
+  allowedClientIdsJson?: string | null;
   talentId: string | null;
   pipelineRequestId: string | null;
   profileCode: string | null;
@@ -83,6 +84,7 @@ async function initManagementTables(): Promise<void> {
       "title" TEXT NOT NULL,
       "targetRole" TEXT NOT NULL DEFAULT 'CLIENT',
       "clientId" TEXT NOT NULL,
+      "allowedClientIdsJson" TEXT,
       "talentId" TEXT,
       "pipelineRequestId" TEXT,
       "profileCode" TEXT,
@@ -115,6 +117,11 @@ async function initManagementTables(): Promise<void> {
   if (!roomCols.some((c) => c.name === "talentId")) {
     await prisma.$executeRawUnsafe(
       `ALTER TABLE "ManagementPortalRoom" ADD COLUMN "talentId" TEXT`
+    );
+  }
+  if (!roomCols.some((c) => c.name === "allowedClientIdsJson")) {
+    await prisma.$executeRawUnsafe(
+      `ALTER TABLE "ManagementPortalRoom" ADD COLUMN "allowedClientIdsJson" TEXT`
     );
   }
 }
@@ -219,10 +226,35 @@ export async function createManagementMessage(input: {
   return created[0];
 }
 
+export function parseAllowedClientIds(row: {
+  clientId?: string | null;
+  allowedClientIdsJson?: string | null;
+}): string[] {
+  const ids = new Set<string>();
+  if (row.clientId && row.clientId.trim()) {
+    ids.add(row.clientId.trim());
+  }
+  if (row.allowedClientIdsJson) {
+    try {
+      const parsed = JSON.parse(row.allowedClientIdsJson);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          const clean = String(item || "").trim();
+          if (clean) ids.add(clean);
+        }
+      }
+    } catch {
+      // Ignore malformed JSON
+    }
+  }
+  return Array.from(ids);
+}
+
 export async function createManagementPortalRoom(input: {
   title: string;
   targetRole?: "CLIENT" | "ENGINEER";
   clientId?: string;
+  allowedClientIds?: string[];
   talentId?: string | null;
   pipelineRequestId?: string | null;
   profileCode?: string | null;
@@ -234,15 +266,25 @@ export async function createManagementPortalRoom(input: {
   const id = crypto.randomUUID();
   const roomCode = `mgmt-${crypto.randomBytes(4).toString("hex")}`;
   const now = new Date().toISOString();
+  const uniqueClients = Array.from(
+    new Set(
+      [input.clientId || "", ...(input.allowedClientIds || [])]
+        .map((s) => s.trim())
+        .filter(Boolean)
+    )
+  );
+  const primaryClientId = uniqueClients[0] ?? "";
+  const allowedJson = uniqueClients.length > 0 ? JSON.stringify(uniqueClients) : null;
 
   await prisma.$executeRaw`
-    INSERT INTO "ManagementPortalRoom" ("id", "roomCode", "title", "targetRole", "clientId", "talentId", "pipelineRequestId", "profileCode", "scheduledSlot", "timezone", "status", "createdBy", "createdAt")
+    INSERT INTO "ManagementPortalRoom" ("id", "roomCode", "title", "targetRole", "clientId", "allowedClientIdsJson", "talentId", "pipelineRequestId", "profileCode", "scheduledSlot", "timezone", "status", "createdBy", "createdAt")
     VALUES (
       ${id},
       ${roomCode},
       ${input.title},
       ${input.targetRole ?? "CLIENT"},
-      ${input.clientId ?? ""},
+      ${primaryClientId},
+      ${allowedJson},
       ${input.talentId ?? null},
       ${input.pipelineRequestId ?? null},
       ${input.profileCode ?? null},
@@ -264,18 +306,15 @@ export async function listManagementPortalRooms(
   clientId?: string
 ): Promise<ManagementPortalRoomRow[]> {
   await ensureManagementSchema();
-  if (clientId) {
-    return prisma.$queryRaw<ManagementPortalRoomRow[]>`
-      SELECT * FROM "ManagementPortalRoom"
-      WHERE "clientId" = ${clientId}
-      ORDER BY "createdAt" DESC
-    `;
-  }
-  return prisma.$queryRaw<ManagementPortalRoomRow[]>`
+  const all = await prisma.$queryRaw<ManagementPortalRoomRow[]>`
     SELECT * FROM "ManagementPortalRoom"
     ORDER BY "createdAt" DESC
-    LIMIT 100
+    LIMIT 150
   `;
+  if (clientId) {
+    return all.filter((r) => parseAllowedClientIds(r).includes(clientId));
+  }
+  return all;
 }
 
 export async function listManagementPortalRoomsForEngineer(

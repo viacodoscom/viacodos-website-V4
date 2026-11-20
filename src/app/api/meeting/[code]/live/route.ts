@@ -1,113 +1,32 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getAdminSession, getClientSession, getEngineerSession } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
+import { authorizeMeetingRoomParticipant } from "@/lib/meeting-auth";
 import {
   createManagementMessage,
-  findManagementPortalRoomByCode,
   listMeetingChatMessages,
   markManagementPortalRoomCompleted,
   pushMeetingAudioChunk,
   readMeetingHubSnapshot,
   touchMeetingParticipant,
-  type PortalActorRole,
 } from "@/lib/management-store";
-
-async function authorizeRoomParticipant(roomCode: string) {
-  const [admin, client, engineer] = await Promise.all([
-    getAdminSession(),
-    getClientSession(),
-    getEngineerSession(),
-  ]);
-
-  if (!admin && !client && !engineer) return null;
-
-  const portalRoom = await findManagementPortalRoomByCode(roomCode);
-  let pipelineMeeting = null;
-  if (!portalRoom) {
-    pipelineMeeting = await prisma.managementMeeting.findFirst({
-      where: {
-        meetingLink: { endsWith: roomCode },
-      },
-      include: {
-        pipelineRequest: {
-          include: {
-            client: { select: { id: true, companyName: true } },
-            talent: { select: { id: true, profileCode: true } },
-          },
-        },
-      },
-    });
-  }
-
-  if (!portalRoom && !pipelineMeeting) return null;
-
-  const clientId = portalRoom ? portalRoom.clientId : pipelineMeeting!.pipelineRequest.clientId;
-  const title = portalRoom
-    ? portalRoom.title
-    : `3-Way Management Meeting — ${pipelineMeeting!.pipelineRequest.talent.profileCode}`;
-
-  const baseMeta = {
-    isThreeWay: Boolean(pipelineMeeting),
-    pipelineMeetingId: pipelineMeeting?.id ?? null,
-    pipelineRequestId: pipelineMeeting?.pipelineRequestId ?? null,
-    pipelineStage: pipelineMeeting?.pipelineRequest.stage ?? null,
-    meetingStatus: portalRoom ? portalRoom.status : pipelineMeeting!.status,
-    profileCode: portalRoom ? portalRoom.profileCode : pipelineMeeting!.pipelineRequest.talent.profileCode,
-  };
-
-  if (admin) {
-    return {
-      role: "manager" as PortalActorRole,
-      sessionKey: `mgr:${admin.userId}`,
-      name: `${admin.name} (Manager)`,
-      email: admin.email,
-      clientId,
-      title,
-      meta: baseMeta,
-    };
-  }
-  if (client && clientId && client.clientId === clientId) {
-    return {
-      role: "client" as PortalActorRole,
-      sessionKey: `client:${client.clientId}`,
-      name: `${client.name} (${client.companyName})`,
-      email: client.email,
-      clientId,
-      title,
-      meta: baseMeta,
-    };
-  }
-  if (
-    engineer &&
-    ((portalRoom &&
-      (portalRoom.talentId === engineer.talentId ||
-        portalRoom.profileCode === engineer.profileCode)) ||
-      (pipelineMeeting && pipelineMeeting.pipelineRequest.talentId === engineer.talentId))
-  ) {
-    return {
-      role: "engineer" as PortalActorRole,
-      sessionKey: `eng:${engineer.engineerId}`,
-      name: `${engineer.name} (${engineer.profileCode})`,
-      email: engineer.email,
-      clientId,
-      title,
-      meta: baseMeta,
-    };
-  }
-
-  return null;
-}
 
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ code: string }> }
 ) {
   const { code } = await params;
-  const auth = await authorizeRoomParticipant(code);
-  if (!auth) {
-    return NextResponse.json({ error: "Unauthorized for this meeting room." }, { status: 401 });
+  const authResult = await authorizeMeetingRoomParticipant(code);
+  if (authResult.status === "UNAUTHENTICATED") {
+    return NextResponse.json({ error: "Sign in required." }, { status: 401 });
   }
+  if (authResult.status === "NOT_FOUND") {
+    return NextResponse.json({ error: "Meeting room not found." }, { status: 404 });
+  }
+  if (authResult.status === "FORBIDDEN") {
+    return NextResponse.json({ error: authResult.reason }, { status: 403 });
+  }
+  const auth = authResult.participant;
 
   // Transition a scheduled 3-way pipeline meeting to IN_PROGRESS as soon as the live room opens
   let currentStatus = auth.meta.meetingStatus;
@@ -151,10 +70,17 @@ export async function POST(
   { params }: { params: Promise<{ code: string }> }
 ) {
   const { code } = await params;
-  const auth = await authorizeRoomParticipant(code);
-  if (!auth) {
-    return NextResponse.json({ error: "Unauthorized for this meeting room." }, { status: 401 });
+  const authResult = await authorizeMeetingRoomParticipant(code);
+  if (authResult.status === "UNAUTHENTICATED") {
+    return NextResponse.json({ error: "Sign in required." }, { status: 401 });
   }
+  if (authResult.status === "NOT_FOUND") {
+    return NextResponse.json({ error: "Meeting room not found." }, { status: 404 });
+  }
+  if (authResult.status === "FORBIDDEN") {
+    return NextResponse.json({ error: authResult.reason }, { status: 403 });
+  }
+  const auth = authResult.participant;
 
   try {
     const body = await req.json();

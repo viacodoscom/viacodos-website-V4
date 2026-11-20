@@ -1,6 +1,8 @@
 import React from "react";
+import Link from "next/link";
 import { redirect } from "next/navigation";
-import { getAdminSession, getClientSession, getEngineerSession } from "@/lib/auth";
+import { ShieldAlert } from "lucide-react";
+import { authorizeMeetingRoomParticipant } from "@/lib/meeting-auth";
 import { PublicShell } from "@/components/SiteChrome";
 import { OnlineMeetingRoom } from "@/components/OnlineMeetingRoom";
 
@@ -11,17 +13,52 @@ export default async function OnlineMeetingRoomPage({
 }: {
   params: Promise<{ code: string }>;
 }) {
-  const [admin, client, engineer] = await Promise.all([
-    getAdminSession(),
-    getClientSession(),
-    getEngineerSession(),
-  ]);
+  const { code } = await params;
+  const authResult = await authorizeMeetingRoomParticipant(code);
 
-  if (!admin && !client && !engineer) {
+  if (authResult.status === "UNAUTHENTICATED") {
     redirect("/portal/login");
   }
 
-  const { code } = await params;
+  if (authResult.status === "NOT_FOUND" || authResult.status === "FORBIDDEN") {
+    return (
+      <PublicShell>
+        <section className="py-16 bg-[#F8FAFC] min-h-[75vh]">
+          <div className="mx-auto max-w-xl px-4">
+            <div className="rounded-2xl border border-red-200 bg-white p-8 shadow-sm text-center space-y-4">
+              <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-full bg-red-50 text-red-700">
+                <ShieldAlert className="h-6 w-6" />
+              </div>
+              <h1 className="font-heading text-xl font-extrabold text-[#0A0F1A]">
+                {authResult.status === "NOT_FOUND"
+                  ? "Meeting Room Not Found"
+                  : "Access Restricted — Private Meeting Room"}
+              </h1>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                {authResult.status === "FORBIDDEN"
+                  ? authResult.reason
+                  : "This online meeting room code does not exist or is no longer active."}
+              </p>
+              <div className="flex flex-wrap justify-center gap-3 pt-2">
+                <Link
+                  href="/portal"
+                  className="rounded-full bg-[#0A192F] px-5 py-2 text-xs font-bold text-white hover:bg-[#1E3A8A]"
+                >
+                  Client Portal
+                </Link>
+                <Link
+                  href="/engineer"
+                  className="rounded-full border border-slate-300 bg-white px-5 py-2 text-xs font-semibold text-slate-700 hover:border-[#0A192F]"
+                >
+                  Employer Portal
+                </Link>
+              </div>
+            </div>
+          </div>
+        </section>
+      </PublicShell>
+    );
+  }
 
   return (
     <PublicShell>

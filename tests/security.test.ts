@@ -36,6 +36,7 @@ import {
   validatePhoneNumber,
 } from "../src/lib/sanitize";
 import { createPayHereCheckoutPayload, verifyPayHereNotifySignature } from "../src/lib/payments";
+import { parseAllowedClientIds } from "../src/lib/management-store";
 
 test("Authentication: scrypt password hashing uses random salt and rejects bad passwords", () => {
   const pw = `Test-${crypto.randomBytes(12).toString("hex")}!`;
@@ -300,5 +301,16 @@ test("Form Validation: enforces strict email, phone/WhatsApp, NIC/passport, and 
 
   assert.equal(validateOptionalHttpUrl("https://github.com/viacodos").valid, true);
   assert.equal(validateOptionalHttpUrl("javascript:alert(1)").valid, false);
+});
+
+test("Meeting Access Control: parseAllowedClientIds strictly isolates invited clients", () => {
+  assert.deepEqual(
+    parseAllowedClientIds({
+      clientId: "cli_1",
+      allowedClientIdsJson: JSON.stringify(["cli_1", "cli_2", ""]),
+    }),
+    ["cli_1", "cli_2"]
+  );
+  assert.deepEqual(parseAllowedClientIds({ clientId: "", allowedClientIdsJson: null }), []);
 });
 

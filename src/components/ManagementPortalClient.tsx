@@ -75,6 +75,7 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
   const [engineers, setEngineers] = useState<EngineerItem[]>([]);
   const [selectedClientId, setSelectedClientId] = useState<string>("");
   const [selectedTalentId, setSelectedTalentId] = useState<string>("");
+  const [meetingClientIds, setMeetingClientIds] = useState<string[]>([]);
 
   const [clientMessages, setClientMessages] = useState<ManagementMsgItem[]>([]);
   const [engineerMessages, setEngineerMessages] = useState<ManagementMsgItem[]>([]);
@@ -108,6 +109,7 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
 
       if ((data.clients || []).length > 0) {
         setSelectedClientId((prev) => prev || data.clients[0].id);
+        setMeetingClientIds((prev) => (prev.length > 0 ? prev : [data.clients[0].id]));
       }
       if ((data.engineers || []).length > 0) {
         setSelectedTalentId((prev) => prev || data.engineers[0].talentId);
@@ -169,22 +171,43 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
     }
   };
 
+  const toggleMeetingClient = (clientId: string) => {
+    setMeetingClientIds((prev) =>
+      prev.includes(clientId) ? prev.filter((id) => id !== clientId) : [...prev, clientId]
+    );
+  };
+
+  const meetingReady =
+    targetType === "CLIENT" ? meetingClientIds.length > 0 : Boolean(selectedTalentId);
+
+  const selectedMeetingClientNames = clients
+    .filter((c) => meetingClientIds.includes(c.id))
+    .map((c) => c.companyName);
+
   const handleCreateMeetingRoom = async (e: React.FormEvent, instantJoin = false) => {
     e.preventDefault();
-    if (!activeTargetReady) return;
+    if (!meetingReady) {
+      setNotice("Please select at least one client (or employer) to involve in this meeting.");
+      return;
+    }
     setCreatingMeeting(true);
     try {
+      const meetingSummaryCounterparty =
+        targetType === "CLIENT"
+          ? selectedMeetingClientNames.join(", ") || "Selected Client"
+          : `${selectedEngineer?.profileCode || "Employer"}${selectedMeetingClientNames.length > 0 ? ` + ${selectedMeetingClientNames.join(", ")}` : ""}`;
+
       const res = await fetch("/api/management", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "CREATE_MEETING",
           targetType,
-          clientId: targetType === "CLIENT" ? selectedClientId : undefined,
+          clientIds: targetType === "CLIENT" ? meetingClientIds : meetingClientIds,
           talentId: targetType === "ENGINEER" ? selectedTalentId : undefined,
           title:
             newMeetingTitle.trim() ||
-            `Via Codos Management Sync — ${activeCounterpartyName}`,
+            `Via Codos Management Sync — ${meetingSummaryCounterparty}`,
           scheduledSlot: newMeetingSlot || new Date().toISOString(),
           timezone: "UTC",
         }),
@@ -196,7 +219,9 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
           router.push(data.roomUrl);
           return;
         }
-        setNotice(`Online meeting room ready: ${data.roomUrl}`);
+        setNotice(
+          `Private meeting room ready (${data.roomUrl}) — access restricted to: ${meetingSummaryCounterparty}`
+        );
         await loadWorkspace();
       } else {
         setNotice(data.error || "Unable to create online meeting room.");
@@ -246,7 +271,12 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <button
           type="button"
-          onClick={() => setTargetType("CLIENT")}
+          onClick={() => {
+            setTargetType("CLIENT");
+            if (meetingClientIds.length === 0 && (selectedClientId || clients[0]?.id)) {
+              setMeetingClientIds([selectedClientId || clients[0].id]);
+            }
+          }}
           className={`text-left rounded-2xl border-2 p-4 transition flex items-center justify-between ${
             targetType === "CLIENT"
               ? "border-[#0A192F] bg-white shadow-sm"
@@ -277,7 +307,10 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
 
         <button
           type="button"
-          onClick={() => setTargetType("ENGINEER")}
+          onClick={() => {
+            setTargetType("ENGINEER");
+            setMeetingClientIds([]);
+          }}
           className={`text-left rounded-2xl border-2 p-4 transition flex items-center justify-between ${
             targetType === "ENGINEER"
               ? "border-[#1D4ED8] bg-white shadow-sm"
@@ -436,14 +469,68 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
             onSubmit={(e) => void handleCreateMeetingRoom(e, false)}
             className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-bold text-[#0A0F1A]">
                 <Video className="h-4 w-4 text-[#1D4ED8]" />
-                Online Meeting Room ({targetType === "CLIENT" ? "With Client" : "With Employer"})
+                Create Private Online Meeting Room
               </div>
               <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-[10px] font-bold text-[#1D4ED8]">
-                {activeCounterpartyName}
+                Invite-Only Room
               </span>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-[11px] font-bold text-[#0A0F1A]">
+                  {targetType === "CLIENT"
+                    ? "Select Client(s) Involved in Meeting * (Only selected client can join)"
+                    : "Involve Client Organization(s) (Optional)"}
+                </label>
+                {targetType === "CLIENT" && meetingClientIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setMeetingClientIds([])}
+                    className="text-[10px] font-semibold text-slate-500 hover:text-[#0A192F]"
+                  >
+                    Clear selection
+                  </button>
+                )}
+              </div>
+              {clients.length === 0 ? (
+                <div className="text-[11px] text-slate-500">No registered clients yet.</div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {clients.map((c) => {
+                    const checked = meetingClientIds.includes(c.id);
+                    return (
+                      <label
+                        key={c.id}
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold cursor-pointer transition ${
+                          checked
+                            ? "border-[#1D4ED8] bg-[#1D4ED8] text-white"
+                            : "border-slate-300 bg-white text-slate-700 hover:border-[#0A192F]"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleMeetingClient(c.id)}
+                          className="sr-only"
+                        />
+                        <span>{checked ? "✓ " : "+ "}</span>
+                        <span>{c.companyName}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+              <p className="text-[10px] text-slate-500">
+                Access Control: <strong>Only</strong> the selected client(s) above
+                {targetType === "ENGINEER" && selectedEngineer
+                  ? ` + ${selectedEngineer.profileCode}`
+                  : ""}{" "}
+                and Via Codos Management can join this room.
+              </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -475,7 +562,7 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
             <div className="flex flex-wrap gap-2.5">
               <button
                 type="button"
-                disabled={creatingMeeting || !activeTargetReady}
+                disabled={creatingMeeting || !meetingReady}
                 onClick={(e) => void handleCreateMeetingRoom(e, true)}
                 className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F] disabled:opacity-50"
               >
@@ -484,7 +571,7 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
               </button>
               <button
                 type="submit"
-                disabled={creatingMeeting || !activeTargetReady}
+                disabled={creatingMeeting || !meetingReady}
                 className="inline-flex items-center gap-1.5 rounded-full border border-[#0A192F] px-4 py-2 text-xs font-semibold text-[#0A192F] hover:bg-[#0A192F] hover:text-white disabled:opacity-50"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -530,7 +617,9 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
                               ? "Employer Sync"
                               : "Client Sync"}
                         </span>
-                        <span className="text-slate-500">{m.counterpartyLabel}</span>
+                        <span className="text-slate-600 font-medium">
+                          Allowed Only: <strong>{m.counterpartyLabel}</strong>
+                        </span>
                       </div>
                       <div className="font-bold text-[#0A0F1A] text-sm">{m.title}</div>
                       <div className="inline-flex items-center gap-1.5 text-[11px] text-slate-500">

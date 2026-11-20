@@ -10,6 +10,7 @@ import {
   listAllEngineerManagerMessages,
   listAllManagerMessages,
   listManagementPortalRooms,
+  parseAllowedClientIds,
 } from "@/lib/management-store";
 
 function normalizeMeetingLink(raw: string | null): string {
@@ -85,9 +86,17 @@ export async function GET() {
 
   const unifiedMeetings = [
     ...portalRooms.map((r) => {
-      const c = r.clientId ? clientMap.get(r.clientId) : undefined;
+      const allowedIds = parseAllowedClientIds(r);
+      const allowedClientNames = allowedIds
+        .map((id) => clientMap.get(id)?.companyName)
+        .filter((x): x is string => Boolean(x));
       const e = r.talentId ? engineerByTalentId.get(r.talentId) : undefined;
-      const isEng = r.targetRole === "ENGINEER" || Boolean(r.talentId && !r.clientId);
+      const isEng = r.targetRole === "ENGINEER" || Boolean(r.talentId && allowedIds.length === 0);
+      const counterpartyParts: string[] = [];
+      if (allowedClientNames.length > 0) counterpartyParts.push(allowedClientNames.join(", "));
+      if (isEng || e) {
+        counterpartyParts.push(`${e?.profileCode || r.profileCode || "Employer"} (${e?.name || "Engineer"})`);
+      }
       return {
         id: r.id,
         source: isEng ? "ENGINEER_MANAGEMENT_SYNC" : "CLIENT_MANAGEMENT_SYNC",
@@ -95,11 +104,10 @@ export async function GET() {
         roomCode: r.roomCode,
         roomUrl: `/meeting/${r.roomCode}`,
         title: r.title,
-        clientId: r.clientId || null,
+        clientId: allowedIds[0] || null,
+        allowedClientIds: allowedIds,
         talentId: r.talentId || null,
-        counterpartyLabel: isEng
-          ? `${e?.profileCode || r.profileCode || "Employer"} (${e?.name || "Engineer"})`
-          : c?.companyName || "Client",
+        counterpartyLabel: counterpartyParts.join(" + ") || "Client",
         profileCode: r.profileCode,
         scheduledSlot: r.scheduledSlot,
         timezone: r.timezone,
@@ -228,6 +236,17 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Valid meeting title is required." }, { status: 400 });
       }
 
+      const rawClientIds: string[] = Array.isArray(body.clientIds)
+        ? body.clientIds.map((x: unknown) => String(x || "").trim()).filter(Boolean)
+        : body.clientId
+        ? [String(body.clientId).trim()]
+        : [];
+      const uniqueClientIds = Array.from(new Set(rawClientIds));
+      const invitedClients =
+        uniqueClientIds.length > 0
+          ? await prisma.clientUser.findMany({ where: { id: { in: uniqueClientIds } } })
+          : [];
+
       if (targetType === "ENGINEER") {
         const talentId = String(body.talentId || "").trim();
         const accounts = await listAllEngineerAccounts();
@@ -239,7 +258,8 @@ export async function POST(req: NextRequest) {
         const room = await createManagementPortalRoom({
           title,
           targetRole: "ENGINEER",
-          clientId: "",
+          clientId: invitedClients[0]?.id || "",
+          allowedClientIds: invitedClients.map((c) => c.id),
           talentId: eng.talentId,
           profileCode: eng.profileCode,
           scheduledSlot,
@@ -247,12 +267,22 @@ export async function POST(req: NextRequest) {
           createdBy: admin.email,
         });
 
-        await dispatchEmail({
-          toEmail: eng.email,
-          subject: `Online Management Meeting Room Ready: ${title}`,
-          bodyText: `${managerName} opened an online meeting room for you in the Employer Portal.\n\nTopic: ${title}\nJoin Link: /meeting/${room.roomCode}\nScheduled Slot: ${scheduledSlot} (${timezone})`,
-          relatedEntity: `ManagementPortalRoom:${room.id}`,
-        });
+        await Promise.all([
+          dispatchEmail({
+            toEmail: eng.email,
+            subject: `Online Management Meeting Room Ready: ${title}`,
+            bodyText: `${managerName} opened an online meeting room for you in the Employer Portal.\n\nTopic: ${title}\nJoin Link: /meeting/${room.roomCode}\nScheduled Slot: ${scheduledSlot} (${timezone})`,
+            relatedEntity: `ManagementPortalRoom:${room.id}`,
+          }),
+          ...invitedClients.map((client) =>
+            dispatchEmail({
+              toEmail: client.email,
+              subject: `Online Management Meeting Room Ready: ${title}`,
+              bodyText: `${managerName} invited ${client.companyName} to an online meeting room with ${eng.profileCode}.\n\nTopic: ${title}\nJoin Link: /meeting/${room.roomCode}\nScheduled Slot: ${scheduledSlot} (${timezone})`,
+              relatedEntity: `ManagementPortalRoom:${room.id}`,
+            })
+          ),
+        ]);
 
         await recordAuditLog({
           actorEmail: admin.email,
@@ -261,33 +291,39 @@ export async function POST(req: NextRequest) {
           entityType: "ManagementPortalRoom",
           entityId: room.id,
           entityLabel: room.roomCode,
-          summary: `Created Employer Management Online Meeting Room "${title}" for ${eng.profileCode}.`,
+          summary: `Created Employer Management Online Meeting Room "${title}" for ${eng.profileCode}${invitedClients.length > 0 ? ` + clients: ${invitedClients.map((c) => c.companyName).join(", ")}` : ""}.`,
         });
 
         return NextResponse.json({ room, roomUrl: `/meeting/${room.roomCode}` });
       }
 
-      const clientId = String(body.clientId || "").trim();
-      const client = await prisma.clientUser.findUnique({ where: { id: clientId } });
-      if (!client) {
-        return NextResponse.json({ error: "Client organization not found." }, { status: 404 });
+      if (invitedClients.length === 0) {
+        return NextResponse.json(
+          { error: "Please select at least one client organization to include in this meeting." },
+          { status: 400 }
+        );
       }
 
       const room = await createManagementPortalRoom({
         title,
         targetRole: "CLIENT",
-        clientId: client.id,
+        clientId: invitedClients[0].id,
+        allowedClientIds: invitedClients.map((c) => c.id),
         scheduledSlot,
         timezone,
         createdBy: admin.email,
       });
 
-      await dispatchEmail({
-        toEmail: client.email,
-        subject: `Online Management Meeting Room Ready: ${title}`,
-        bodyText: `${managerName} opened an online meeting room in your Client Portal.\n\nTopic: ${title}\nJoin Link: /meeting/${room.roomCode}\nScheduled Slot: ${scheduledSlot} (${timezone})`,
-        relatedEntity: `ManagementPortalRoom:${room.id}`,
-      });
+      await Promise.all(
+        invitedClients.map((client) =>
+          dispatchEmail({
+            toEmail: client.email,
+            subject: `Online Management Meeting Room Ready: ${title}`,
+            bodyText: `${managerName} opened a private online meeting room for ${client.companyName}.\n\nTopic: ${title}\nJoin Link: /meeting/${room.roomCode}\nScheduled Slot: ${scheduledSlot} (${timezone})\n\nOnly invited client participants and Via Codos Management can join this room.`,
+            relatedEntity: `ManagementPortalRoom:${room.id}`,
+          })
+        )
+      );
 
       await recordAuditLog({
         actorEmail: admin.email,
@@ -296,7 +332,7 @@ export async function POST(req: NextRequest) {
         entityType: "ManagementPortalRoom",
         entityId: room.id,
         entityLabel: room.roomCode,
-        summary: `Created Client Management Online Meeting Room "${title}" for ${client.companyName}.`,
+        summary: `Created private Client Management Meeting "${title}" restricted to: ${invitedClients.map((c) => c.companyName).join(", ")}.`,
       });
 
       return NextResponse.json({ room, roomUrl: `/meeting/${room.roomCode}` });
