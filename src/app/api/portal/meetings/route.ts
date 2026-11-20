@@ -17,10 +17,19 @@ export async function POST(req: NextRequest) {
 
   const pipe = await prisma.profileRequest.findUnique({
     where: { id: String(pipelineRequestId) },
-    include: { talent: true },
+    include: { talent: true, interviews: true },
   });
   if (!pipe || pipe.clientId !== session.clientId) {
     return NextResponse.json({ error: "Pipeline request not found." }, { status: 404 });
+  }
+  const interviewCompleted =
+    pipe.interviews.some((i) => i.status === "COMPLETED") ||
+    ["MEETING", "CONTRACT", "PAYMENT", "HIRED"].includes(pipe.stage);
+  if (!interviewCompleted) {
+    return NextResponse.json(
+      { error: "Steps are sequential: complete Step 3 (AI Interview) before booking a 3-Way Management Call." },
+      { status: 400 }
+    );
   }
 
   const meetingRoomCode = crypto.randomBytes(4).toString("hex");
@@ -29,7 +38,7 @@ export async function POST(req: NextRequest) {
       pipelineRequestId: pipe.id,
       scheduledSlot: new Date(scheduledSlot),
       timezone: String(timezone || "UTC"),
-      meetingLink: `https://meet.viacodos.com/3way-${meetingRoomCode}`,
+      meetingLink: `/meeting/3way-${meetingRoomCode}`,
       attendeesJson: JSON.stringify([
         `${session.name} (Client - ${session.companyName})`,
         "Via Codos Delivery Management Lead",

@@ -1,0 +1,863 @@
+"use client";
+
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Maximize2,
+  MessageSquare,
+  Mic,
+  MicOff,
+  Minimize2,
+  MonitorOff,
+  MonitorUp,
+  Send,
+  Users,
+  Video,
+  VideoOff,
+  Volume2,
+} from "lucide-react";
+
+interface PeerMedia {
+  sessionKey: string;
+  role: "manager" | "client" | "engineer";
+  name: string;
+  isVideoActive: boolean;
+  isScreenSharing: boolean;
+  frameDataUrl: string | null;
+  screenDataUrl: string | null;
+}
+
+interface RoomChatMessage {
+  id: string;
+  senderRole: string;
+  senderName: string;
+  body: string;
+  createdAt: string;
+}
+
+function downsampleTo16k(input: Float32Array, inputSampleRate: number): Int16Array {
+  const targetRate = 16000;
+  if (inputSampleRate <= targetRate) {
+    const out = new Int16Array(input.length);
+    for (let i = 0; i < input.length; i += 1) {
+      const s = Math.max(-1, Math.min(1, input[i]));
+      out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+    }
+    return out;
+  }
+  const ratio = inputSampleRate / targetRate;
+  const newLength = Math.max(1, Math.floor(input.length / ratio));
+  const result = new Int16Array(newLength);
+  let offsetResult = 0;
+  let offsetBuffer = 0;
+  while (offsetResult < result.length) {
+    const nextOffsetBuffer = Math.round((offsetResult + 1) * ratio);
+    let accum = 0;
+    let count = 0;
+    for (let i = offsetBuffer; i < nextOffsetBuffer && i < input.length; i += 1) {
+      accum += input[i];
+      count += 1;
+    }
+    const avg = count > 0 ? accum / count : 0;
+    const clamped = Math.max(-1, Math.min(1, avg));
+    result[offsetResult] = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
+    offsetResult += 1;
+    offsetBuffer = nextOffsetBuffer;
+  }
+  return result;
+}
+
+function encodeWavDataUrl(samples: Float32Array, inputSampleRate: number): string {
+  const pcm = downsampleTo16k(samples, inputSampleRate);
+  const sampleRate = Math.min(16000, inputSampleRate);
+  const buffer = new ArrayBuffer(44 + pcm.length * 2);
+  const view = new DataView(buffer);
+  const writeStr = (offset: number, s: string) => {
+    for (let i = 0; i < s.length; i += 1) view.setUint8(offset + i, s.charCodeAt(i));
+  };
+
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + pcm.length * 2, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, pcm.length * 2, true);
+
+  let offset = 44;
+  for (let i = 0; i < pcm.length; i += 1) {
+    view.setInt16(offset, pcm[i], true);
+    offset += 2;
+  }
+
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return `data:audio/wav;base64,${btoa(binary)}`;
+}
+
+function decodeBase64AudioDataUrl(dataUrl: string): ArrayBuffer | null {
+  const commaIdx = dataUrl.indexOf(",");
+  if (commaIdx === -1) return null;
+  const binStr = atob(dataUrl.slice(commaIdx + 1));
+  const bytes = new Uint8Array(binStr.length);
+  for (let i = 0; i < binStr.length; i += 1) {
+    bytes[i] = binStr.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
+export function OnlineMeetingRoom({ roomCode }: { roomCode: string }) {
+  const router = useRouter();
+  const [title, setTitle] = useState("Via Codos Online Meeting Room");
+  const [selfInfo, setSelfInfo] = useState<{ role: string; name: string } | null>(null);
+  const [meetingMeta, setMeetingMeta] = useState<{
+    isThreeWay: boolean;
+    meetingStatus: string;
+    pipelineStage: string | null;
+    profileCode: string | null;
+  } | null>(null);
+  const [completingMeeting, setCompletingMeeting] = useState(false);
+  const [peers, setPeers] = useState<PeerMedia[]>([]);
+  const [chatMessages, setChatMessages] = useState<RoomChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState("");
+  const [sendingChat, setSendingChat] = useState(false);
+
+  const [camEnabled, setCamEnabled] = useState(false);
+  const [micEnabled, setMicEnabled] = useState(false);
+  const [screenEnabled, setScreenEnabled] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
+  const [speakerBlocked, setSpeakerBlocked] = useState(false);
+  const [mediaNotice, setMediaNotice] = useState<string | null>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+
+  const stageRef = useRef<HTMLDivElement>(null);
+  const localCamRef = useRef<HTMLVideoElement>(null);
+  const localScreenRef = useRef<HTMLVideoElement>(null);
+  const camStreamRef = useRef<MediaStream | null>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
+  const camCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const screenCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const playbackCtxRef = useRef<AudioContext | null>(null);
+  const nextPlayTimeRef = useRef<number>(0);
+  const audioPlayChainRef = useRef<Promise<void>>(Promise.resolve());
+  const lastAudioIdRef = useRef<number>(0);
+
+  const postRoom = useCallback(
+    async (payload: Record<string, unknown>) => {
+      try {
+        return await fetch(`/api/meeting/${roomCode}/live`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+      } catch {
+        return null;
+      }
+    },
+    [roomCode]
+  );
+
+  const getPlaybackContext = useCallback(() => {
+    if (typeof window === "undefined") return null;
+    if (!playbackCtxRef.current || playbackCtxRef.current.state === "closed") {
+      const Win = window as unknown as {
+        AudioContext?: typeof AudioContext;
+        webkitAudioContext?: typeof AudioContext;
+      };
+      const Ctx = Win.AudioContext || Win.webkitAudioContext;
+      if (Ctx) playbackCtxRef.current = new Ctx();
+    }
+    const ctx = playbackCtxRef.current;
+    if (ctx && ctx.state === "suspended") {
+      void ctx
+        .resume()
+        .then(() => setSpeakerBlocked(false))
+        .catch(() => setSpeakerBlocked(true));
+    }
+    return ctx;
+  }, []);
+
+  const unlockSpeaker = useCallback(() => {
+    const ctx = getPlaybackContext();
+    if (ctx && ctx.state === "suspended") {
+      void ctx
+        .resume()
+        .then(() => setSpeakerBlocked(false))
+        .catch(() => setSpeakerBlocked(true));
+    } else if (ctx) {
+      setSpeakerBlocked(false);
+    }
+  }, [getPlaybackContext]);
+
+  const playAudioChunk = useCallback(
+    (dataUrl: string) => {
+      audioPlayChainRef.current = audioPlayChainRef.current
+        .then(async () => {
+          const ctx = getPlaybackContext();
+          if (!ctx) return;
+          if (ctx.state === "suspended") {
+            try {
+              await ctx.resume();
+            } catch {
+              setSpeakerBlocked(true);
+              return;
+            }
+            if (ctx.state === "suspended") {
+              setSpeakerBlocked(true);
+              return;
+            }
+          }
+          const ab = decodeBase64AudioDataUrl(dataUrl);
+          if (!ab) return;
+          const decoded = await ctx.decodeAudioData(ab.slice(0));
+          const src = ctx.createBufferSource();
+          src.buffer = decoded;
+          src.connect(ctx.destination);
+          if (
+            nextPlayTimeRef.current < ctx.currentTime ||
+            nextPlayTimeRef.current - ctx.currentTime > 2.5
+          ) {
+            nextPlayTimeRef.current = ctx.currentTime + 0.04;
+          }
+          const startAt = nextPlayTimeRef.current;
+          nextPlayTimeRef.current = startAt + decoded.duration;
+          src.start(startAt);
+          setSpeakerBlocked(false);
+        })
+        .catch(() => {
+          // Keep audio playback chain alive
+        });
+    },
+    [getPlaybackContext]
+  );
+
+  // Poll peers, incoming voice chunks, and real-time text chat
+  useEffect(() => {
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const res = await fetch(
+          `/api/meeting/${roomCode}/live?sinceAudio=${lastAudioIdRef.current}`,
+          { cache: "no-store" }
+        );
+        if (res.status === 401) {
+          router.push("/portal/login");
+          return;
+        }
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        if (cancelled) return;
+
+        if (data.title) setTitle(data.title);
+        if (data.self) setSelfInfo(data.self);
+        if (data.meetingMeta) setMeetingMeta(data.meetingMeta);
+        setPeers(data.peers || []);
+        setChatMessages(data.chatMessages || []);
+
+        if (Array.isArray(data.audioChunks)) {
+          for (const chunk of data.audioChunks as Array<{ id: number; dataUrl: string }>) {
+            if (chunk.id > lastAudioIdRef.current) {
+              lastAudioIdRef.current = chunk.id;
+              playAudioChunk(chunk.dataUrl);
+            }
+          }
+        }
+      } catch {
+        // Retry next interval
+      }
+    };
+
+    void poll();
+    const timer = setInterval(() => void poll(), 500);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [playAudioChunk, roomCode, router]);
+
+  // Capture & sync camera / screen frames periodically when active
+  useEffect(() => {
+    if (!camEnabled && !screenEnabled) return;
+    const timer = setInterval(() => {
+      let frameDataUrl: string | null = null;
+      let screenDataUrl: string | null = null;
+
+      if (camEnabled && localCamRef.current && localCamRef.current.readyState >= 2) {
+        if (!camCanvasRef.current) {
+          camCanvasRef.current = document.createElement("canvas");
+          camCanvasRef.current.width = 480;
+          camCanvasRef.current.height = 270;
+        }
+        const ctx = camCanvasRef.current.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(localCamRef.current, 0, 0, 480, 270);
+          frameDataUrl = camCanvasRef.current.toDataURL("image/webp", 0.55);
+        }
+      }
+
+      if (screenEnabled && localScreenRef.current && localScreenRef.current.readyState >= 2) {
+        if (!screenCanvasRef.current) {
+          screenCanvasRef.current = document.createElement("canvas");
+          screenCanvasRef.current.width = 640;
+          screenCanvasRef.current.height = 360;
+        }
+        const ctx = screenCanvasRef.current.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(localScreenRef.current, 0, 0, 640, 360);
+          screenDataUrl = screenCanvasRef.current.toDataURL("image/webp", 0.62);
+        }
+      }
+
+      void postRoom({
+        action: "SYNC_MEDIA",
+        isVideoActive: camEnabled,
+        isScreenSharing: screenEnabled,
+        ...(frameDataUrl ? { frameDataUrl } : {}),
+        ...(screenDataUrl ? { screenDataUrl } : {}),
+      });
+    }, 900);
+
+    return () => clearInterval(timer);
+  }, [camEnabled, postRoom, screenEnabled]);
+
+  // Capture & transmit 16 kHz PCM/WAV voice chunks when microphone is active
+  useEffect(() => {
+    if (!micEnabled) {
+      setMicLevel(0);
+      return;
+    }
+    const track = micStreamRef.current?.getAudioTracks()[0];
+    if (!track) return;
+    const ctx = getPlaybackContext();
+    if (!ctx) return;
+
+    let cancelled = false;
+    const source = ctx.createMediaStreamSource(new MediaStream([track]));
+    const processor = ctx.createScriptProcessor(4096, 1, 1);
+    const silentGain = ctx.createGain();
+    silentGain.gain.value = 0;
+
+    const collected: Float32Array[] = [];
+    let collectedSamples = 0;
+    const targetSamples = Math.floor(ctx.sampleRate * 0.4);
+
+    processor.onaudioprocess = (ev) => {
+      if (cancelled) return;
+      const ch = ev.inputBuffer.getChannelData(0);
+      let sum = 0;
+      for (let i = 0; i < ch.length; i += 1) sum += ch[i] * ch[i];
+      setMicLevel(Math.min(100, Math.round(Math.sqrt(sum / ch.length) * 420)));
+
+      collected.push(new Float32Array(ch));
+      collectedSamples += ch.length;
+      if (collectedSamples >= targetSamples) {
+        const merged = new Float32Array(collectedSamples);
+        let off = 0;
+        for (const buf of collected) {
+          merged.set(buf, off);
+          off += buf.length;
+        }
+        collected.length = 0;
+        collectedSamples = 0;
+        const wav = encodeWavDataUrl(merged, ctx.sampleRate);
+        void postRoom({ action: "AUDIO_CHUNK", audioDataUrl: wav });
+      }
+    };
+
+    source.connect(processor);
+    processor.connect(silentGain);
+    silentGain.connect(ctx.destination);
+
+    return () => {
+      cancelled = true;
+      setMicLevel(0);
+      try {
+        processor.disconnect();
+        source.disconnect();
+        silentGain.disconnect();
+      } catch {
+        // Ignore
+      }
+    };
+  }, [getPlaybackContext, micEnabled, postRoom]);
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      camStreamRef.current?.getTracks().forEach((t) => t.stop());
+      micStreamRef.current?.getTracks().forEach((t) => t.stop());
+      screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+      try {
+        void playbackCtxRef.current?.close();
+      } catch {
+        // Ignore
+      }
+    };
+  }, []);
+
+  const toggleCamera = async () => {
+    unlockSpeaker();
+    if (camEnabled) {
+      camStreamRef.current?.getTracks().forEach((t) => t.stop());
+      camStreamRef.current = null;
+      if (localCamRef.current) localCamRef.current.srcObject = null;
+      setCamEnabled(false);
+      await postRoom({ action: "SYNC_MEDIA", isVideoActive: false });
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      camStreamRef.current = stream;
+      if (localCamRef.current) {
+        localCamRef.current.srcObject = stream;
+        void localCamRef.current.play().catch(() => {});
+      }
+      setMediaNotice(null);
+      setCamEnabled(true);
+    } catch {
+      setMediaNotice("Camera permission unavailable or already busy in another tab.");
+    }
+  };
+
+  const toggleMic = async () => {
+    unlockSpeaker();
+    if (micEnabled) {
+      micStreamRef.current?.getTracks().forEach((t) => t.stop());
+      micStreamRef.current = null;
+      setMicEnabled(false);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        video: false,
+      });
+      micStreamRef.current = stream;
+      setMediaNotice(null);
+      setMicEnabled(true);
+    } catch {
+      setMediaNotice("Microphone permission unavailable. Allow mic access in browser settings.");
+    }
+  };
+
+  const toggleScreenShare = async () => {
+    unlockSpeaker();
+    if (screenEnabled) {
+      screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+      screenStreamRef.current = null;
+      if (localScreenRef.current) localScreenRef.current.srcObject = null;
+      setScreenEnabled(false);
+      await postRoom({ action: "SYNC_MEDIA", isScreenSharing: false });
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      screenStreamRef.current = stream;
+      const track = stream.getVideoTracks()[0];
+      if (track) {
+        track.onended = () => {
+          screenStreamRef.current = null;
+          setScreenEnabled(false);
+          void postRoom({ action: "SYNC_MEDIA", isScreenSharing: false });
+        };
+      }
+      if (localScreenRef.current) {
+        localScreenRef.current.srcObject = stream;
+        void localScreenRef.current.play().catch(() => {});
+      }
+      setScreenEnabled(true);
+    } catch {
+      setMediaNotice("Screen sharing cancelled or unavailable.");
+    }
+  };
+
+  const handleSendChat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = chatInput.trim();
+    if (!text) return;
+    setSendingChat(true);
+    try {
+      const res = await postRoom({ action: "SEND_CHAT", body: text });
+      if (res?.ok) {
+        setChatInput("");
+      }
+    } finally {
+      setSendingChat(false);
+    }
+  };
+
+  const toggleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        setFullscreen(false);
+        return;
+      }
+      if (stageRef.current?.requestFullscreen) {
+        await stageRef.current.requestFullscreen();
+        setFullscreen(true);
+        return;
+      }
+    } catch {
+      // Fallback
+    }
+    setFullscreen((prev) => !prev);
+  };
+
+  const handleCompleteMeeting = async () => {
+    setCompletingMeeting(true);
+    try {
+      const res = await postRoom({ action: "COMPLETE_MEETING" });
+      if (res?.ok) {
+        setMeetingMeta((prev) =>
+          prev ? { ...prev, meetingStatus: "COMPLETED" } : prev
+        );
+        setMediaNotice(
+          meetingMeta?.isThreeWay
+            ? "3-Way Management Meeting completed on the platform! Step 5 (Contract & Sign-Off) is now unlocked in the Client Portal."
+            : "Meeting completed and archived on the Via Codos platform."
+        );
+      }
+    } finally {
+      setCompletingMeeting(false);
+    }
+  };
+
+  const screenPeer = peers.find((p) => p.isScreenSharing && p.screenDataUrl);
+
+  const returnHref =
+    selfInfo?.role === "manager"
+      ? "/management"
+      : selfInfo?.role === "engineer"
+        ? "/engineer"
+        : "/portal";
+  const returnLabel =
+    selfInfo?.role === "manager"
+      ? "Return to Management Portal"
+      : selfInfo?.role === "engineer"
+        ? "Return to Employer Portal"
+        : "Return to Client Portal";
+
+  return (
+    <div className="mx-auto max-w-7xl space-y-5">
+      {/* Top Room Header */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]">
+            <span
+              className={`h-2 w-2 rounded-full ${
+                meetingMeta?.meetingStatus === "COMPLETED"
+                  ? "bg-emerald-600"
+                  : "bg-emerald-500 animate-pulse"
+              }`}
+            />
+            Live Online Meeting Room · {roomCode}
+            {meetingMeta?.meetingStatus && (
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                  meetingMeta.meetingStatus === "COMPLETED"
+                    ? "bg-emerald-100 text-emerald-800"
+                    : "bg-sky-100 text-[#1D4ED8]"
+                }`}
+              >
+                {meetingMeta.meetingStatus.replace("_", " ")}
+              </span>
+            )}
+          </div>
+          <h2 className="font-heading text-xl font-extrabold text-[#0A0F1A] mt-0.5">{title}</h2>
+          <p className="text-xs text-slate-500">
+            Joined as <strong>{selfInfo?.name || "Participant"}</strong> · {peers.length + 1} participant(s) connected
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {selfInfo?.role !== "engineer" && meetingMeta?.meetingStatus !== "COMPLETED" && (
+            <button
+              type="button"
+              disabled={completingMeeting}
+              onClick={() => void handleCompleteMeeting()}
+              className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 transition"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              {completingMeeting
+                ? "Completing..."
+                : meetingMeta?.isThreeWay
+                  ? "Complete 3-Way Meeting & Unlock Step 5"
+                  : "Complete Meeting Session"}
+            </button>
+          )}
+          <Link
+            href={returnHref}
+            className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 px-4 py-2 text-xs font-semibold text-[#0A0F1A] hover:border-[#0A192F]"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            {returnLabel}
+          </Link>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Left: Live Multi-Party Stage (Video + Screen Share + Voice) */}
+        <div className="lg:col-span-8 space-y-4">
+          <div
+            ref={stageRef}
+            className={`rounded-2xl border border-slate-200 bg-[#0A0F1A] text-white overflow-hidden shadow-xl ${
+              fullscreen ? "fixed inset-0 z-50 rounded-none flex flex-col" : ""
+            }`}
+          >
+            <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between text-xs">
+              <span className="inline-flex items-center gap-2 font-semibold text-sky-300">
+                <Users className="h-4 w-4" />
+                Live Conference Stage ({peers.length + 1} active)
+              </span>
+              <button
+                type="button"
+                onClick={() => void toggleFullscreen()}
+                className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 px-2.5 py-1 text-[11px] font-semibold"
+              >
+                {fullscreen ? (
+                  <>
+                    <Minimize2 className="h-3.5 w-3.5" /> Exit Full Screen
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 className="h-3.5 w-3.5" /> Full Screen
+                  </>
+                )}
+              </button>
+            </div>
+
+            <div className={`relative bg-[#070D19] p-4 ${fullscreen ? "flex-1" : "min-h-[380px]"}`}>
+              {speakerBlocked && (
+                <button
+                  type="button"
+                  onClick={unlockSpeaker}
+                  className="mb-3 inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white"
+                >
+                  <Volume2 className="h-3.5 w-3.5" /> Enable Speaker Audio
+                </button>
+              )}
+
+              {/* Primary Screen Share Presentation View if anyone is sharing */}
+              {screenPeer?.screenDataUrl ? (
+                <div className="space-y-3">
+                  <div className="relative rounded-xl overflow-hidden border border-sky-400/50 bg-black aspect-video">
+                    <img
+                      src={screenPeer.screenDataUrl}
+                      alt={`${screenPeer.name} shared screen`}
+                      className="h-full w-full object-contain"
+                    />
+                    <span className="absolute top-2.5 left-2.5 rounded-full bg-black/75 px-3 py-1 text-[11px] font-bold text-sky-300">
+                      {screenPeer.name} is sharing screen
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {peers.length === 0 ? (
+                    <div className="sm:col-span-2 rounded-xl border border-white/10 bg-white/5 p-10 text-center space-y-2">
+                      <Video className="h-8 w-8 text-sky-300 mx-auto" />
+                      <div className="text-sm font-bold text-white">
+                        Waiting for other participants to join...
+                      </div>
+                      <p className="text-xs text-slate-400">
+                        Via Codos Managers, Hiring Clients, or assigned Engineers can join via Management Portal or the meeting link, turn on Camera/Voice, and chat live on the right.
+                      </p>
+                    </div>
+                  ) : (
+                    peers.map((p) => (
+                      <div
+                        key={p.sessionKey}
+                        className="relative rounded-xl border border-white/15 bg-[#0F172A] aspect-video overflow-hidden flex items-center justify-center"
+                      >
+                        {p.isVideoActive && p.frameDataUrl ? (
+                          <img
+                            src={p.frameDataUrl}
+                            alt={p.name}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="text-center space-y-1 p-4">
+                            <div className="mx-auto h-10 w-10 rounded-full bg-[#1D4ED8]/30 text-sky-300 font-bold flex items-center justify-center uppercase">
+                              {p.name.slice(0, 2)}
+                            </div>
+                            <div className="text-xs font-semibold text-white">{p.name}</div>
+                            <div className="text-[10px] text-slate-400 uppercase">{p.role}</div>
+                          </div>
+                        )}
+                        <span className="absolute bottom-2 left-2 rounded-md bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-white">
+                          {p.name}
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {/* Local Previews */}
+              <div className="mt-3 flex flex-wrap gap-3">
+                <div
+                  className={`relative w-40 aspect-video rounded-lg border-2 border-sky-400 bg-black overflow-hidden ${
+                    camEnabled ? "block" : "hidden"
+                  }`}
+                >
+                  <video ref={localCamRef} autoPlay muted playsInline className="h-full w-full object-cover" />
+                  <span className="absolute bottom-1 left-1 rounded bg-black/75 px-1.5 py-0.5 text-[9px] font-bold">
+                    Your Camera
+                  </span>
+                </div>
+                <div
+                  className={`relative w-44 aspect-video rounded-lg border-2 border-emerald-400 bg-black overflow-hidden ${
+                    screenEnabled ? "block" : "hidden"
+                  }`}
+                >
+                  <video ref={localScreenRef} autoPlay muted playsInline className="h-full w-full object-contain" />
+                  <span className="absolute bottom-1 left-1 rounded bg-black/75 px-1.5 py-0.5 text-[9px] font-bold">
+                    Your Shared Screen
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Bottom Media Toolbar */}
+            <div className="px-4 py-3.5 border-t border-white/10 bg-[#0A0F1A] flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void toggleCamera()}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold transition ${
+                    camEnabled ? "bg-[#1D4ED8] text-white" : "bg-white/15 text-white hover:bg-white/25"
+                  }`}
+                >
+                  {camEnabled ? <Video className="h-3.5 w-3.5" /> : <VideoOff className="h-3.5 w-3.5" />}
+                  {camEnabled ? "Camera On" : "Open Camera"}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void toggleMic()}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold transition ${
+                    micEnabled ? "bg-emerald-600 text-white" : "bg-white/15 text-white hover:bg-white/25"
+                  }`}
+                >
+                  {micEnabled ? (
+                    <>
+                      <Mic className="h-3.5 w-3.5" /> Voice On
+                      <span
+                        className="inline-block h-2 rounded-full bg-white transition-all"
+                        style={{ width: `${Math.max(4, Math.min(20, Math.round(micLevel / 5)))}px` }}
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <MicOff className="h-3.5 w-3.5" /> Open Voice
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void toggleScreenShare()}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold transition ${
+                    screenEnabled ? "bg-amber-600 text-white" : "bg-white/15 text-white hover:bg-white/25"
+                  }`}
+                >
+                  {screenEnabled ? (
+                    <>
+                      <MonitorOff className="h-3.5 w-3.5" /> Stop Sharing Screen
+                    </>
+                  ) : (
+                    <>
+                      <MonitorUp className="h-3.5 w-3.5" /> Share Screen
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {mediaNotice && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+              {mediaNotice}
+            </div>
+          )}
+        </div>
+
+        {/* Right: Live Meeting Room Text Messages */}
+        <div className="lg:col-span-4">
+          <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden flex flex-col h-[500px]">
+            <div className="bg-[#0A192F] text-white px-5 py-3.5 flex items-center gap-2">
+              <MessageSquare className="h-4 w-4 text-sky-300" />
+              <div>
+                <div className="text-xs font-bold">Meeting Room Text Messages</div>
+                <div className="text-[10px] text-slate-300">
+                  Live chat across Manager, Client &amp; Participants
+                </div>
+              </div>
+            </div>
+
+            <div className="flex-1 p-4 space-y-2.5 overflow-y-auto bg-[#F8FAFC]">
+              {chatMessages.length === 0 ? (
+                <div className="text-center py-12 text-xs text-slate-500">
+                  Send text messages, links, or meeting decisions here in real time.
+                </div>
+              ) : (
+                chatMessages.map((msg) => (
+                  <div
+                    key={msg.id}
+                    className={`rounded-xl px-3.5 py-2.5 text-xs border ${
+                      msg.senderName === selfInfo?.name
+                        ? "bg-[#0A192F] text-white border-[#0A192F] ml-6"
+                        : "bg-white text-[#0A0F1A] border-slate-200 mr-6"
+                    }`}
+                  >
+                    <div className="text-[10px] opacity-75 font-semibold mb-0.5">
+                      {msg.senderName} · {new Date(msg.createdAt).toLocaleTimeString()}
+                    </div>
+                    <div className="whitespace-pre-wrap">{msg.body}</div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <form
+              onSubmit={handleSendChat}
+              className="p-3.5 border-t border-slate-200 bg-white flex gap-2"
+            >
+              <input
+                type="text"
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                placeholder="Type text message in meeting..."
+                className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-[#0A192F] focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={sendingChat || !chatInput.trim()}
+                className="inline-flex items-center gap-1 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] disabled:opacity-50"
+              >
+                <Send className="h-3.5 w-3.5" />
+                Send
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+

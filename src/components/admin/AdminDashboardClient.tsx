@@ -75,6 +75,8 @@ export function AdminDashboardClient({
     clients: [],
     requests: [],
     inquiries: [],
+    billingPlans: [],
+    projectUnits: [],
   });
   const [careersData, setCareersData] = useState<any>({
     domains: [],
@@ -155,6 +157,12 @@ export function AdminDashboardClient({
             <span className="hidden md:inline text-slate-300">
               {adminEmail} ({adminRole})
             </span>
+            <Link
+              href="/management"
+              className="inline-flex items-center gap-1 rounded-full bg-[#1D4ED8] px-3.5 py-1.5 font-bold text-white hover:bg-sky-600"
+            >
+              Management Portal →
+            </Link>
             <Link
               href="/"
               target="_blank"
@@ -442,6 +450,8 @@ export function AdminDashboardClient({
                   clients={pipelineData.clients}
                   requests={pipelineData.requests}
                   inquiries={pipelineData.inquiries}
+                  billingPlans={pipelineData.billingPlans || []}
+                  projectUnits={pipelineData.projectUnits || []}
                   talentData={talentData}
                   onReload={loadAll}
                   notify={notify}

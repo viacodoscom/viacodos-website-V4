@@ -290,7 +290,7 @@ portalRouter.post("/portal/meetings", async (req: AuthenticatedRequest, res) => 
         pipelineRequestId: pipe.id,
         scheduledSlot: new Date(scheduledSlot),
         timezone: String(timezone || "UTC"),
-        meetingLink: `https://meet.viacodos.com/3way-${meetingRoomCode}`,
+        meetingLink: `/meeting/3way-${meetingRoomCode}`,
         attendeesJson: JSON.stringify([
           `${session.name} (Client - ${session.companyName})`,
           "Via Codos Delivery Management Lead",

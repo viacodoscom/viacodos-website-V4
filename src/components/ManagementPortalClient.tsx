@@ -1,0 +1,556 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  ArrowLeft,
+  Briefcase,
+  Building2,
+  Calendar,
+  ExternalLink,
+  MessageSquare,
+  Plus,
+  Send,
+  ShieldCheck,
+  Users,
+  Video,
+} from "lucide-react";
+
+interface ClientOrgItem {
+  id: string;
+  name: string;
+  email: string;
+  companyName: string;
+  verificationStatus: string;
+}
+
+interface EngineerItem {
+  id: string;
+  talentId: string;
+  profileCode: string;
+  name: string;
+  email: string;
+  roleTitle: string;
+  domainName: string;
+}
+
+interface ManagementMsgItem {
+  id: string;
+  clientId: string;
+  talentId?: string | null;
+  senderRole: string;
+  senderName: string;
+  body: string;
+  createdAt: string;
+}
+
+interface UnifiedMeetingItem {
+  id: string;
+  source: string;
+  targetRole: string;
+  roomCode: string;
+  roomUrl: string;
+  title: string;
+  clientId: string | null;
+  talentId: string | null;
+  counterpartyLabel: string;
+  profileCode: string | null;
+  scheduledSlot: string;
+  timezone: string;
+  status: string;
+}
+
+export function ManagementPortalClient() {
+  const router = useRouter();
+  const [loading, setLoading] = useState(true);
+  const [viewer, setViewer] = useState<{
+    role: "manager";
+    name: string;
+    email: string;
+  } | null>(null);
+
+  const [targetType, setTargetType] = useState<"CLIENT" | "ENGINEER">("CLIENT");
+  const [clients, setClients] = useState<ClientOrgItem[]>([]);
+  const [engineers, setEngineers] = useState<EngineerItem[]>([]);
+  const [selectedClientId, setSelectedClientId] = useState<string>("");
+  const [selectedTalentId, setSelectedTalentId] = useState<string>("");
+
+  const [clientMessages, setClientMessages] = useState<ManagementMsgItem[]>([]);
+  const [engineerMessages, setEngineerMessages] = useState<ManagementMsgItem[]>([]);
+  const [meetings, setMeetings] = useState<UnifiedMeetingItem[]>([]);
+
+  const [draftMsg, setDraftMsg] = useState("");
+  const [sendingMsg, setSendingMsg] = useState(false);
+
+  const [newMeetingTitle, setNewMeetingTitle] = useState("");
+  const [newMeetingSlot, setNewMeetingSlot] = useState(
+    new Date().toISOString().slice(0, 16)
+  );
+  const [creatingMeeting, setCreatingMeeting] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const loadWorkspace = useCallback(async () => {
+    try {
+      const res = await fetch("/api/management", { cache: "no-store" });
+      if (res.status === 401) {
+        router.push("/admin/login");
+        return;
+      }
+      if (!res.ok) return;
+      const data = await res.json();
+      setViewer(data.viewer);
+      setClients(data.clients || []);
+      setEngineers(data.engineers || []);
+      setMeetings(data.meetings || []);
+      setClientMessages(data.clientMessages || []);
+      setEngineerMessages(data.engineerMessages || []);
+
+      if ((data.clients || []).length > 0) {
+        setSelectedClientId((prev) => prev || data.clients[0].id);
+      }
+      if ((data.engineers || []).length > 0) {
+        setSelectedTalentId((prev) => prev || data.engineers[0].talentId);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [router]);
+
+  useEffect(() => {
+    void loadWorkspace();
+    const timer = setInterval(() => void loadWorkspace(), 3500);
+    return () => clearInterval(timer);
+  }, [loadWorkspace]);
+
+  const activeTargetReady =
+    targetType === "CLIENT" ? Boolean(selectedClientId) : Boolean(selectedTalentId);
+
+  const visibleMessages =
+    targetType === "CLIENT"
+      ? clientMessages.filter((m) => m.clientId === selectedClientId)
+      : engineerMessages.filter((m) => m.talentId === selectedTalentId);
+
+  const selectedClient = clients.find((c) => c.id === selectedClientId);
+  const selectedEngineer = engineers.find((e) => e.talentId === selectedTalentId);
+  const activeCounterpartyName =
+    targetType === "CLIENT"
+      ? selectedClient?.companyName || "Selected Client"
+      : selectedEngineer
+        ? `${selectedEngineer.profileCode} — ${selectedEngineer.name}`
+        : "Selected Employer";
+
+  const handleSendMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = draftMsg.trim();
+    if (!text || !activeTargetReady) return;
+    setSendingMsg(true);
+    try {
+      const res = await fetch("/api/management", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "SEND_MESSAGE",
+          targetType,
+          clientId: targetType === "CLIENT" ? selectedClientId : undefined,
+          talentId: targetType === "ENGINEER" ? selectedTalentId : undefined,
+          body: text,
+        }),
+      });
+      if (res.ok) {
+        setDraftMsg("");
+        await loadWorkspace();
+      } else {
+        const d = await res.json();
+        setNotice(d.error || "Unable to send text message.");
+      }
+    } finally {
+      setSendingMsg(false);
+    }
+  };
+
+  const handleCreateMeetingRoom = async (e: React.FormEvent, instantJoin = false) => {
+    e.preventDefault();
+    if (!activeTargetReady) return;
+    setCreatingMeeting(true);
+    try {
+      const res = await fetch("/api/management", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "CREATE_MEETING",
+          targetType,
+          clientId: targetType === "CLIENT" ? selectedClientId : undefined,
+          talentId: targetType === "ENGINEER" ? selectedTalentId : undefined,
+          title:
+            newMeetingTitle.trim() ||
+            `Via Codos Management Sync — ${activeCounterpartyName}`,
+          scheduledSlot: newMeetingSlot || new Date().toISOString(),
+          timezone: "UTC",
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.roomUrl) {
+        setNewMeetingTitle("");
+        if (instantJoin) {
+          router.push(data.roomUrl);
+          return;
+        }
+        setNotice(`Online meeting room ready: ${data.roomUrl}`);
+        await loadWorkspace();
+      } else {
+        setNotice(data.error || "Unable to create online meeting room.");
+      }
+    } finally {
+      setCreatingMeeting(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="py-20 text-center text-sm text-slate-500">
+        Loading Via Codos Management Portal...
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            Via Codos Management Command Hub · For Delivery Managers Only
+          </div>
+          <h2 className="font-heading text-2xl font-extrabold text-[#0A0F1A] mt-0.5">
+            Client &amp; Employer Communications + Online Meeting Rooms
+          </h2>
+          <p className="text-xs text-slate-500 mt-1">
+            Signed in as <strong>{viewer?.name}</strong> ({viewer?.email}) · Clients reply from Client Portal; Employers reply from Employer Portal.
+          </p>
+        </div>
+
+        <Link
+          href="/admin"
+          className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-[#0A0F1A] hover:border-[#0A192F]"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Return to Admin Console
+        </Link>
+      </div>
+
+      {/* Audience Channel Switcher: Clients vs Employers / Engineers */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <button
+          type="button"
+          onClick={() => setTargetType("CLIENT")}
+          className={`text-left rounded-2xl border-2 p-4 transition flex items-center justify-between ${
+            targetType === "CLIENT"
+              ? "border-[#0A192F] bg-white shadow-sm"
+              : "border-slate-200 bg-white/70 hover:border-slate-300"
+          }`}
+        >
+          <div className="flex items-center gap-3">
+            <div className="h-10 w-10 rounded-xl bg-sky-50 flex items-center justify-center text-[#1D4ED8]">
+              <Building2 className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="text-sm font-bold text-[#0A0F1A]">
+                Clients ({clients.length})
+              </div>
+              <div className="text-[11px] text-slate-500">
+                Message &amp; launch online meetings with hiring organizations
+              </div>
+            </div>
+          </div>
+          <span
+            className={`rounded-full px-3 py-1 text-[10px] font-bold ${
+              targetType === "CLIENT" ? "bg-[#0A192F] text-white" : "bg-slate-100 text-slate-600"
+            }`}
+          >
+            {clientMessages.length} msgs
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setTargetType("ENGINEER")}
+          className={`text-left rounded-2xl border-2 p-4 transition flex items-center justify-between ${
+            targetType === "ENGINEER"
+              ? "border-[#1D4ED8] bg-white shadow-sm"
+              : "border-slate-200 bg-white/70 hover:border-slate-300"
+          }`}
+        >
+          <div className="flex items-center gap-3">
+            <div className="h-10 w-10 rounded-xl bg-indigo-50 flex items-center justify-center text-[#1D4ED8]">
+              <Briefcase className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="text-sm font-bold text-[#0A0F1A]">
+                Employers / Engineers ({engineers.length})
+              </div>
+              <div className="text-[11px] text-slate-500">
+                Message &amp; launch online meetings with deployed talent &amp; employers
+              </div>
+            </div>
+          </div>
+          <span
+            className={`rounded-full px-3 py-1 text-[10px] font-bold ${
+              targetType === "ENGINEER" ? "bg-[#1D4ED8] text-white" : "bg-slate-100 text-slate-600"
+            }`}
+          >
+            {engineerMessages.length} msgs
+          </span>
+        </button>
+      </div>
+
+      {notice && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800 flex items-center justify-between">
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice(null)} className="underline">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Left: Direct Text Messaging with Selected Client or Employer */}
+        <div className="lg:col-span-6 rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden flex flex-col min-h-[540px]">
+          <div className="bg-[#0A192F] text-white px-5 py-4 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <MessageSquare className="h-4 w-4 text-sky-300" />
+              <div>
+                <div className="text-sm font-bold">
+                  {targetType === "CLIENT"
+                    ? `Client Text Thread — ${activeCounterpartyName}`
+                    : `Employer Text Thread — ${activeCounterpartyName}`}
+                </div>
+                <div className="text-[11px] text-slate-300">
+                  Real-time text messages synced directly with their portal
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="p-3 bg-[#F8FAFC] border-b border-slate-200 flex flex-wrap gap-2 max-h-28 overflow-y-auto">
+            {targetType === "CLIENT" ? (
+              clients.length === 0 ? (
+                <span className="text-[11px] text-slate-500">No client organizations yet.</span>
+              ) : (
+                clients.map((c) => {
+                  const count = clientMessages.filter((m) => m.clientId === c.id).length;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setSelectedClientId(c.id)}
+                      className={`rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+                        selectedClientId === c.id
+                          ? "bg-[#1D4ED8] text-white"
+                          : "bg-white border border-slate-300 text-slate-700 hover:border-[#0A192F]"
+                      }`}
+                    >
+                      {c.companyName} ({count})
+                    </button>
+                  );
+                })
+              )
+            ) : engineers.length === 0 ? (
+              <span className="text-[11px] text-slate-500">No active employer/engineer accounts yet.</span>
+            ) : (
+              engineers.map((eng) => {
+                const count = engineerMessages.filter((m) => m.talentId === eng.talentId).length;
+                return (
+                  <button
+                    key={eng.id}
+                    type="button"
+                    onClick={() => setSelectedTalentId(eng.talentId)}
+                    className={`rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+                      selectedTalentId === eng.talentId
+                        ? "bg-[#1D4ED8] text-white"
+                        : "bg-white border border-slate-300 text-slate-700 hover:border-[#0A192F]"
+                    }`}
+                  >
+                    {eng.profileCode} · {eng.name} ({count})
+                  </button>
+                );
+              })
+            )}
+          </div>
+
+          <div className="flex-1 p-5 space-y-2.5 overflow-y-auto max-h-[360px] bg-[#F8FAFC]">
+            {visibleMessages.length === 0 ? (
+              <div className="text-center py-12 text-xs text-slate-500">
+                No direct messages yet with <strong>{activeCounterpartyName}</strong>. Send a text message below.
+              </div>
+            ) : (
+              visibleMessages.map((m) => {
+                const isSelf = m.senderRole === "manager";
+                return (
+                  <div
+                    key={m.id}
+                    className={`max-w-[85%] rounded-xl px-4 py-2.5 text-xs shadow-2xs ${
+                      isSelf
+                        ? "ml-auto bg-[#0A192F] text-white"
+                        : "mr-auto bg-white border border-slate-200 text-[#0A0F1A]"
+                    }`}
+                  >
+                    <div className="text-[10px] opacity-75 font-semibold mb-0.5">
+                      {m.senderName} · {new Date(m.createdAt).toLocaleTimeString()}
+                    </div>
+                    <div className="whitespace-pre-wrap leading-relaxed">{m.body}</div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <form
+            onSubmit={handleSendMessage}
+            className="p-4 border-t border-slate-200 bg-white flex gap-2"
+          >
+            <input
+              type="text"
+              value={draftMsg}
+              onChange={(e) => setDraftMsg(e.target.value)}
+              placeholder={`Message ${activeCounterpartyName}...`}
+              className="flex-1 rounded-xl border border-slate-300 px-3.5 py-2 text-xs focus:border-[#0A192F] focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={sendingMsg || !draftMsg.trim() || !activeTargetReady}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F] disabled:opacity-50"
+            >
+              <Send className="h-3.5 w-3.5" />
+              Send
+            </button>
+          </form>
+        </div>
+
+        {/* Right: Online Meeting Rooms */}
+        <div className="lg:col-span-6 space-y-5">
+          <form
+            onSubmit={(e) => void handleCreateMeetingRoom(e, false)}
+            className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#0A0F1A]">
+                <Video className="h-4 w-4 text-[#1D4ED8]" />
+                Online Meeting Room ({targetType === "CLIENT" ? "With Client" : "With Employer"})
+              </div>
+              <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-[10px] font-bold text-[#1D4ED8]">
+                {activeCounterpartyName}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Meeting Topic / Title
+                </label>
+                <input
+                  type="text"
+                  value={newMeetingTitle}
+                  onChange={(e) => setNewMeetingTitle(e.target.value)}
+                  placeholder="e.g. Delivery Review & Alignment"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Date &amp; Time (UTC)
+                </label>
+                <input
+                  type="datetime-local"
+                  value={newMeetingSlot}
+                  onChange={(e) => setNewMeetingSlot(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2.5">
+              <button
+                type="button"
+                disabled={creatingMeeting || !activeTargetReady}
+                onClick={(e) => void handleCreateMeetingRoom(e, true)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F] disabled:opacity-50"
+              >
+                <Video className="h-3.5 w-3.5" />
+                Start Instant Online Meeting →
+              </button>
+              <button
+                type="submit"
+                disabled={creatingMeeting || !activeTargetReady}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#0A192F] px-4 py-2 text-xs font-semibold text-[#0A192F] hover:bg-[#0A192F] hover:text-white disabled:opacity-50"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Schedule Room
+              </button>
+            </div>
+          </form>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+            <div className="flex items-center gap-2 text-sm font-bold text-[#0A0F1A]">
+              <Users className="h-4 w-4 text-[#1D4ED8]" />
+              All Active &amp; Scheduled Online Meeting Rooms ({meetings.length})
+            </div>
+
+            {meetings.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4">
+                No online meeting rooms scheduled yet. Use the launcher above to open a room with any client or employer.
+              </p>
+            ) : (
+              <div className="space-y-3 max-h-[390px] overflow-y-auto pr-1">
+                {meetings.map((m) => (
+                  <div
+                    key={m.id}
+                    className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4 flex flex-wrap items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-bold bg-[#0A192F] text-white px-2 py-0.5 rounded text-[10px]">
+                          {m.roomCode}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            m.targetRole === "ENGINEER"
+                              ? "bg-indigo-100 text-indigo-800"
+                              : m.source === "THREE_WAY_PIPELINE"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-sky-100 text-[#1D4ED8]"
+                          }`}
+                        >
+                          {m.source === "THREE_WAY_PIPELINE"
+                            ? "3-Way Call"
+                            : m.targetRole === "ENGINEER"
+                              ? "Employer Sync"
+                              : "Client Sync"}
+                        </span>
+                        <span className="text-slate-500">{m.counterpartyLabel}</span>
+                      </div>
+                      <div className="font-bold text-[#0A0F1A] text-sm">{m.title}</div>
+                      <div className="inline-flex items-center gap-1.5 text-[11px] text-slate-500">
+                        <Calendar className="h-3 w-3" />
+                        {new Date(m.scheduledSlot).toLocaleString()} ({m.timezone})
+                      </div>
+                    </div>
+
+                    <Link
+                      href={m.roomUrl}
+                      className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
+                    >
+                      Join Meeting Room
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </Link>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

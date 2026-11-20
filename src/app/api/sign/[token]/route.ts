@@ -128,19 +128,15 @@ export async function POST(
       }),
     ]);
 
-    // If linked to a client hiring pipeline request, advance stage to CONTRACT (or HIRED + mark talent PLACED!)
+    // If linked to a client hiring pipeline request, advance stage to PAYMENT step before final HIRED/PLACED
     if (sigReq.pipelineRequestId) {
       const pipe = await prisma.profileRequest.findUnique({
         where: { id: sigReq.pipelineRequestId },
       });
-      if (pipe) {
+      if (pipe && pipe.stage !== "HIRED") {
         await prisma.profileRequest.update({
           where: { id: pipe.id },
-          data: { stage: "HIRED" },
-        });
-        await prisma.talentProfile.update({
-          where: { id: pipe.talentId },
-          data: { placementStatus: "PLACED" },
+          data: { stage: "PAYMENT" },
         });
       }
     }

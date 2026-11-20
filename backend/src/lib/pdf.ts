@@ -179,15 +179,15 @@ export async function generateSignedAgreementPdf(input: GenerateSignedPdfInput):
     y -= 4;
   }
 
-  if (y < 230) {
+  if (y < 290) {
     page = pdfDoc.addPage([pageWidth, pageHeight]);
-    y = pageHeight - 60;
+    y = pageHeight - 54;
   } else {
     y -= 14;
   }
 
   const boxTop = y;
-  const boxHeight = 185;
+  const boxHeight = 236;
   const boxWidth = pageWidth - marginX * 2;
   page.drawRectangle({
     x: marginX,
@@ -199,7 +199,7 @@ export async function generateSignedAgreementPdf(input: GenerateSignedPdfInput):
     color: rgb(0.985, 0.99, 1),
   });
 
-  page.drawText("ELECTRONIC SIGNATURE & EXECUTION CERTIFICATE", {
+  page.drawText("ELECTRONIC SIGNATURE & DUAL-PARTY EXECUTION CERTIFICATE", {
     x: marginX + 14,
     y: boxTop - 20,
     size: 10,
@@ -209,8 +209,16 @@ export async function generateSignedAgreementPdf(input: GenerateSignedPdfInput):
 
   const fieldX = marginX + 14;
   const fieldY = boxTop - 108;
-  const fieldW = 240;
-  const fieldH = 74;
+  const fieldW = 224;
+  const fieldH = 68;
+
+  page.drawText("PARTY A — CLIENT AUTHORIZED SIGNATORY", {
+    x: fieldX,
+    y: boxTop - 36,
+    size: 7.5,
+    font: fontBold,
+    color: slate,
+  });
 
   page.drawRectangle({
     x: fieldX,
@@ -229,7 +237,7 @@ export async function generateSignedAgreementPdf(input: GenerateSignedPdfInput):
       const imgBytes = Buffer.from(base64Match[2], "base64");
       const embeddedImg =
         imgType === "png" ? await pdfDoc.embedPng(imgBytes) : await pdfDoc.embedJpg(imgBytes);
-      const dims = embeddedImg.scaleToFit(fieldW - 16, fieldH - 14);
+      const dims = embeddedImg.scaleToFit(fieldW - 14, fieldH - 12);
       const xOffsetPct = Math.min(Math.max(input.signaturePosition?.xPct ?? 0.1, 0), 0.7);
       const yOffsetPct = Math.min(Math.max(input.signaturePosition?.yPct ?? 0.2, 0), 0.7);
       const drawX = fieldX + 6 + xOffsetPct * Math.max(fieldW - dims.width - 12, 0);
@@ -244,49 +252,105 @@ export async function generateSignedAgreementPdf(input: GenerateSignedPdfInput):
   } catch (err) {
     console.error("Signature image embed fallback:", err);
     page.drawText(sanitizePdfText(input.signerFullName), {
-      x: fieldX + 16,
-      y: fieldY + 30,
-      size: 16,
+      x: fieldX + 14,
+      y: fieldY + 28,
+      size: 15,
       font: fontBold,
       color: navy,
     });
   }
 
-  const metaX = fieldX + fieldW + 20;
   page.drawText(sanitizePdfText(`Signed By: ${input.signerFullName}`), {
-    x: metaX,
-    y: boxTop - 46,
-    size: 9.5,
+    x: fieldX,
+    y: fieldY - 14,
+    size: 8.5,
     font: fontBold,
     color: black,
   });
-  if (input.signerTitle) {
-    page.drawText(sanitizePdfText(`Title/Role: ${input.signerTitle}`), {
-      x: metaX,
-      y: boxTop - 62,
-      size: 8.5,
+  page.drawText(
+    sanitizePdfText(
+      `${input.signerTitle ? `${input.signerTitle} · ` : ""}Date: ${input.signedDateText}`
+    ),
+    {
+      x: fieldX,
+      y: fieldY - 27,
+      size: 8,
       font: fontRegular,
       color: slate,
-    });
+    }
+  );
+  page.drawText(sanitizePdfText(`Method: ${input.signatureMode} · IP: ${input.signerIp || "Recorded"}`), {
+    x: fieldX,
+    y: fieldY - 39,
+    size: 7.5,
+    font: fontRegular,
+    color: slate,
+  });
+
+  const dirFieldX = marginX + boxWidth - fieldW - 14;
+  page.drawText("PARTY B — VIA CODOS (PVT) LTD DIRECTOR SEAL", {
+    x: dirFieldX,
+    y: boxTop - 36,
+    size: 7.5,
+    font: fontBold,
+    color: slate,
+  });
+  page.drawRectangle({
+    x: dirFieldX,
+    y: fieldY,
+    width: fieldW,
+    height: fieldH,
+    borderColor: borderGray,
+    borderWidth: 1,
+    color: rgb(1, 1, 1),
+  });
+
+  try {
+    const candidateStampPaths = [
+      path.join(process.cwd(), "public", "assets", "viacodos-director-sign.jpg"),
+      path.join(process.cwd(), "..", "public", "assets", "viacodos-director-sign.jpg"),
+    ];
+    let stampBytes: Buffer | null = null;
+    for (const p of candidateStampPaths) {
+      try {
+        stampBytes = await fs.readFile(p);
+        break;
+      } catch {
+        // Try next path
+      }
+    }
+    if (stampBytes) {
+      const directorImg = await pdfDoc.embedJpg(stampBytes);
+      const dims = directorImg.scaleToFit(fieldW - 12, fieldH - 8);
+      page.drawImage(directorImg, {
+        x: dirFieldX + (fieldW - dims.width) / 2,
+        y: fieldY + (fieldH - dims.height) / 2,
+        width: dims.width,
+        height: dims.height,
+      });
+    }
+  } catch (err) {
+    console.error("Director stamp embed fallback:", err);
   }
-  page.drawText(sanitizePdfText(`Date Signed: ${input.signedDateText}`), {
-    x: metaX,
-    y: boxTop - 78,
+
+  page.drawText(sanitizePdfText(`${input.partyBName} (PV 00360256)`), {
+    x: dirFieldX,
+    y: fieldY - 14,
     size: 8.5,
+    font: fontBold,
+    color: black,
+  });
+  page.drawText("Authorized Signatory: Director", {
+    x: dirFieldX,
+    y: fieldY - 27,
+    size: 8,
     font: fontRegular,
     color: slate,
   });
-  page.drawText(sanitizePdfText(`Method: ${input.signatureMode} Electronic Signature`), {
-    x: metaX,
-    y: boxTop - 94,
-    size: 8.5,
-    font: fontRegular,
-    color: slate,
-  });
-  page.drawText(sanitizePdfText(`Signer IP: ${input.signerIp || "Recorded"}`), {
-    x: metaX,
-    y: boxTop - 110,
-    size: 8.5,
+  page.drawText(sanitizePdfText(`Email: ${input.partyBEmail}`), {
+    x: dirFieldX,
+    y: fieldY - 39,
+    size: 7.5,
     font: fontRegular,
     color: slate,
   });
@@ -299,25 +363,25 @@ export async function generateSignedAgreementPdf(input: GenerateSignedPdfInput):
     .digest("hex");
 
   page.drawText(
-    "Consent: Signer checked 'I agree to sign electronically' and consented to legally binding electronic execution.",
+    "Consent: Signer checked 'I agree to sign electronically' and consented to legally binding dual-party electronic execution.",
     {
       x: marginX + 14,
-      y: boxTop - 134,
-      size: 8,
+      y: boxTop - 180,
+      size: 7.8,
       font: fontRegular,
       color: slate,
     }
   );
   page.drawText(`Verification SHA-256: ${verificationHash}`, {
     x: marginX + 14,
-    y: boxTop - 152,
+    y: boxTop - 198,
     size: 7.5,
     font: fontBold,
     color: navy,
   });
-  page.drawText("Via Codos (PVT) LTD · Galle, Ginthota, Sri Lanka · info@viacodos.com", {
+  page.drawText("Via Codos (PVT) LTD · PV 00360256 · Galle, Ginthota, Sri Lanka · info@viacodos.com", {
     x: marginX + 14,
-    y: boxTop - 170,
+    y: boxTop - 216,
     size: 7.5,
     font: fontRegular,
     color: slate,

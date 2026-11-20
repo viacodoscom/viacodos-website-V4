@@ -348,3 +348,15 @@ export async function createClientEngineerMessage(input: {
   return rows[0];
 }
 
+export async function listAllEngineerAccounts(): Promise<
+  Array<Omit<EngineerAccountRow, "passwordHash">>
+> {
+  await ensureEngineerStore();
+  return prisma.$queryRaw<Array<Omit<EngineerAccountRow, "passwordHash">>>`
+    SELECT "id", "talentId", "profileCode", "email", "name", "status", "createdAt"
+    FROM "EngineerAccount"
+    WHERE "status" = 'ACTIVE'
+    ORDER BY "profileCode" ASC
+  `;
+}
+

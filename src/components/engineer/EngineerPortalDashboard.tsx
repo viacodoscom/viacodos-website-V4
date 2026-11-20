@@ -14,10 +14,12 @@ import {
   MessageSquare,
   Plus,
   Send,
+  ShieldCheck,
   Sparkles,
   UserCheck,
   Video,
 } from "lucide-react";
+import { PortalManagementConnectPanel } from "@/components/PortalManagementConnectPanel";
 
 interface TaskItem {
   id: string;
@@ -100,7 +102,7 @@ interface WorkspacePayload {
   messages: MessageItem[];
 }
 
-type PortalTab = "tasks" | "interviews" | "messages" | "meetings";
+type PortalTab = "tasks" | "interviews" | "messages" | "meetings" | "management";
 
 export function EngineerPortalDashboard() {
   const router = useRouter();
@@ -320,7 +322,15 @@ export function EngineerPortalDashboard() {
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveTab("management")}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-semibold text-white hover:bg-sky-600 transition"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              Connect with Management
+            </button>
             <button
               type="button"
               onClick={handleLogout}
@@ -339,7 +349,7 @@ export function EngineerPortalDashboard() {
         )}
 
         {/* Quick Metric Navigation Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
           {[
             {
               id: "tasks" as const,
@@ -364,10 +374,17 @@ export function EngineerPortalDashboard() {
             },
             {
               id: "meetings" as const,
-              label: "Management Calls",
+              label: "3-Way Client Calls",
               count: allMeetings.length,
-              sub: "3-way scheduled sessions",
+              sub: "Client + Manager sessions",
               icon: Calendar,
+            },
+            {
+              id: "management" as const,
+              label: "Via Codos Management",
+              count: "Chat",
+              sub: "Direct managers & meetings",
+              icon: ShieldCheck,
             },
           ].map((card) => {
             const Icon = card.icon;
@@ -822,11 +839,19 @@ export function EngineerPortalDashboard() {
                     <div className="text-xs text-slate-600">
                       Slot: <strong>{new Date(m.scheduledSlot).toLocaleString()}</strong> ({m.timezone})
                     </div>
-                    {m.meetingLink && (
-                      <div className="font-mono text-xs text-[#1D4ED8] break-all">
-                        {m.meetingLink}
-                      </div>
-                    )}
+                    {m.meetingLink && (() => {
+                      const match = m.meetingLink.match(/(3way-[a-z0-9-]+|mgmt-[a-z0-9-]+)$/i);
+                      const roomHref = match ? `/meeting/${match[1]}` : m.meetingLink;
+                      return (
+                        <Link
+                          href={roomHref}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
+                        >
+                          <Video className="h-3.5 w-3.5" />
+                          Join Online Meeting Room →
+                        </Link>
+                      );
+                    })()}
                     {m.notes && (
                       <div className="rounded-lg bg-[#F8FAFC] border border-slate-200 p-2.5 text-xs text-slate-600">
                         {m.notes}
@@ -837,6 +862,17 @@ export function EngineerPortalDashboard() {
               </div>
             )}
           </div>
+        )}
+
+        {/* ==================================================================
+            TAB 5: CONNECT WITH VIA CODOS MANAGEMENT (TEXT CHAT & MEETINGS)
+           ================================================================== */}
+        {activeTab === "management" && (
+          <PortalManagementConnectPanel
+            apiEndpoint="/api/engineer/management"
+            viewerRole="engineer"
+            portalLabel="Employer Portal"
+          />
         )}
       </div>
     </div>

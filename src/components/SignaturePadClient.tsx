@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { sanitizeRichHtml } from "@/lib/sanitize";
 import {
   PenTool,
@@ -12,6 +13,8 @@ import {
   Move,
   Mail,
   ShieldCheck,
+  ArrowRight,
+  LogIn,
 } from "lucide-react";
 
 interface SigReqView {
@@ -234,9 +237,47 @@ export function SignaturePadClient({ initialRequest }: { initialRequest: SigReqV
             <Mail className="h-4 w-4" />
             Signed PDF dispatched to both {reqData.clientEmail} and {reqData.partyBEmail}
           </div>
+          <div className="rounded-xl border border-slate-200 bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1 text-xs">
+              <div className="font-bold uppercase tracking-wider text-[#0A192F]">
+                Counter-Signed By Party B
+              </div>
+              <div className="font-semibold text-slate-800">{reqData.partyBName} (PV 00360256)</div>
+              <div className="text-slate-500">Authorized Signatory: Director · {reqData.partyBEmail}</div>
+            </div>
+            <img
+              src="/assets/viacodos-director-sign.jpg"
+              alt="Via Codos (PVT) LTD PV 00360256 Director Signature"
+              className="h-20 w-auto object-contain mix-blend-multiply"
+            />
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-emerald-200 bg-gradient-to-r from-emerald-50 via-white to-sky-50 p-5 space-y-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-[#0A192F]">
+            <span className="rounded-full bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white">
+              Contract Signed
+            </span>
+            <ArrowRight className="h-4 w-4 text-emerald-600 shrink-0" />
+            <span className="inline-flex items-center gap-1.5 text-[#1D4ED8]">
+              <LogIn className="h-4 w-4" />
+              Next Step: Complete Pipeline Payment in Client Portal (PayHere · Dodo · PayPal)
+            </span>
+          </div>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            <strong>Pre-Instruction:</strong> Return to your Client Portal to complete the hiring pipeline payment step via <strong>PayHere, Dodo Payments, or PayPal</strong> and activate your placed engineer. Once placed, manage tasks directly inside the portal with remaining retainers settled at the <strong>end of each month</strong>.
+          </p>
         </div>
 
         <div className="flex flex-wrap gap-3">
+          <Link
+            href="/portal"
+            className="inline-flex items-center gap-2 rounded-full bg-[#1D4ED8] px-6 py-3 text-sm font-bold text-white hover:bg-[#0A192F] transition"
+          >
+            <LogIn className="h-4 w-4" />
+            Proceed to Pipeline Payment in Client Portal
+            <ArrowRight className="h-4 w-4" />
+          </Link>
           <a
             href={`/api/sign/${reqData.token}/pdf`}
             target="_blank"
@@ -327,6 +368,28 @@ export function SignaturePadClient({ initialRequest }: { initialRequest: SigReqV
                   Create your signature on the right, then tap or drag anywhere in this box to place it on the signature field.
                 </div>
               )}
+            </div>
+
+            {/* Party B Pre-Executed Director Stamp & Signature Block */}
+            <div className="pt-3 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl bg-white border p-4">
+              <div className="space-y-1 text-xs">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-[#1D4ED8]">
+                  Party B — Pre-Executed Authorized Signatory
+                </div>
+                <div className="font-bold text-[#0A0F1A]">
+                  {reqData.partyBName} · Reg. PV 00360256
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  Authorized Director Signature &amp; Company Stamp (included in stamped PDF)
+                </div>
+              </div>
+              <div className="shrink-0 rounded-lg border border-slate-200 bg-white px-3 py-1.5">
+                <img
+                  src="/assets/viacodos-director-sign.jpg"
+                  alt="Via Codos (PVT) LTD Director Seal and Signature"
+                  className="h-20 w-auto object-contain mix-blend-multiply"
+                />
+              </div>
             </div>
           </div>
         </div>

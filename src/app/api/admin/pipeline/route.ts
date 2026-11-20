@@ -3,6 +3,16 @@ import { prisma } from "@/lib/prisma";
 import { getAdminSession, hasAdminRole } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { dispatchEmail } from "@/lib/email";
+import {
+  getCycleDueDetails,
+  listAllBillingPlansForAdmin,
+  markBillingReminderSent,
+  updateBillingPlanByAdmin,
+} from "@/lib/payment-store";
+import {
+  listAllProjectTaskUnitsForAdmin,
+  updateProjectTaskUnitByAdmin,
+} from "@/lib/project-task-store";
 
 const PIPELINE_ROLES = ["SUPER_ADMIN", "RECRUITER"];
 
@@ -13,7 +23,7 @@ export async function GET() {
     return NextResponse.json({ error: "Forbidden: insufficient permissions." }, { status: 403 });
   }
 
-  const [clients, requests, inquiries] = await Promise.all([
+  const [clients, requests, inquiries, rawPlans, projectUnits] = await Promise.all([
     prisma.clientUser.findMany({ orderBy: { createdAt: "desc" } }),
     prisma.profileRequest.findMany({
       include: {
@@ -25,9 +35,40 @@ export async function GET() {
       orderBy: { updatedAt: "desc" },
     }),
     prisma.staffingInquiry.findMany({ orderBy: { createdAt: "desc" } }),
+    listAllBillingPlansForAdmin(),
+    listAllProjectTaskUnitsForAdmin(),
   ]);
 
-  return NextResponse.json({ clients, requests, inquiries });
+  const clientMap = new Map(clients.map((c) => [c.id, c]));
+  const billingPlans = rawPlans.map((plan) => {
+    const due = getCycleDueDetails(plan);
+    const c = clientMap.get(plan.clientId);
+    return {
+      ...plan,
+      amountDueNowUsd: due.amountUsd,
+      cycleLabel: due.cycleLabel,
+      clientCompany: c?.companyName || "Client",
+      clientEmail: c?.email || "",
+      clientName: c?.name || "",
+    };
+  });
+
+  const enrichedProjectUnits = projectUnits.map((u) => {
+    const c = clientMap.get(u.clientId);
+    return {
+      ...u,
+      clientCompany: c?.companyName || "Client",
+      clientEmail: c?.email || "",
+    };
+  });
+
+  return NextResponse.json({
+    clients,
+    requests,
+    inquiries,
+    billingPlans,
+    projectUnits: enrichedProjectUnits,
+  });
 }
 
 export async function POST(req: NextRequest) {
@@ -139,6 +180,102 @@ export async function POST(req: NextRequest) {
         summary: `Marked talent profile Placed via pipeline request ${pipe.id}`,
       });
       return NextResponse.json({ ok: true });
+    }
+
+    if (action === "UPDATE_BILLING_PLAN") {
+      const updated = await updateBillingPlanByAdmin({
+        planId: String(body.planId || ""),
+        fullMonthlyRateUsd:
+          body.fullMonthlyRateUsd !== undefined ? Number(body.fullMonthlyRateUsd) : undefined,
+        initialDepositUsd:
+          body.initialDepositUsd !== undefined ? Number(body.initialDepositUsd) : undefined,
+        firstMonthBalanceUsd:
+          body.firstMonthBalanceUsd !== undefined ? Number(body.firstMonthBalanceUsd) : undefined,
+        nextDueDate: body.nextDueDate ? String(body.nextDueDate) : undefined,
+        recurringDayOfMonth:
+          body.recurringDayOfMonth !== undefined ? Number(body.recurringDayOfMonth) : undefined,
+        currentCycleNumber:
+          body.currentCycleNumber !== undefined ? Number(body.currentCycleNumber) : undefined,
+        status: body.status ? String(body.status) : undefined,
+      });
+      if (!updated) {
+        return NextResponse.json({ error: "Billing schedule not found." }, { status: 404 });
+      }
+      await recordAuditLog({
+        actorId: session.userId,
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: "UPDATE_BILLING_PLAN",
+        entityType: "MonthlyBillingPlan",
+        entityId: updated.id,
+        entityLabel: updated.profileCode,
+        summary: `Updated recurring date (${updated.nextDueDate}) & pricing ($${updated.fullMonthlyRateUsd}/mo, 1st mo bal $${updated.firstMonthBalanceUsd}) for ${updated.profileCode}.`,
+      });
+      return NextResponse.json({ plan: updated });
+    }
+
+    if (action === "NOTIFY_BILLING_DUE") {
+      const planId = String(body.planId || "");
+      const plans = await listAllBillingPlansForAdmin();
+      const target = plans.find((p) => p.id === planId);
+      if (!target) {
+        return NextResponse.json({ error: "Billing schedule not found." }, { status: 404 });
+      }
+      const client = await prisma.clientUser.findUnique({ where: { id: target.clientId } });
+      if (!client) {
+        return NextResponse.json({ error: "Client not found." }, { status: 404 });
+      }
+      const due = getCycleDueDetails(target);
+      const customNote =
+        typeof body.message === "string" && body.message.trim()
+          ? body.message.trim()
+          : `Recurring payment reminder: $${due.amountUsd.toLocaleString()} USD (${due.cycleLabel}) for ${target.profileCode} is due on ${target.nextDueDate}. Please complete full cycle payment in Client Portal -> Payments.`;
+
+      const updated = await markBillingReminderSent(target.id, customNote);
+
+      await dispatchEmail({
+        toEmail: client.email,
+        ccEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
+        subject: `Recurring Payment Due Notification (${target.nextDueDate}) — ${target.profileCode}`,
+        bodyText: `Dear ${client.name},\n\nThis is your scheduled recurring billing notice for ${target.profileCode} (${target.roleTitle}).\n\nCycle: ${due.cycleLabel}\nDue Date: ${target.nextDueDate}\nFull Balance Amount Due: $${due.amountUsd.toLocaleString()} USD\n\nPlease sign in to your Client Portal (/portal -> Payments tab) to settle the full due amount via PayHere, Dodo Payments, or PayPal. Your official Monthly Payslip PDF will be issued automatically once paid.\n\nRegards,\nVia Codos Legal & Finance`,
+        relatedEntity: `MonthlyBillingPlan:${target.id}`,
+      });
+
+      await recordAuditLog({
+        actorId: session.userId,
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: "NOTIFY_BILLING_DUE",
+        entityType: "MonthlyBillingPlan",
+        entityId: target.id,
+        entityLabel: target.profileCode,
+        summary: `Sent recurring due notification ($${due.amountUsd} due ${target.nextDueDate}) to ${client.email}.`,
+      });
+      return NextResponse.json({ plan: updated });
+    }
+
+    if (action === "UPDATE_PROJECT_UNIT") {
+      const updated = await updateProjectTaskUnitByAdmin({
+        unitId: String(body.unitId || ""),
+        unitPriceUsd: body.unitPriceUsd !== undefined ? Number(body.unitPriceUsd) : undefined,
+        taskUnitsCount:
+          body.taskUnitsCount !== undefined ? Number(body.taskUnitsCount) : undefined,
+        status: body.status ? String(body.status) : undefined,
+      });
+      if (!updated) {
+        return NextResponse.json({ error: "Project task unit not found." }, { status: 404 });
+      }
+      await recordAuditLog({
+        actorId: session.userId,
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: "UPDATE_PROJECT_UNIT",
+        entityType: "ProjectTaskUnit",
+        entityId: updated.id,
+        entityLabel: updated.title,
+        summary: `Updated task unit price/status (${updated.taskUnitsCount} x $${updated.unitPriceUsd} = $${updated.totalAmountUsd}, ${updated.status}).`,
+      });
+      return NextResponse.json({ unit: updated });
     }
 
     return NextResponse.json({ error: "Unknown action." }, { status: 400 });

@@ -253,6 +253,12 @@ export default async function HomePage() {
                 >
                   Submit Engineer Request
                 </Link>
+                <Link
+                  href="/staff-augmentation/request?mode=project"
+                  className="inline-flex items-center gap-2 rounded-full border border-[#1D4ED8]/40 bg-sky-50 px-5 py-3 text-sm font-semibold text-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white transition"
+                >
+                  Outsource Project (Pay Per Task Unit)
+                </Link>
               </div>
             </Reveal>
 

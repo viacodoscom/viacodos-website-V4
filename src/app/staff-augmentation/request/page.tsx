@@ -11,11 +11,11 @@ export default function StaffAugmentationRequestPage() {
       <PageBanner
         crumbs={[
           { label: "Talent Bench", href: "/talent" },
-          { label: "Request Engineers" },
+          { label: "Engage Talent or Project" },
         ]}
-        eyebrow="Staff Augmentation Intake"
-        title="Request Engineering or Management Talent"
-        subtitle="Submit your structured requirements below. Our delivery team will match vetted specialists and contact you under NDA."
+        eyebrow="Two Clear Engagement Tracks"
+        title="Staff Augmentation or Project Task-Unit Outsourcing"
+        subtitle="Hire dedicated engineers billed month-end and managed via your Client Portal — or outsource a project-only scope and pay per completed Task Unit."
       />
       <section className="py-12 bg-[#F8FAFC]">
         <div className="mx-auto max-w-4xl px-4 sm:px-6">

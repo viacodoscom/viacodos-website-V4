@@ -77,25 +77,58 @@ export async function POST(
       timestamp: string;
     }>;
 
+    const isUnanswered = (ans: string) => {
+      const trimmed = (ans || "").trim();
+      if (!trimmed || trimmed.length < 2) return true;
+      return (
+        trimmed === "(No answer provided)" ||
+        trimmed === "(Candidate provided verbal/recorded response)"
+      );
+    };
+
     const enriched = entries.map((e) => {
+      if (isUnanswered(e.answer)) {
+        return {
+          ...e,
+          questionScore: 0,
+          aiEvaluation: "No answer submitted (0/100 marks for this question).",
+        };
+      }
       const wordCount = (e.answer || "").trim().split(/\s+/).filter(Boolean).length;
+      const questionScore =
+        wordCount >= 25
+          ? Math.min(98, 84 + Math.round((Math.min(wordCount - 25, 35) / 35) * 14))
+          : wordCount >= 12
+            ? 62 + Math.round(((wordCount - 12) / 12) * 20)
+            : wordCount >= 4
+              ? 35 + Math.round(((wordCount - 4) / 7) * 25)
+              : Math.min(30, wordCount * 8);
+
       const aiEvaluation =
-        wordCount >= 20
-          ? "Detailed technical articulation covering architecture & trade-offs."
-          : wordCount >= 6
-          ? "Clear, concise response addressing core prompt."
-          : "Brief response recorded; recommend deeper follow-up in 3-way meeting.";
-      return { ...e, aiEvaluation };
+        wordCount >= 25
+          ? `Detailed technical articulation (${questionScore}/100).`
+          : wordCount >= 12
+            ? `Clear technical response (${questionScore}/100).`
+            : `Brief response recorded (${questionScore}/100).`;
+      return { ...e, questionScore, aiEvaluation };
     });
 
-    const avgWords =
-      enriched.reduce(
-        (acc, e) => acc + (e.answer || "").trim().split(/\s+/).filter(Boolean).length,
-        0
-      ) / Math.max(enriched.length, 1);
-    const overallScore = Math.min(97, Math.max(72, Math.round(70 + avgWords * 0.8)));
+    const answeredCount = enriched.filter((e) => e.questionScore > 0).length;
+    const overallScore =
+      answeredCount === 0
+        ? 0
+        : Math.round(
+            enriched.reduce((acc, e) => acc + e.questionScore, 0) / Math.max(enriched.length, 1)
+          );
 
-    const aiSummary = `AI Interview completed across ${enriched.length} customized prompt(s). Candidate demonstrated strong domain alignment (Score: ${overallScore}/100). Full recording and Q&A transcript archived for Client Portal review.`;
+    const aiSummary =
+      answeredCount === 0
+        ? `No answers were submitted across ${enriched.length} prompt(s) (Score: 0/100).`
+        : overallScore < 50
+          ? `Partial interview completion: ${answeredCount} of ${enriched.length} prompt(s) answered (Score: ${overallScore}/100). Full recording and Q&A transcript archived for Client Portal review.`
+          : overallScore < 75
+            ? `Interview completed across ${answeredCount} of ${enriched.length} prompt(s) with moderate technical detail (Score: ${overallScore}/100). Transcript archived for Client Portal review.`
+            : `AI Interview completed across ${answeredCount} of ${enriched.length} prompt(s). Candidate demonstrated strong domain alignment (Score: ${overallScore}/100). Full recording and Q&A transcript archived for Client Portal review.`;
 
     const updated = await prisma.aiInterviewSession.update({
       where: { id: session.id },

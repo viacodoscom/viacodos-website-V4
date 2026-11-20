@@ -18,7 +18,67 @@ import {
   MessageSquare,
   ClipboardList,
   Send,
+  CreditCard,
+  FolderKanban,
+  ArrowRight,
+  Bell,
+  Download,
 } from "lucide-react";
+import { PortalManagementConnectPanel } from "@/components/PortalManagementConnectPanel";
+
+interface BillingPlanItem {
+  id: string;
+  pipelineRequestId: string;
+  profileCode: string;
+  roleTitle: string;
+  fullMonthlyRateUsd: number;
+  initialDepositUsd: number;
+  firstMonthBalanceUsd: number;
+  currentCycleNumber: number;
+  nextDueDate: string;
+  recurringDayOfMonth: number;
+  reminderSentAt: string | null;
+  reminderMessage: string | null;
+  lastPaidAt: string | null;
+  status: string;
+  amountDueNowUsd: number;
+  cycleLabel: string;
+  nextPurpose: "STAFF_ONBOARDING" | "STAFF_MONTH_END";
+}
+
+interface ProjectTaskUnitItem {
+  id: string;
+  projectName: string;
+  title: string;
+  description: string | null;
+  unitPriceUsd: number;
+  taskUnitsCount: number;
+  totalAmountUsd: number;
+  status: string;
+  paymentStatus: string;
+  paymentRef: string | null;
+  paidAt: string | null;
+}
+
+type PaymentGatewayId = "PAYHERE" | "DODO" | "PAYPAL";
+
+interface PaymentProviderStatus {
+  configured: boolean;
+  mode: string;
+  missingEnv: string[];
+}
+
+interface PaymentTxItem {
+  id: string;
+  orderRef: string;
+  purpose: string;
+  targetId: string;
+  itemLabel: string;
+  provider: string;
+  amountUsd: number;
+  status: string;
+  paidAt: string | null;
+}
 
 const PIPELINE_STAGES = [
   "REQUESTED",
@@ -26,6 +86,7 @@ const PIPELINE_STAGES = [
   "INTERVIEW",
   "MEETING",
   "CONTRACT",
+  "PAYMENT",
   "HIRED",
 ] as const;
 
@@ -139,6 +200,60 @@ export function ClientPortalDashboard() {
   const [msgDraftMap, setMsgDraftMap] = useState<Record<string, string>>({});
   const [taskTitleDraftMap, setTaskTitleDraftMap] = useState<Record<string, string>>({});
 
+  // Clear separation: Staff Augmentation | Project-Only Task-Unit | Unified Payments | Via Codos Management
+  const [portalTab, setPortalTab] = useState<"staff" | "project" | "payments" | "management">("staff");
+  const [projectUnits, setProjectUnits] = useState<ProjectTaskUnitItem[]>([]);
+  const [billingPlans, setBillingPlans] = useState<BillingPlanItem[]>([]);
+  const [unitForm, setUnitForm] = useState({
+    projectName: "",
+    title: "",
+    description: "",
+    unitPriceUsd: "300",
+    taskUnitsCount: "1",
+  });
+  const [creatingUnit, setCreatingUnit] = useState(false);
+
+  // Payment Gateway state (PayHere, Dodo Payments, PayPal — configured via .env)
+  const [providerStatuses, setProviderStatuses] = useState<
+    Record<PaymentGatewayId, PaymentProviderStatus> | null
+  >(null);
+  const [paymentTransactions, setPaymentTransactions] = useState<PaymentTxItem[]>([]);
+  const [paymentModal, setPaymentModal] = useState<{
+    purpose: "PROJECT_TASK_UNIT" | "STAFF_ONBOARDING" | "STAFF_MONTH_END";
+    targetId: string;
+    title: string;
+    amountUsd: number;
+  } | null>(null);
+  const [selectedGateway, setSelectedGateway] = useState<PaymentGatewayId>("PAYHERE");
+  const [processingGateway, setProcessingGateway] = useState(false);
+  const [paymentError, setPaymentError] = useState<string | null>(null);
+
+  const loadPaymentInfo = async () => {
+    try {
+      const res = await fetch("/api/portal/payments", { cache: "no-store" });
+      if (res.ok) {
+        const data = await res.json();
+        setProviderStatuses(data.providers || null);
+        setPaymentTransactions(data.transactions || []);
+        setBillingPlans(data.billingPlans || []);
+      }
+    } catch {
+      // Ignore transient poll errors
+    }
+  };
+
+  const loadProjectUnits = async () => {
+    try {
+      const res = await fetch("/api/portal/project-units", { cache: "no-store" });
+      if (res.ok) {
+        const data = await res.json();
+        setProjectUnits(data.units || []);
+      }
+    } catch {
+      // Ignore transient poll errors
+    }
+  };
+
   const loadCollaboration = async () => {
     try {
       const res = await fetch("/api/portal/collaboration", { cache: "no-store" });
@@ -163,14 +278,134 @@ export function ClientPortalDashboard() {
       const data = await res.json();
       setClient(data.client);
       setRequests(data.requests || []);
-      await loadCollaboration();
+      await Promise.all([loadCollaboration(), loadProjectUnits(), loadPaymentInfo()]);
     } finally {
       setLoading(false);
     }
   };
 
+  const handleCreateProjectUnit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!unitForm.projectName.trim() || !unitForm.title.trim()) return;
+    setCreatingUnit(true);
+    try {
+      const res = await fetch("/api/portal/project-units", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "CREATE_UNIT",
+          projectName: unitForm.projectName,
+          title: unitForm.title,
+          description: unitForm.description,
+          unitPriceUsd: Number(unitForm.unitPriceUsd || 250),
+          taskUnitsCount: Number(unitForm.taskUnitsCount || 1),
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setUnitForm({
+          projectName: "",
+          title: "",
+          description: "",
+          unitPriceUsd: "300",
+          taskUnitsCount: "1",
+        });
+        setActionMsg("Project Task Unit created under Pay-Per-Task-Unit billing.");
+        await loadProjectUnits();
+      } else {
+        alert(data.error || "Unable to create task unit.");
+      }
+    } finally {
+      setCreatingUnit(false);
+    }
+  };
+
+  const handleGatewayCheckout = async () => {
+    if (!paymentModal) return;
+    setProcessingGateway(true);
+    setPaymentError(null);
+    try {
+      const res = await fetch("/api/portal/payments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "INITIATE",
+          provider: selectedGateway,
+          purpose: paymentModal.purpose,
+          targetId: paymentModal.targetId,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPaymentError(data.error || "Unable to start payment checkout.");
+        return;
+      }
+
+      if (data.mode === "FORM_POST" && data.actionUrl && data.fields) {
+        const form = document.createElement("form");
+        form.method = "POST";
+        form.action = String(data.actionUrl);
+        Object.entries(data.fields as Record<string, string>).forEach(([k, v]) => {
+          const input = document.createElement("input");
+          input.type = "hidden";
+          input.name = k;
+          input.value = String(v);
+          form.appendChild(input);
+        });
+        document.body.appendChild(form);
+        form.submit();
+        return;
+      }
+
+      if (data.checkoutUrl) {
+        window.location.href = String(data.checkoutUrl);
+      }
+    } catch {
+      setPaymentError("Network error while connecting to payment gateway.");
+    } finally {
+      setProcessingGateway(false);
+    }
+  };
+
   useEffect(() => {
-    loadData();
+    const params = new URLSearchParams(window.location.search);
+    const paymentState = params.get("payment");
+    const vcOrder = params.get("vcOrder");
+    const paypalToken = params.get("token");
+    const provider = params.get("provider");
+
+    if (paymentState === "paypal-return" && vcOrder && paypalToken) {
+      void fetch("/api/portal/payments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "CAPTURE_PAYPAL",
+          orderRef: vcOrder,
+          paypalOrderId: paypalToken,
+        }),
+      })
+        .then(async (res) => {
+          const d = await res.json();
+          if (res.ok) {
+            setActionMsg(`PayPal Payment Confirmed (${vcOrder}).`);
+          } else {
+            setActionMsg(d.error || "PayPal capture did not complete.");
+          }
+          await loadData();
+        })
+        .catch(() => {});
+    } else if (paymentState === "success" && vcOrder) {
+      setActionMsg(
+        `Checkout returned from ${provider || "payment gateway"} (${vcOrder}). Status syncs once webhook confirms.`
+      );
+      void loadData();
+    } else if (paymentState === "cancelled") {
+      setActionMsg(`Payment checkout (${vcOrder || provider || ""}) was cancelled.`);
+      void loadData();
+    } else {
+      void loadData();
+    }
+
     const timer = setInterval(() => void loadCollaboration(), 5000);
     return () => clearInterval(timer);
   }, []);
@@ -240,7 +475,7 @@ export function ClientPortalDashboard() {
     }
   };
 
-  const handleBookMeeting = async (e: React.FormEvent) => {
+  const handleBookMeeting = async (e: React.FormEvent, instantJoin = false) => {
     e.preventDefault();
     if (!meetingModalPipe) return;
     const res = await fetch("/api/portal/meetings", {
@@ -255,9 +490,18 @@ export function ClientPortalDashboard() {
     });
     const data = await res.json();
     if (res.ok) {
+      const link = String(data.meeting?.meetingLink || "");
+      const match = link.match(/(3way-[a-z0-9-]+|mgmt-[a-z0-9-]+)$/i);
+      const roomHref = match ? `/meeting/${match[1]}` : link;
       setMeetingModalPipe(null);
       setMeetingNotes("");
-      setActionMsg("3-Way Meet via Codos Management booked!");
+      if (instantJoin && roomHref) {
+        router.push(roomHref);
+        return;
+      }
+      setActionMsg(
+        "3-Way Management Meeting room created on the platform. Enter the online meeting room to complete Step 4."
+      );
       loadData();
     } else {
       alert(data.error || "Failed to book meeting.");
@@ -332,6 +576,14 @@ export function ClientPortalDashboard() {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setPortalTab("management")}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0A192F]"
+            >
+              <MessageSquare className="h-3.5 w-3.5" />
+              Connect with Management &amp; Meetings
+            </button>
             <Link
               href="/talent"
               className="rounded-full bg-[#0A192F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E3A8A]"
@@ -358,8 +610,155 @@ export function ClientPortalDashboard() {
         </div>
       )}
 
-      {/* Requests Pipeline */}
-      {requests.length === 0 ? (
+      {/* Clear Engagement, Payments & Management Tab Switcher */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <button
+          type="button"
+          onClick={() => setPortalTab("staff")}
+          className={`text-left rounded-2xl border-2 p-4 transition flex items-start justify-between gap-3 ${
+            portalTab === "staff"
+              ? "border-[#0A192F] bg-white shadow-sm"
+              : "border-slate-200 bg-white/70 hover:border-slate-300"
+          }`}
+        >
+          <div>
+            <div className="flex items-center gap-2 text-sm font-bold text-[#0A0F1A]">
+              <Users className="h-4 w-4 text-[#0A192F]" />
+              Staff Augmentation ({requests.length})
+            </div>
+            <p className="text-[11px] text-slate-600 mt-1">
+              Hire &amp; manage dedicated monthly engineers inside the portal.
+            </p>
+          </div>
+          <span
+            className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+              portalTab === "staff" ? "bg-[#0A192F] text-white" : "bg-slate-100 text-slate-600"
+            }`}
+          >
+            Monthly Hire
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setPortalTab("project")}
+          className={`text-left rounded-2xl border-2 p-4 transition flex items-start justify-between gap-3 ${
+            portalTab === "project"
+              ? "border-[#1D4ED8] bg-white shadow-sm"
+              : "border-slate-200 bg-white/70 hover:border-slate-300"
+          }`}
+        >
+          <div>
+            <div className="flex items-center gap-2 text-sm font-bold text-[#0A0F1A]">
+              <FolderKanban className="h-4 w-4 text-[#1D4ED8]" />
+              Project Outsourcing ({projectUnits.length})
+            </div>
+            <p className="text-[11px] text-slate-600 mt-1">
+              Projects only (no monthly hire) — pay per completed Task Unit.
+            </p>
+          </div>
+          <span
+            className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+              portalTab === "project" ? "bg-[#1D4ED8] text-white" : "bg-sky-50 text-[#1D4ED8]"
+            }`}
+          >
+            Task Unit
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setPortalTab("payments")}
+          className={`text-left rounded-2xl border-2 p-4 transition flex items-start justify-between gap-3 ${
+            portalTab === "payments"
+              ? "border-emerald-700 bg-white shadow-sm"
+              : "border-slate-200 bg-white/70 hover:border-slate-300"
+          }`}
+        >
+          <div>
+            <div className="flex items-center gap-2 text-sm font-bold text-[#0A0F1A]">
+              <CreditCard className="h-4 w-4 text-emerald-700" />
+              Payments &amp; Payslips ({billingPlans.length})
+            </div>
+            <p className="text-[11px] text-slate-600 mt-1">
+              Recurring payment dates, 1st month balance / monthly full pay &amp; PDF payslips.
+            </p>
+          </div>
+          <span
+            className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+              portalTab === "payments"
+                ? "bg-emerald-700 text-white"
+                : billingPlans.some((b) => b.reminderSentAt)
+                  ? "bg-amber-100 text-amber-800"
+                  : "bg-emerald-50 text-emerald-800"
+            }`}
+          >
+            {billingPlans.some((b) => b.reminderSentAt) ? "Due Notice" : "Payments"}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setPortalTab("management")}
+          className={`text-left rounded-2xl border-2 p-4 transition flex items-start justify-between gap-3 ${
+            portalTab === "management"
+              ? "border-[#1D4ED8] bg-white shadow-sm"
+              : "border-slate-200 bg-white/70 hover:border-slate-300"
+          }`}
+        >
+          <div>
+            <div className="flex items-center gap-2 text-sm font-bold text-[#0A0F1A]">
+              <Video className="h-4 w-4 text-[#1D4ED8]" />
+              Via Codos Management
+            </div>
+            <p className="text-[11px] text-slate-600 mt-1">
+              Text chat with Via Codos Managers &amp; join or launch online meeting rooms.
+            </p>
+          </div>
+          <span
+            className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+              portalTab === "management" ? "bg-[#1D4ED8] text-white" : "bg-sky-50 text-[#1D4ED8]"
+            }`}
+          >
+            Managers
+          </span>
+        </button>
+      </div>
+
+      {/* Persistent Recurring Payment Date Alert across Portal */}
+      {billingPlans.some((plan) => {
+        if (plan.reminderSentAt) return true;
+        const diffDays = (new Date(plan.nextDueDate).getTime() - Date.now()) / 86400000;
+        return Number.isFinite(diffDays) && diffDays <= 7;
+      }) && (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950">
+          <div className="flex items-start gap-2.5">
+            <Bell className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+            <div>
+              <strong>Recurring Payment Date Notice:</strong>{" "}
+              {billingPlans
+                .filter((p) => p.reminderSentAt || (new Date(p.nextDueDate).getTime() - Date.now()) / 86400000 <= 7)
+                .map(
+                  (p) =>
+                    `${p.profileCode}: $${p.amountDueNowUsd.toLocaleString()} USD (${p.cycleLabel}) due on ${p.nextDueDate}`
+                )
+                .join(" · ")}
+            </div>
+          </div>
+          {portalTab !== "payments" && (
+            <button
+              type="button"
+              onClick={() => setPortalTab("payments")}
+              className="shrink-0 rounded-full bg-amber-700 px-4 py-1.5 text-xs font-bold text-white hover:bg-amber-800"
+            >
+              Open Payments Tab →
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Track 1: Staff Augmentation Pipeline */}
+      {portalTab === "staff" && (requests.length === 0 ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center space-y-4">
           <Users className="h-10 w-10 text-slate-400 mx-auto" />
           <h3 className="font-heading text-lg font-bold text-[#0A0F1A]">
@@ -417,16 +816,16 @@ export function ClientPortalDashboard() {
                   </div>
                 </div>
 
-                {/* 6-Stage Pipeline Bar */}
+                {/* 7-Stage Pipeline Bar */}
                 <div className="px-6 py-4 bg-[#F8FAFC] border-b border-slate-200 overflow-x-auto">
-                  <div className="grid grid-cols-6 gap-2 min-w-[600px]">
+                  <div className="grid grid-cols-7 gap-2 min-w-[700px]">
                     {PIPELINE_STAGES.map((st, idx) => {
                       const done = stageIdx >= idx;
                       const current = pipe.stage === st;
                       return (
                         <div
                           key={st}
-                          className={`rounded-lg px-2.5 py-2 text-center border text-[11px] font-bold ${
+                          className={`rounded-lg px-2 py-2 text-center border text-[10px] sm:text-[11px] font-bold ${
                             current
                               ? "border-[#1D4ED8] bg-[#1D4ED8] text-white"
                               : done
@@ -451,6 +850,41 @@ export function ClientPortalDashboard() {
                       </div>
                     </div>
                   )}
+
+                  {pipe.stage === "PAYMENT" && (() => {
+                    const plan = billingPlans.find((b) => b.pipelineRequestId === pipe.id);
+                    const dueAmt = plan?.amountDueNowUsd ?? Math.round(pipe.talent.monthlyRateUsd * 0.5);
+                    const dueLabel = plan?.cycleLabel || "Initial Onboarding Payment";
+                    return (
+                      <div className="rounded-xl border-2 border-[#1D4ED8] bg-sky-50/70 p-4 flex flex-wrap items-center justify-between gap-4">
+                        <div className="flex items-start gap-3 text-xs text-[#0A192F]">
+                          <CreditCard className="h-5 w-5 text-[#1D4ED8] shrink-0 mt-0.5" />
+                          <div>
+                            <strong>Contract Signed — Complete Step 6 Pipeline Payment:</strong> Settle{" "}
+                            <strong>{dueLabel} (${dueAmt.toLocaleString()} USD)</strong> via{" "}
+                            <strong>PayHere, Dodo Payments, or PayPal</strong> to mark this specialist{" "}
+                            <strong>HIRED / PLACED</strong>. Remaining 1st month balance &amp; monthly retainers appear in your Payments tab.
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPaymentError(null);
+                            setPaymentModal({
+                              purpose: "STAFF_ONBOARDING",
+                              targetId: pipe.id,
+                              title: `${dueLabel} — ${pipe.talent.profileCode} (${pipe.talent.roleTitle})`,
+                              amountUsd: dueAmt,
+                            });
+                          }}
+                          className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
+                        >
+                          <CreditCard className="h-3.5 w-3.5" />
+                          Pay Now (${dueAmt.toLocaleString()}) →
+                        </button>
+                      </div>
+                    );
+                  })()}
 
                   {/* Released Dossier */}
                   {isApprovedOrLater && pipe.releasedDossier && (
@@ -481,145 +915,296 @@ export function ClientPortalDashboard() {
                     </div>
                   )}
 
-                  {/* Action Step Cards (Interview -> Meeting -> Contract) */}
-                  {isApprovedOrLater && pipe.stage !== "HIRED" && (
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                      {/* 1. AI Interview */}
-                      <div className="rounded-xl border border-slate-200 p-4 space-y-3">
-                        <div className="flex items-center gap-2 text-xs font-bold text-[#0A0F1A]">
-                          <Bot className="h-4 w-4 text-[#1D4ED8]" />
-                          Step 3: AI Interview
-                        </div>
-                        {latestInterview ? (
-                          <div className="text-xs space-y-2.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <span>
-                                Status: <strong>{latestInterview.status}</strong>
+                  {/* Strict Sequential Action Step Cards: Step 3 (AI Interview) -> Step 4 (Meeting) -> Step 5 (Contract) -> Step 6 (Payment) */}
+                  {isApprovedOrLater && pipe.stage !== "HIRED" && (() => {
+                    const step3Done =
+                      pipe.interviews.some((i) => i.status === "COMPLETED") || stageIdx >= 3;
+                    const step4Unlocked = step3Done;
+                    const step4Done =
+                      pipe.meetings.some((m) => m.status === "COMPLETED") || stageIdx >= 4;
+                    const step5Unlocked = step4Unlocked && step4Done;
+                    const step5Done = latestSig?.status === "SIGNED" || stageIdx >= 5;
+                    const step6Unlocked = step5Unlocked && step5Done;
+
+                    const plan = billingPlans.find((b) => b.pipelineRequestId === pipe.id);
+                    const dueAmt = plan?.amountDueNowUsd ?? Math.round(pipe.talent.monthlyRateUsd * 0.5);
+                    const dueLabel = plan?.cycleLabel || "Initial Onboarding Payment";
+
+                    return (
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                        {/* Step 3: AI Interview */}
+                        <div
+                          className={`rounded-xl border p-4 space-y-3 flex flex-col justify-between ${
+                            step3Done
+                              ? "border-emerald-300 bg-emerald-50/35"
+                              : "border-[#1D4ED8] bg-sky-50/30"
+                          }`}
+                        >
+                          <div className="space-y-3">
+                            <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#0A0F1A]">
+                              <span className="inline-flex items-center gap-1.5">
+                                <Bot className="h-4 w-4 text-[#1D4ED8]" />
+                                Step 3: AI Interview
                               </span>
-                              {latestInterview.status === "IN_PROGRESS" && (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
-                                  <span className="h-1.5 w-1.5 rounded-full bg-rose-600 animate-pulse" />
-                                  LIVE NOW
+                              {step3Done && (
+                                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                                  Done
                                 </span>
                               )}
                             </div>
-                            <div className="text-slate-500">
-                              Slot: {new Date(latestInterview.scheduledSlot).toLocaleString()}
-                            </div>
-                            <div className="flex flex-col gap-1.5 pt-0.5">
-                              <Link
-                                href={`/interview/${latestInterview.token}?mode=client`}
-                                className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#1D4ED8] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#0A192F] transition"
-                              >
-                                <Video className="h-3.5 w-3.5" />
-                                Watch Live &amp; Interview Engineer
-                              </Link>
-                              <Link
-                                href={`/interview/${latestInterview.token}`}
-                                className="inline-flex items-center gap-1 text-[11px] text-slate-500 font-medium hover:text-[#1D4ED8] hover:underline"
-                              >
-                                Engineer Invite Room Link <ExternalLink className="h-3 w-3" />
-                              </Link>
-                            </div>
-                          </div>
-                        ) : (
-                          <p className="text-xs text-slate-500">
-                            Pick a slot, customize questions, watch the engineer live in real time, and ask live follow-up questions.
-                          </p>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => setInterviewModalPipe(pipe)}
-                          className="w-full rounded-full border border-[#0A192F] py-2 text-xs font-semibold text-[#0A192F] hover:bg-[#0A192F] hover:text-white transition"
-                        >
-                          {latestInterview ? "Schedule Another AI Interview" : "Schedule AI Interview"}
-                        </button>
-                      </div>
-
-                      {/* 2. Meet via Codos Management */}
-                      <div className="rounded-xl border border-slate-200 p-4 space-y-3">
-                        <div className="flex items-center gap-2 text-xs font-bold text-[#0A0F1A]">
-                          <Calendar className="h-4 w-4 text-[#1D4ED8]" />
-                          Step 4: Meet via Codos Management
-                        </div>
-                        {latestMeeting ? (
-                          <div className="text-xs space-y-2">
-                            <div>
-                              Slot: <strong>{new Date(latestMeeting.scheduledSlot).toLocaleString()}</strong>
-                            </div>
-                            {latestMeeting.meetingLink && (
-                              <div className="font-mono text-[11px] text-[#1D4ED8] truncate">
-                                {latestMeeting.meetingLink}
+                            {latestInterview ? (
+                              <div className="text-xs space-y-2.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span>
+                                    Status: <strong>{latestInterview.status}</strong>
+                                  </span>
+                                  {latestInterview.status === "IN_PROGRESS" && (
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                                      <span className="h-1.5 w-1.5 rounded-full bg-rose-600 animate-pulse" />
+                                      LIVE NOW
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-slate-500">
+                                  Slot: {new Date(latestInterview.scheduledSlot).toLocaleString()}
+                                </div>
+                                <div className="flex flex-col gap-1.5 pt-0.5">
+                                  <Link
+                                    href={`/interview/${latestInterview.token}?mode=client`}
+                                    className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#1D4ED8] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#0A192F] transition"
+                                  >
+                                    <Video className="h-3.5 w-3.5" />
+                                    Watch Live &amp; Interview Engineer
+                                  </Link>
+                                  <Link
+                                    href={`/interview/${latestInterview.token}`}
+                                    className="inline-flex items-center gap-1 text-[11px] text-slate-500 font-medium hover:text-[#1D4ED8] hover:underline"
+                                  >
+                                    Engineer Invite Room Link <ExternalLink className="h-3 w-3" />
+                                  </Link>
+                                </div>
                               </div>
+                            ) : (
+                              <p className="text-xs text-slate-500">
+                                Pick a slot, customize questions, watch live, and complete the AI interview to unlock Step 4.
+                              </p>
                             )}
-                            <textarea
-                              rows={2}
-                              value={
-                                editingNoteMap[latestMeeting.id] ?? latestMeeting.notes ?? ""
-                              }
-                              onChange={(e) =>
-                                setEditingNoteMap({
-                                  ...editingNoteMap,
-                                  [latestMeeting.id]: e.target.value,
-                                })
-                              }
-                              placeholder="3-way meeting notes..."
-                              className="w-full rounded-lg border border-slate-200 p-2 text-xs"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => handleSaveMeetingNotes(latestMeeting.id)}
-                              className="text-[11px] font-semibold text-[#1D4ED8] hover:underline"
-                            >
-                              Save Meeting Notes
-                            </button>
                           </div>
-                        ) : (
-                          <p className="text-xs text-slate-500">
-                            Book a 3-way calendar session with you, Via Codos Management, and the candidate.
-                          </p>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => setMeetingModalPipe(pipe)}
-                          className="w-full rounded-full border border-[#0A192F] py-2 text-xs font-semibold text-[#0A192F] hover:bg-[#0A192F] hover:text-white transition"
-                        >
-                          Book 3-Way Management Call
-                        </button>
-                      </div>
-
-                      {/* 3. Final Contract E-Sign */}
-                      <div className="rounded-xl border border-slate-200 p-4 space-y-3 flex flex-col justify-between">
-                        <div className="space-y-2">
-                          <div className="flex items-center gap-2 text-xs font-bold text-[#0A0F1A]">
-                            <FileSignature className="h-4 w-4 text-[#1D4ED8]" />
-                            Step 5: Contract &amp; Sign-Off
-                          </div>
-                          <p className="text-xs text-slate-500">
-                            Generate and electronically sign the Staff Augmentation SOW to finalize placement.
-                          </p>
-                        </div>
-                        {latestSig ? (
-                          <Link
-                            href={`/sign/${latestSig.token}`}
-                            className="w-full text-center rounded-full bg-[#0A192F] py-2 text-xs font-bold text-white hover:bg-[#1E3A8A]"
-                          >
-                            {latestSig.status === "SIGNED"
-                              ? "View Executed Contract"
-                              : "Open E-Sign Contract →"}
-                          </Link>
-                        ) : (
                           <button
                             type="button"
-                            onClick={() => handleGenerateContract(pipe.id)}
-                            className="w-full rounded-full bg-[#0A192F] py-2 text-xs font-bold text-white hover:bg-[#1E3A8A]"
+                            onClick={() => setInterviewModalPipe(pipe)}
+                            className="w-full rounded-full border border-[#0A192F] py-2 text-xs font-semibold text-[#0A192F] hover:bg-[#0A192F] hover:text-white transition"
                           >
-                            Proceed to E-Sign Contract →
+                            {latestInterview ? "Schedule Another AI Interview" : "Schedule AI Interview"}
                           </button>
-                        )}
+                        </div>
+
+                        {/* Step 4: Meet via Codos Management (Locked until Step 3 Done) */}
+                        <div
+                          className={`rounded-xl border p-4 space-y-3 flex flex-col justify-between transition ${
+                            !step4Unlocked
+                              ? "border-slate-200 bg-slate-50/75 opacity-65"
+                              : step4Done
+                                ? "border-emerald-300 bg-emerald-50/35"
+                                : "border-[#1D4ED8] bg-sky-50/30"
+                          }`}
+                        >
+                          <div className="space-y-3">
+                            <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#0A0F1A]">
+                              <span className="inline-flex items-center gap-1.5">
+                                <Calendar className="h-4 w-4 text-[#1D4ED8]" />
+                                Step 4: Meet via Codos Management
+                              </span>
+                              {!step4Unlocked ? (
+                                <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                                  Locked
+                                </span>
+                              ) : step4Done ? (
+                                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                                  Done
+                                </span>
+                              ) : null}
+                            </div>
+                            {latestMeeting ? (
+                              <div className="text-xs space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span>
+                                    Status: <strong>{latestMeeting.status.replace("_", " ")}</strong>
+                                  </span>
+                                  {latestMeeting.status === "IN_PROGRESS" && (
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                                      <span className="h-1.5 w-1.5 rounded-full bg-rose-600 animate-pulse" />
+                                      LIVE
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-slate-500">
+                                  Slot: <strong>{new Date(latestMeeting.scheduledSlot).toLocaleString()}</strong>
+                                </div>
+                                {latestMeeting.meetingLink && (() => {
+                                  const match = latestMeeting.meetingLink.match(
+                                    /(3way-[a-z0-9-]+|mgmt-[a-z0-9-]+)$/i
+                                  );
+                                  const roomHref = match
+                                    ? `/meeting/${match[1]}`
+                                    : latestMeeting.meetingLink;
+                                  return (
+                                    <Link
+                                      href={roomHref}
+                                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-full bg-[#1D4ED8] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#0A192F] transition"
+                                    >
+                                      <Video className="h-3 w-3" />
+                                      {step4Done
+                                        ? "Open Platform Meeting Room →"
+                                        : "Enter Platform 3-Way Room →"}
+                                    </Link>
+                                  );
+                                })()}
+                                {!step4Done && (
+                                  <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                                    Hold &amp; complete the meeting inside the platform room to unlock Step 5.
+                                  </p>
+                                )}
+                                <textarea
+                                  rows={2}
+                                  value={
+                                    editingNoteMap[latestMeeting.id] ?? latestMeeting.notes ?? ""
+                                  }
+                                  onChange={(e) =>
+                                    setEditingNoteMap({
+                                      ...editingNoteMap,
+                                      [latestMeeting.id]: e.target.value,
+                                    })
+                                  }
+                                  placeholder="3-way meeting notes..."
+                                  className="w-full rounded-lg border border-slate-200 p-2 text-xs"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveMeetingNotes(latestMeeting.id)}
+                                  className="text-[11px] font-semibold text-[#1D4ED8] hover:underline"
+                                >
+                                  Save Meeting Notes
+                                </button>
+                              </div>
+                            ) : (
+                              <p className="text-xs text-slate-500">
+                                Start or schedule the 3-way session inside the Via Codos platform room with Client, Management &amp; Candidate.
+                              </p>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            disabled={!step4Unlocked}
+                            onClick={() => setMeetingModalPipe(pipe)}
+                            className="w-full rounded-full border border-[#0A192F] py-2 text-xs font-semibold text-[#0A192F] hover:bg-[#0A192F] hover:text-white disabled:border-slate-300 disabled:text-slate-400 disabled:hover:bg-transparent disabled:cursor-not-allowed transition"
+                          >
+                            {!step4Unlocked
+                              ? "Complete Step 3 First"
+                              : latestMeeting
+                                ? "Schedule New 3-Way Call"
+                                : "Book / Start 3-Way Call"}
+                          </button>
+                        </div>
+
+                        {/* Step 5: Contract & Sign-Off (Locked until Step 4 Done) */}
+                        <div
+                          className={`rounded-xl border p-4 space-y-3 flex flex-col justify-between transition ${
+                            !step5Unlocked
+                              ? "border-slate-200 bg-slate-50/75 opacity-65"
+                              : step5Done
+                                ? "border-emerald-300 bg-emerald-50/35"
+                                : "border-[#1D4ED8] bg-sky-50/30"
+                          }`}
+                        >
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#0A0F1A]">
+                              <span className="inline-flex items-center gap-1.5">
+                                <FileSignature className="h-4 w-4 text-[#1D4ED8]" />
+                                Step 5: Contract &amp; Sign-Off
+                              </span>
+                              {!step5Unlocked ? (
+                                <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                                  Locked
+                                </span>
+                              ) : step5Done ? (
+                                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                                  Signed
+                                </span>
+                              ) : null}
+                            </div>
+                            <p className="text-xs text-slate-500">
+                              Generate and electronically sign the Staff Augmentation SOW with the Via Codos Director Seal.
+                            </p>
+                          </div>
+                          {latestSig ? (
+                            <Link
+                              href={`/sign/${latestSig.token}`}
+                              className="w-full text-center rounded-full bg-[#0A192F] py-2 text-xs font-bold text-white hover:bg-[#1E3A8A]"
+                            >
+                              {latestSig.status === "SIGNED"
+                                ? "View Executed Contract"
+                                : "Open E-Sign Contract →"}
+                            </Link>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={!step5Unlocked}
+                              onClick={() => handleGenerateContract(pipe.id)}
+                              className="w-full rounded-full bg-[#0A192F] py-2 text-xs font-bold text-white hover:bg-[#1E3A8A] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed transition"
+                            >
+                              {step5Unlocked ? "Proceed to E-Sign Contract →" : "Complete Step 4 First"}
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Step 6: Pipeline Payment (Locked until Step 5 Contract Signed) */}
+                        <div
+                          className={`rounded-xl border p-4 space-y-3 flex flex-col justify-between transition ${
+                            !step6Unlocked
+                              ? "border-slate-200 bg-slate-50/75 opacity-65"
+                              : "border-[#1D4ED8] bg-sky-50/40"
+                          }`}
+                        >
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#0A0F1A]">
+                              <span className="inline-flex items-center gap-1.5">
+                                <CreditCard className="h-4 w-4 text-[#1D4ED8]" />
+                                Step 6: Pipeline Payment
+                              </span>
+                              {!step6Unlocked && (
+                                <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                                  Locked
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs text-slate-500">
+                              <strong>{dueLabel}:</strong> Pay <strong>${dueAmt.toLocaleString()} USD</strong> via PayHere, Dodo Payments, or PayPal inside Payments tab. Remaining 1st month balance &amp; subsequent full monthly retainers run from Payments.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={!step6Unlocked}
+                            onClick={() => {
+                              setPortalTab("payments");
+                              setPaymentError(null);
+                              setPaymentModal({
+                                purpose: "STAFF_ONBOARDING",
+                                targetId: pipe.id,
+                                title: `${dueLabel} — ${pipe.talent.profileCode} (${pipe.talent.roleTitle})`,
+                                amountUsd: dueAmt,
+                              });
+                            }}
+                            className="w-full rounded-full bg-[#1D4ED8] py-2 text-xs font-bold text-white hover:bg-[#0A192F] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed transition"
+                          >
+                            {step6Unlocked
+                              ? `Pay Full Cycle Due ($${dueAmt.toLocaleString()}) →`
+                              : "Sign Contract First"}
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    );
+                  })()}
 
                   {/* Completed AI Interview Recording & Transcript Showcase */}
                   {latestInterview && latestInterview.status === "COMPLETED" && (
@@ -789,23 +1374,42 @@ export function ClientPortalDashboard() {
                   )}
 
                   {pipe.stage === "HIRED" && (
-                    <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-5 flex items-center justify-between gap-4">
-                      <div className="flex items-center gap-3">
-                        <CheckCircle2 className="h-6 w-6 text-emerald-700 shrink-0" />
-                        <div className="text-xs text-emerald-900">
-                          <strong>Placement Complete — Engineer Marked PLACED.</strong> Contract signed and archived. Payroll and internal HR operations are handled offline by Via Codos.
+                    <div className="rounded-xl border border-emerald-300 bg-gradient-to-r from-emerald-50 via-white to-sky-50 p-5 flex flex-wrap items-center justify-between gap-4">
+                      <div className="flex items-start gap-3">
+                        <CheckCircle2 className="h-6 w-6 text-emerald-700 shrink-0 mt-0.5" />
+                        <div className="space-y-1 text-xs text-emerald-950">
+                          <div className="flex flex-wrap items-center gap-1.5 font-bold">
+                            <span>Placement &amp; Initial Payment Complete</span>
+                            <ArrowRight className="h-3.5 w-3.5 text-emerald-700" />
+                            <span className="text-[#1D4ED8]">
+                              Manage Your Engineer Right Here in Your Client Portal
+                            </span>
+                          </div>
+                          <p className="text-slate-700 leading-relaxed">
+                            Use the <strong>Engineer Tasks</strong> and <strong>Direct Message</strong> panels above to assign sprint tasks and collaborate daily. Remaining monthly retainer settlements occur at the <strong>end of each month</strong> (payroll &amp; local HR managed by Via Codos).
+                          </p>
                         </div>
                       </div>
-                      {latestSig?.signedPdfPath && (
-                        <a
-                          href={`/api/sign/${latestSig.token}/pdf`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="rounded-full bg-emerald-700 px-4 py-2 text-xs font-bold text-white shrink-0"
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setPortalTab("payments")}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
                         >
-                          Signed PDF
-                        </a>
-                      )}
+                          <CreditCard className="h-3.5 w-3.5" />
+                          Manage Monthly Payments &amp; Payslips →
+                        </button>
+                        {latestSig?.signedPdfPath && (
+                          <a
+                            href={`/api/sign/${latestSig.token}/pdf`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="rounded-full bg-emerald-700 px-4 py-2 text-xs font-bold text-white"
+                          >
+                            Signed PDF
+                          </a>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -813,6 +1417,432 @@ export function ClientPortalDashboard() {
             );
           })}
         </div>
+      ))}
+
+      {/* Track 2: Project-Only Outsourcing (Pay Per Task Unit — Completely Separate from Monthly Staff Augmentation) */}
+      {portalTab === "project" && (
+        <div className="space-y-6">
+          <div className="rounded-2xl border border-sky-200 bg-gradient-to-r from-[#0A192F] to-[#1E3A8A] text-white p-6 flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1 max-w-2xl">
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sky-300">
+                <CreditCard className="h-3.5 w-3.5" /> Project-Only Delivery · Pay Per Task Unit
+              </div>
+              <h3 className="font-heading text-xl font-bold">
+                Outsource Project Deliverables Without Monthly Staff Commitments
+              </h3>
+              <p className="text-xs text-slate-200 leading-relaxed">
+                Want a scoped deliverable built instead of hiring an ongoing dedicated engineer? Define modular Project Task Units below and pay strictly per completed Task Unit — completely separate from monthly Staff Augmentation.
+              </p>
+            </div>
+            <Link
+              href="/staff-augmentation/request?mode=project"
+              className="shrink-0 rounded-full bg-white text-[#0A192F] px-4 py-2 text-xs font-bold hover:bg-sky-50 transition"
+            >
+              Submit Formal Project Scope →
+            </Link>
+          </div>
+
+          {/* Add Scoped Project Task Unit */}
+          <form
+            onSubmit={handleCreateProjectUnit}
+            className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h4 className="font-heading text-sm font-bold text-[#0A0F1A]">
+                Add Scoped Project Task Unit
+              </h4>
+              <span className="rounded-full bg-sky-50 px-3 py-0.5 text-[11px] font-semibold text-[#1D4ED8]">
+                Billing: Fixed USD × Task Units
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Project Name *
+                </label>
+                <input
+                  required
+                  type="text"
+                  value={unitForm.projectName}
+                  onChange={(e) => setUnitForm({ ...unitForm, projectName: e.target.value })}
+                  placeholder="e.g. ERP Integration"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-[#0A192F] focus:outline-none"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Task Unit Deliverable Title *
+                </label>
+                <input
+                  required
+                  type="text"
+                  value={unitForm.title}
+                  onChange={(e) => setUnitForm({ ...unitForm, title: e.target.value })}
+                  placeholder="e.g. Payment Gateway Webhook & Reconciliation Unit"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-[#0A192F] focus:outline-none"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Units
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={unitForm.taskUnitsCount}
+                    onChange={(e) => setUnitForm({ ...unitForm, taskUnitsCount: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    $/Unit
+                  </label>
+                  <input
+                    type="number"
+                    min={50}
+                    max={25000}
+                    value={unitForm.unitPriceUsd}
+                    onChange={(e) => setUnitForm({ ...unitForm, unitPriceUsd: e.target.value })}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-3">
+              <input
+                type="text"
+                value={unitForm.description}
+                onChange={(e) => setUnitForm({ ...unitForm, description: e.target.value })}
+                placeholder="Acceptance criteria / module notes (optional)..."
+                className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-[#0A192F] focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={creatingUnit}
+                className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F] disabled:opacity-50"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {creatingUnit ? "Adding Task Unit..." : "Create Task Unit"}
+              </button>
+            </div>
+          </form>
+
+          {/* Task Units List with Per-Unit Payment Action */}
+          <div className="space-y-3">
+            {projectUnits.length === 0 ? (
+              <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-xs text-slate-500">
+                No project task units added yet. Create a scoped unit above to track and pay per task unit.
+              </div>
+            ) : (
+              projectUnits.map((unit) => {
+                const isPaid = unit.paymentStatus === "PAID";
+                return (
+                  <div
+                    key={unit.id}
+                    className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-[#0A192F]">
+                          {unit.projectName}
+                        </span>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                            isPaid
+                              ? "bg-emerald-100 text-emerald-800"
+                              : unit.status === "DELIVERED"
+                                ? "bg-sky-100 text-[#1D4ED8]"
+                                : "bg-amber-100 text-amber-800"
+                          }`}
+                        >
+                          {isPaid ? "PAID" : unit.status}
+                        </span>
+                        {unit.paymentRef && (
+                          <span className="font-mono text-[10px] text-emerald-700 font-bold">
+                            Ref: {unit.paymentRef}
+                          </span>
+                        )}
+                      </div>
+                      <h5 className="font-heading text-sm font-bold text-[#0A0F1A]">
+                        {unit.title}
+                      </h5>
+                      {unit.description && (
+                        <p className="text-xs text-slate-600">{unit.description}</p>
+                      )}
+                      <div className="text-[11px] text-slate-500">
+                        {unit.taskUnitsCount} Task Unit(s) × ${unit.unitPriceUsd.toLocaleString()} USD/unit ={" "}
+                        <strong className="text-[#0A0F1A]">${unit.totalAmountUsd.toLocaleString()} USD</strong>
+                      </div>
+                    </div>
+
+                    <div className="shrink-0">
+                      {isPaid ? (
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 border border-emerald-200 px-4 py-2 text-xs font-bold text-emerald-800">
+                          <CheckCircle2 className="h-4 w-4" />
+                          Task Unit Settled (${unit.totalAmountUsd.toLocaleString()})
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPaymentError(null);
+                            setPaymentModal({
+                              purpose: "PROJECT_TASK_UNIT",
+                              targetId: unit.id,
+                              title: `${unit.projectName}: ${unit.title}`,
+                              amountUsd: unit.totalAmountUsd,
+                            });
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#0A192F] transition"
+                        >
+                          <CreditCard className="h-3.5 w-3.5" />
+                          {`Pay Per Task Unit ($${unit.totalAmountUsd.toLocaleString()})`}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Track 3: Client Portal Dedicated Payments Tab (Recurring Dates, 1st Mo Balance -> Monthly Full, Task Units, PDF Payslips) */}
+      {portalTab === "payments" && (
+        <div className="space-y-6">
+          {/* Header Banner */}
+          <div className="rounded-2xl border border-emerald-200 bg-gradient-to-r from-[#0A192F] to-[#1E3A8A] text-white p-6 flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1 max-w-2xl">
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                <CreditCard className="h-3.5 w-3.5" /> Client Portal Payments · PayHere · Dodo Payments · PayPal
+              </div>
+              <h3 className="font-heading text-xl font-bold">
+                Monthly Retainers, Recurring Due Dates &amp; Official Monthly Payslips
+              </h3>
+              <p className="text-xs text-slate-200 leading-relaxed">
+                <strong>Staff Augmentation Billing Rule:</strong> Complete your initial onboarding payment during hiring; settle your <strong>1st month remaining balance</strong> on the first recurring date, then settle the <strong>full monthly price</strong> every recurring month onward. Download each monthly PDF payslip immediately once paid.
+              </p>
+            </div>
+          </div>
+
+          {/* Monthly Retainer Schedules */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="font-heading text-base font-bold text-[#0A0F1A]">
+                Monthly Recurring Payment Schedules ({billingPlans.length})
+              </h4>
+              <span className="text-[11px] text-slate-500">
+                Dates &amp; rates synchronized with Via Codos Admin Billing
+              </span>
+            </div>
+
+            {billingPlans.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                No active Staff Augmentation payment schedules yet. Once a specialist reaches Contract / Payment / Hired stage, their recurring payment schedule appears here.
+              </p>
+            ) : (
+              <div className="space-y-4">
+                {billingPlans.map((plan) => {
+                  const isUpcomingOrNotified =
+                    Boolean(plan.reminderSentAt) ||
+                    (new Date(plan.nextDueDate).getTime() - Date.now()) / 86400000 <= 7;
+                  return (
+                    <div
+                      key={plan.id}
+                      className={`rounded-xl border-2 p-5 space-y-3 ${
+                        isUpcomingOrNotified
+                          ? "border-amber-300 bg-amber-50/40"
+                          : "border-slate-200 bg-[#F8FAFC]"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-4">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-xs font-bold bg-[#0A192F] text-white px-2.5 py-0.5 rounded">
+                              {plan.profileCode}
+                            </span>
+                            <span className="rounded-full bg-sky-100 text-[#1D4ED8] px-2.5 py-0.5 text-[10px] font-bold">
+                              {plan.cycleLabel}
+                            </span>
+                            {isUpcomingOrNotified && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-800">
+                                <Bell className="h-3 w-3" /> Recurring Date Notice: Due {plan.nextDueDate}
+                              </span>
+                            )}
+                          </div>
+                          <h5 className="font-heading text-sm font-bold text-[#0A0F1A]">
+                            {plan.roleTitle}
+                          </h5>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 text-[11px] text-slate-600">
+                            <div>
+                              Full Monthly Price: <strong className="text-[#0A0F1A]">${plan.fullMonthlyRateUsd.toLocaleString()}/mo</strong>
+                            </div>
+                            <div>
+                              Initial Deposit: <strong className="text-[#0A0F1A]">${plan.initialDepositUsd.toLocaleString()}</strong>
+                            </div>
+                            <div>
+                              1st Mo Balance: <strong className="text-[#0A0F1A]">${plan.firstMonthBalanceUsd.toLocaleString()}</strong>
+                            </div>
+                            <div>
+                              Next Recurring Date: <strong className="text-[#1D4ED8]">{plan.nextDueDate}</strong>
+                            </div>
+                          </div>
+                          {plan.reminderMessage && (
+                            <p className="text-[11px] text-amber-900 bg-white border border-amber-200 rounded-lg px-3 py-1.5 mt-2">
+                              <strong>Admin Notice:</strong> {plan.reminderMessage}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="shrink-0 flex flex-col items-end gap-1.5">
+                          <div className="text-right text-[11px] text-slate-500">
+                            Full Balance Due For This Cycle
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPaymentError(null);
+                              setPaymentModal({
+                                purpose: plan.nextPurpose,
+                                targetId: plan.pipelineRequestId,
+                                title: `${plan.cycleLabel} — ${plan.profileCode} (Due ${plan.nextDueDate})`,
+                                amountUsd: plan.amountDueNowUsd,
+                              });
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#0A192F] transition"
+                          >
+                            <CreditCard className="h-3.5 w-3.5" />
+                            Pay Full Balance (${plan.amountDueNowUsd.toLocaleString()}) →
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Unpaid Project Task-Unit Invoices (also payable from Payments Tab) */}
+          {projectUnits.some((u) => u.paymentStatus !== "PAID") && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
+              <h4 className="font-heading text-base font-bold text-[#0A0F1A]">
+                Pending Project Task-Unit Invoices ({projectUnits.filter((u) => u.paymentStatus !== "PAID").length})
+              </h4>
+              <div className="space-y-2.5">
+                {projectUnits
+                  .filter((u) => u.paymentStatus !== "PAID")
+                  .map((unit) => (
+                    <div
+                      key={unit.id}
+                      className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4 flex flex-wrap items-center justify-between gap-3 text-xs"
+                    >
+                      <div>
+                        <span className="font-bold text-[#0A0F1A]">{unit.projectName}</span> — {unit.title}
+                        <div className="text-slate-500 mt-0.5">
+                          {unit.taskUnitsCount} Task Unit(s) × ${unit.unitPriceUsd} ={" "}
+                          <strong>${unit.totalAmountUsd.toLocaleString()} USD</strong>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaymentError(null);
+                          setPaymentModal({
+                            purpose: "PROJECT_TASK_UNIT",
+                            targetId: unit.id,
+                            title: `${unit.projectName}: ${unit.title}`,
+                            amountUsd: unit.totalAmountUsd,
+                          });
+                        }}
+                        className="rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F]"
+                      >
+                        Pay Task Unit (${unit.totalAmountUsd.toLocaleString()}) →
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
+
+          {/* Completed Settlements & Official Monthly Payslips */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+            <div className="flex items-center justify-between">
+              <h4 className="font-heading text-base font-bold text-[#0A0F1A]">
+                Payment History &amp; Official Monthly Payslips ({paymentTransactions.length})
+              </h4>
+              <span className="text-[11px] text-slate-500">
+                Payslip PDF auto-emailed upon settlement
+              </span>
+            </div>
+
+            {paymentTransactions.length === 0 ? (
+              <p className="text-xs text-slate-500">No gateway payments recorded yet.</p>
+            ) : (
+              <div className="divide-y divide-slate-100 text-xs">
+                {paymentTransactions.map((tx) => (
+                  <div
+                    key={tx.id}
+                    className="py-3 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div>
+                      <span className="font-mono font-bold text-[#0A192F] mr-2">
+                        {tx.orderRef}
+                      </span>
+                      <span className="font-semibold text-slate-800">{tx.itemLabel}</span>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        Gateway: {tx.provider} ·{" "}
+                        {tx.paidAt ? `Paid: ${new Date(tx.paidAt).toLocaleString()}` : "Awaiting Gateway Confirmation"}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2.5">
+                      <strong className="text-[#0A0F1A]">
+                        ${tx.amountUsd.toLocaleString()} USD
+                      </strong>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                          tx.status === "PAID"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : tx.status === "FAILED"
+                              ? "bg-red-100 text-red-700"
+                              : "bg-amber-100 text-amber-800"
+                        }`}
+                      >
+                        {tx.status}
+                      </span>
+                      {tx.status === "PAID" && (
+                        <a
+                          href={`/api/portal/payments/payslip/${tx.orderRef}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-full bg-emerald-700 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-800"
+                        >
+                          <Download className="h-3 w-3" />
+                          Monthly Payslip PDF
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Track 4: Connect with Via Codos Management & Online Meeting Rooms directly inside Client Portal */}
+      {portalTab === "management" && (
+        <PortalManagementConnectPanel
+          apiEndpoint="/api/portal/management"
+          viewerRole="client"
+          portalLabel="Client Portal"
+        />
       )}
 
       {/* Modal: Schedule AI Interview */}
@@ -948,7 +1978,7 @@ export function ClientPortalDashboard() {
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
               />
             </div>
-            <div className="flex justify-end gap-2">
+            <div className="flex flex-wrap justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setMeetingModalPipe(null)}
@@ -958,12 +1988,195 @@ export function ClientPortalDashboard() {
               </button>
               <button
                 type="submit"
-                className="rounded-full bg-[#0A192F] px-5 py-2 text-xs font-bold text-white"
+                className="rounded-full border border-[#0A192F] px-4 py-2 text-xs font-bold text-[#0A192F] hover:bg-[#0A192F] hover:text-white"
               >
-                Confirm 3-Way Meeting
+                Schedule Room
+              </button>
+              <button
+                type="button"
+                onClick={(e) => void handleBookMeeting(e, true)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F]"
+              >
+                <Video className="h-3.5 w-3.5" />
+                Start Live 3-Way Room Now →
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Payment Gateway History Strip (compact preview when outside Payments / Management tabs) */}
+      {portalTab !== "payments" && portalTab !== "management" && paymentTransactions.length > 0 && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+          <div className="flex items-center justify-between">
+            <h4 className="font-heading text-sm font-bold text-[#0A0F1A]">
+              Recent Gateway Settlements ({paymentTransactions.length})
+            </h4>
+            <span className="text-[11px] text-slate-500">PayHere · Dodo Payments · PayPal</span>
+          </div>
+          <div className="divide-y divide-slate-100 text-xs">
+            {paymentTransactions.slice(0, 6).map((tx) => (
+              <div key={tx.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-mono font-bold text-[#0A192F] mr-2">{tx.orderRef}</span>
+                  <span className="font-medium text-slate-800">{tx.itemLabel}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-slate-700">
+                    {tx.provider}
+                  </span>
+                  <strong className="text-[#0A0F1A]">${tx.amountUsd.toLocaleString()}</strong>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                      tx.status === "PAID"
+                        ? "bg-emerald-100 text-emerald-800"
+                        : tx.status === "FAILED"
+                          ? "bg-red-100 text-red-700"
+                          : "bg-amber-100 text-amber-800"
+                    }`}
+                  >
+                    {tx.status}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Modal: 3-Provider Payment Checkout (PayHere · Dodo Payments · PayPal) */}
+      {paymentModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl space-y-5">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]">
+                  Choose Payment Gateway
+                </div>
+                <h3 className="font-heading text-lg font-bold text-[#0A0F1A] mt-0.5">
+                  {paymentModal.title}
+                </h3>
+                <div className="text-xs text-slate-600 mt-1">
+                  Amount Due: <strong className="text-sm text-[#0A192F]">${paymentModal.amountUsd.toLocaleString()} USD</strong>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPaymentModal(null)}
+                className="text-xs font-semibold text-slate-500 hover:text-[#0A0F1A]"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              {(
+                [
+                  {
+                    id: "PAYHERE" as const,
+                    name: "PayHere",
+                    desc: "Sri Lanka & International Visa / Mastercard / Mobile Wallet",
+                    logo: "/assets/payments/payhere-logo.png",
+                    darkBg: false,
+                  },
+                  {
+                    id: "DODO" as const,
+                    name: "Dodo Payments",
+                    desc: "Global Merchant-of-Record Card & Invoice Checkout",
+                    logo: "/assets/payments/dodo-logo.jpg",
+                    darkBg: true,
+                  },
+                  {
+                    id: "PAYPAL" as const,
+                    name: "PayPal",
+                    desc: "PayPal Business / Express Checkout in USD",
+                    logo: "/assets/payments/paypal-logo.jpg",
+                    darkBg: false,
+                  },
+                ]
+              ).map((gw) => {
+                const st = providerStatuses?.[gw.id];
+                const isSelected = selectedGateway === gw.id;
+                return (
+                  <button
+                    key={gw.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedGateway(gw.id);
+                      setPaymentError(null);
+                    }}
+                    className={`w-full text-left rounded-xl border-2 p-3.5 transition flex items-center justify-between gap-3 ${
+                      isSelected
+                        ? "border-[#1D4ED8] bg-sky-50/70"
+                        : "border-slate-200 hover:border-slate-300"
+                    }`}
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div
+                        className={`shrink-0 h-14 w-36 rounded-lg border flex items-center justify-center px-2.5 py-2 overflow-hidden ${
+                          gw.darkBg
+                            ? "bg-[#0D0D0D] border-slate-800"
+                            : "bg-white border-slate-200"
+                        }`}
+                      >
+                        <img
+                          src={`${gw.logo}?v=2`}
+                          alt={`${gw.name} logo`}
+                          className="h-full w-full object-contain"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-[#0A0F1A]">{gw.name}</div>
+                        <div className="text-[11px] text-slate-600">{gw.desc}</div>
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                        st?.configured
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-amber-100 text-amber-800"
+                      }`}
+                    >
+                      {st?.configured ? `Ready (${st.mode})` : "Keys needed in .env"}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {paymentError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700 font-medium">
+                {paymentError}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPaymentModal(null)}
+                className="rounded-full border border-slate-300 px-4 py-2 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={processingGateway}
+                onClick={() => void handleGatewayCheckout()}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#0A192F] disabled:opacity-50"
+              >
+                <CreditCard className="h-3.5 w-3.5" />
+                {processingGateway
+                  ? "Connecting to Gateway..."
+                  : `Continue with ${
+                      selectedGateway === "PAYHERE"
+                        ? "PayHere"
+                        : selectedGateway === "DODO"
+                          ? "Dodo Payments"
+                          : "PayPal"
+                    } →`}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -183,7 +183,7 @@ export function AiInterviewerRoom({
     existingStatus === "COMPLETED" && existingSummary
       ? {
           summary: existingSummary,
-          score: existingScore ?? 88,
+          score: existingScore ?? 0,
           recordingUrl: existingRecordingUrl ?? null,
         }
       : null
@@ -640,7 +640,7 @@ export function AiInterviewerRoom({
           if (data.status === "COMPLETED" && data.aiSummary) {
             setCompletedInfo({
               summary: data.aiSummary,
-              score: data.overallScore ?? 88,
+              score: data.overallScore ?? 0,
               recordingUrl: data.recordingUrl ?? null,
             });
             return;
@@ -1032,7 +1032,7 @@ export function AiInterviewerRoom({
     autoAdvancedIdxRef.current = currentIdx;
     const entry: TranscriptEntry = {
       question: questions[currentIdx],
-      answer: answerText.trim() || "(Candidate provided verbal/recorded response)",
+      answer: answerText.trim() || "(No answer provided)",
       timestamp: new Date().toISOString(),
     };
     const updatedTranscript = [...transcript, entry];
@@ -1084,10 +1084,17 @@ export function AiInterviewerRoom({
       const res = await fetch(`/api/interview/${token}`, { method: "POST", body: fd });
       const data = await res.json();
       if (res.ok) {
+        if (typeof data.interview?.transcriptJson === "string") {
+          try {
+            setTranscript(JSON.parse(data.interview.transcriptJson));
+          } catch {
+            // Keep existing transcript
+          }
+        }
         setStatus("COMPLETED");
         setCompletedInfo({
           summary: data.interview.aiSummary,
-          score: data.interview.overallScore,
+          score: data.interview.overallScore ?? 0,
           recordingUrl: data.interview.recordingUrl,
         });
       }
@@ -1491,6 +1498,11 @@ export function AiInterviewerRoom({
                   Q{i + 1}: {item.question}
                 </div>
                 <div className="text-slate-700">{item.answer}</div>
+                {item.aiEvaluation && (
+                  <div className="text-[11px] font-medium text-[#1D4ED8] pt-0.5">
+                    {item.aiEvaluation}
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -1498,10 +1510,12 @@ export function AiInterviewerRoom({
 
         <div className="pt-2 flex justify-center">
           <Link
-            href="/portal"
+            href={viewerRole === "client" ? "/portal" : "/engineer"}
             className="rounded-full bg-[#0A192F] px-6 py-2.5 text-xs font-bold text-white hover:bg-[#1E3A8A]"
           >
-            Return to Client Portal Pipeline →
+            {viewerRole === "client"
+              ? "Return to Client Portal →"
+              : "Return to Employer Portal →"}
           </Link>
         </div>
       </div>

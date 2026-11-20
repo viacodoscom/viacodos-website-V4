@@ -15,6 +15,8 @@ export function AdminTalentPipelinePanel({
   clients,
   requests,
   inquiries,
+  billingPlans = [],
+  projectUnits = [],
   talentData,
   onReload,
   notify,
@@ -22,10 +24,90 @@ export function AdminTalentPipelinePanel({
   clients: any[];
   requests: any[];
   inquiries: any[];
+  billingPlans?: any[];
+  projectUnits?: any[];
   talentData: { profiles: any[]; metrics: any };
   onReload: () => void;
   notify: (msg: string) => void;
 }) {
+  const [planDrafts, setPlanDrafts] = useState<Record<string, any>>({});
+  const [unitDrafts, setUnitDrafts] = useState<Record<string, any>>({});
+
+  const getPlanDraft = (p: any) =>
+    planDrafts[p.id] ?? {
+      fullMonthlyRateUsd: p.fullMonthlyRateUsd,
+      initialDepositUsd: p.initialDepositUsd,
+      firstMonthBalanceUsd: p.firstMonthBalanceUsd,
+      nextDueDate: p.nextDueDate,
+      currentCycleNumber: p.currentCycleNumber,
+      status: p.status,
+    };
+
+  const getUnitDraft = (u: any) =>
+    unitDrafts[u.id] ?? {
+      unitPriceUsd: u.unitPriceUsd,
+      taskUnitsCount: u.taskUnitsCount,
+      status: u.status,
+    };
+
+  const saveBillingPlan = async (p: any) => {
+    const draft = getPlanDraft(p);
+    const res = await fetch("/api/admin/pipeline", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "UPDATE_BILLING_PLAN",
+        planId: p.id,
+        fullMonthlyRateUsd: Number(draft.fullMonthlyRateUsd),
+        initialDepositUsd: Number(draft.initialDepositUsd),
+        firstMonthBalanceUsd: Number(draft.firstMonthBalanceUsd),
+        nextDueDate: draft.nextDueDate,
+        currentCycleNumber: Number(draft.currentCycleNumber),
+        status: draft.status,
+      }),
+    });
+    if (res.ok) {
+      notify(`Updated recurring schedule & pricing for ${p.profileCode}.`);
+      onReload();
+    } else {
+      notify("Failed to update billing schedule.");
+    }
+  };
+
+  const notifyBillingDue = async (p: any) => {
+    const res = await fetch("/api/admin/pipeline", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "NOTIFY_BILLING_DUE", planId: p.id }),
+    });
+    if (res.ok) {
+      notify(`Recurring payment notification emailed & posted to Client Portal for ${p.profileCode}.`);
+      onReload();
+    } else {
+      notify("Failed to send payment due notification.");
+    }
+  };
+
+  const saveProjectUnit = async (u: any) => {
+    const draft = getUnitDraft(u);
+    const res = await fetch("/api/admin/pipeline", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "UPDATE_PROJECT_UNIT",
+        unitId: u.id,
+        unitPriceUsd: Number(draft.unitPriceUsd),
+        taskUnitsCount: Number(draft.taskUnitsCount),
+        status: draft.status,
+      }),
+    });
+    if (res.ok) {
+      notify(`Updated task unit pricing for "${u.title}".`);
+      onReload();
+    } else {
+      notify("Failed to update project task unit.");
+    }
+  };
   const verifyClient = async (clientId: string, status: "VERIFIED" | "REJECTED") => {
     const res = await fetch("/api/admin/pipeline", {
       method: "POST",
@@ -216,8 +298,16 @@ export function AdminTalentPipelinePanel({
                     {inq.referenceCode}
                   </span>
                   <strong>{inq.name}</strong> ({inq.email}) — {inq.company || "Individual"}
+                  {inq.engagementModel && (
+                    <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-[#0A192F]">
+                      {inq.engagementModel}
+                    </span>
+                  )}
                   <div className="text-slate-500 mt-0.5">
-                    {inq.domain} · {inq.roleNeeded || inq.serviceLine} · Headcount: {inq.headcount}
+                    {inq.domain} · {inq.roleNeeded || inq.serviceLine} ·{" "}
+                    {inq.engagementModel?.includes("Task Unit")
+                      ? `Task Units: ${inq.headcount}`
+                      : `Headcount: ${inq.headcount}`}
                   </div>
                 </div>
                 <select
@@ -232,6 +322,254 @@ export function AdminTalentPipelinePanel({
                 </select>
               </div>
             ))}
+          </div>
+        )}
+      </div>
+
+      {/* 4. Editable Monthly Recurring Payment Dates & Prices (1st Month Balance -> Full Monthly) */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
+        <div>
+          <h3 className="font-heading text-base font-bold text-[#0A0F1A]">
+            Monthly Recurring Dates &amp; Pricing ({billingPlans.length})
+          </h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Edit recurring payment dates, 1st month initial deposit / remaining balance, and full monthly price (applies Month 2 onward). Send due-date alerts directly to the client.
+          </p>
+        </div>
+
+        {billingPlans.length === 0 ? (
+          <p className="text-xs text-slate-500">
+            No active contract/payment/placed billing schedules yet.
+          </p>
+        ) : (
+          <div className="space-y-4">
+            {billingPlans.map((p: any) => {
+              const draft = getPlanDraft(p);
+              return (
+                <div
+                  key={p.id}
+                  className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4 space-y-3 text-xs"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-mono font-bold bg-[#0A192F] text-white px-2 py-0.5 rounded mr-2">
+                        {p.profileCode}
+                      </span>
+                      <strong className="text-[#0A0F1A]">{p.clientCompany}</strong>
+                      <span className="text-slate-500 ml-2">({p.clientEmail})</span>
+                    </div>
+                    <span className="rounded-full bg-sky-100 text-[#1D4ED8] px-3 py-0.5 font-bold">
+                      Current Due: ${Number(p.amountDueNowUsd || 0).toLocaleString()} ({p.cycleLabel})
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                        Full Monthly Price ($)
+                      </label>
+                      <input
+                        type="number"
+                        min={50}
+                        value={draft.fullMonthlyRateUsd}
+                        onChange={(e) =>
+                          setPlanDrafts({
+                            ...planDrafts,
+                            [p.id]: { ...draft, fullMonthlyRateUsd: e.target.value },
+                          })
+                        }
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                        1st Payment Deposit ($)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={draft.initialDepositUsd}
+                        onChange={(e) =>
+                          setPlanDrafts({
+                            ...planDrafts,
+                            [p.id]: { ...draft, initialDepositUsd: e.target.value },
+                          })
+                        }
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                        1st Month Balance ($)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={draft.firstMonthBalanceUsd}
+                        onChange={(e) =>
+                          setPlanDrafts({
+                            ...planDrafts,
+                            [p.id]: { ...draft, firstMonthBalanceUsd: e.target.value },
+                          })
+                        }
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                        Next Recurring Due Date
+                      </label>
+                      <input
+                        type="date"
+                        value={draft.nextDueDate}
+                        onChange={(e) =>
+                          setPlanDrafts({
+                            ...planDrafts,
+                            [p.id]: { ...draft, nextDueDate: e.target.value },
+                          })
+                        }
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                        Billing Cycle
+                      </label>
+                      <select
+                        value={draft.currentCycleNumber}
+                        onChange={(e) =>
+                          setPlanDrafts({
+                            ...planDrafts,
+                            [p.id]: { ...draft, currentCycleNumber: Number(e.target.value) },
+                          })
+                        }
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
+                      >
+                        <option value={0}>0 · Onboarding Deposit</option>
+                        <option value={1}>1 · 1st Month Balance</option>
+                        <option value={2}>2 · Month 2 Full</option>
+                        <option value={3}>3 · Month 3 Full</option>
+                        <option value={4}>4 · Month 4 Full</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="text-[11px] text-slate-500">
+                      {p.reminderSentAt
+                        ? `Last client due notice sent: ${new Date(p.reminderSentAt).toLocaleString()}`
+                        : "No due reminder sent yet for current cycle."}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void saveBillingPlan(p)}
+                        className="rounded-full bg-[#0A192F] px-4 py-1.5 font-bold text-white hover:bg-[#1E3A8A]"
+                      >
+                        Save Dates &amp; Prices
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void notifyBillingDue(p)}
+                        className="rounded-full border border-[#1D4ED8] bg-white px-4 py-1.5 font-bold text-[#1D4ED8] hover:bg-sky-50"
+                      >
+                        Notify Client Due Date
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* 5. Editable Project Outsourcing Task-Unit Pricing & Status */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
+        <div>
+          <h3 className="font-heading text-base font-bold text-[#0A0F1A]">
+            Project Task-Unit Pricing &amp; Status ({projectUnits.length})
+          </h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Adjust per-unit pricing, task unit count, and delivery status for project-only outsourcing clients.
+          </p>
+        </div>
+
+        {projectUnits.length === 0 ? (
+          <p className="text-xs text-slate-500">No project task units created yet.</p>
+        ) : (
+          <div className="space-y-3">
+            {projectUnits.map((u: any) => {
+              const draft = getUnitDraft(u);
+              return (
+                <div
+                  key={u.id}
+                  className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+                >
+                  <div>
+                    <div className="font-bold text-[#0A0F1A]">
+                      {u.projectName} — {u.title}
+                    </div>
+                    <div className="text-slate-500">
+                      {u.clientCompany} · Total: <strong>${u.totalAmountUsd}</strong> · Payment:{" "}
+                      <strong>{u.paymentStatus}</strong>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="text-[10px] font-semibold text-slate-600">$/Unit</label>
+                    <input
+                      type="number"
+                      min={10}
+                      value={draft.unitPriceUsd}
+                      onChange={(e) =>
+                        setUnitDrafts({
+                          ...unitDrafts,
+                          [u.id]: { ...draft, unitPriceUsd: e.target.value },
+                        })
+                      }
+                      className="w-20 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs"
+                    />
+                    <label className="text-[10px] font-semibold text-slate-600">Units</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={draft.taskUnitsCount}
+                      onChange={(e) =>
+                        setUnitDrafts({
+                          ...unitDrafts,
+                          [u.id]: { ...draft, taskUnitsCount: e.target.value },
+                        })
+                      }
+                      className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs"
+                    />
+                    <select
+                      value={draft.status}
+                      onChange={(e) =>
+                        setUnitDrafts({
+                          ...unitDrafts,
+                          [u.id]: { ...draft, status: e.target.value },
+                        })
+                      }
+                      className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs"
+                    >
+                      <option value="SCOPED">SCOPED</option>
+                      <option value="IN_PROGRESS">IN_PROGRESS</option>
+                      <option value="DELIVERED">DELIVERED</option>
+                      <option value="PAID">PAID</option>
+                    </select>
+                    <button
+                      type="button"
+                      disabled={u.paymentStatus === "PAID"}
+                      onClick={() => void saveProjectUnit(u)}
+                      className="rounded-full bg-[#0A192F] px-3.5 py-1 font-bold text-white hover:bg-[#1E3A8A] disabled:opacity-45"
+                    >
+                      Save Price
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
