@@ -91,11 +91,13 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
 
-      - name: Upload Frontend Trivy SARIF report
+      - name: Upload Frontend Trivy SARIF report artifact
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: actions/upload-artifact@v4
         with:
-          sarif_file: "trivy-frontend.sarif"
+          name: trivy-frontend-sarif
+          path: trivy-frontend.sarif
+          if-no-files-found: ignore
 
       - name: Push verified frontend image to GHCR
         uses: docker/build-push-action@v6
@@ -191,11 +193,13 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
 
-      - name: Upload Backend Trivy SARIF report
+      - name: Upload Backend Trivy SARIF report artifact
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: actions/upload-artifact@v4
         with:
-          sarif_file: "trivy-backend.sarif"
+          name: trivy-backend-sarif
+          path: trivy-backend.sarif
+          if-no-files-found: ignore
 
       - name: Push verified backend image to GHCR
         uses: docker/build-push-action@v6
