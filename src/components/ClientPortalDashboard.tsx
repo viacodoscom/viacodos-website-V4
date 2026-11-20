@@ -44,6 +44,26 @@ interface BillingPlanItem {
   amountDueNowUsd: number;
   cycleLabel: string;
   nextPurpose: "STAFF_ONBOARDING" | "STAFF_MONTH_END";
+  activeInvoiceNo?: string | null;
+}
+
+interface BillingInvoiceItem {
+  id: string;
+  invoiceNo: string;
+  planId: string;
+  pipelineRequestId: string;
+  profileCode: string;
+  cycleNumber: number;
+  cycleLabel: string;
+  sowReference: string;
+  invoiceDate: string;
+  dueDate: string;
+  periodLabel: string;
+  description: string;
+  engineerLabel: string;
+  amountUsd: number;
+  status: string;
+  paidOrderRef: string | null;
 }
 
 interface ProjectTaskUnitItem {
@@ -218,6 +238,7 @@ export function ClientPortalDashboard() {
     Record<PaymentGatewayId, PaymentProviderStatus> | null
   >(null);
   const [paymentTransactions, setPaymentTransactions] = useState<PaymentTxItem[]>([]);
+  const [invoices, setInvoices] = useState<BillingInvoiceItem[]>([]);
   const [paymentModal, setPaymentModal] = useState<{
     purpose: "PROJECT_TASK_UNIT" | "STAFF_ONBOARDING" | "STAFF_MONTH_END";
     targetId: string;
@@ -236,6 +257,7 @@ export function ClientPortalDashboard() {
         setProviderStatuses(data.providers || null);
         setPaymentTransactions(data.transactions || []);
         setBillingPlans(data.billingPlans || []);
+        setInvoices(data.invoices || []);
       }
     } catch {
       // Ignore transient poll errors
@@ -855,12 +877,38 @@ export function ClientPortalDashboard() {
                     const plan = billingPlans.find((b) => b.pipelineRequestId === pipe.id);
                     const dueAmt = plan?.amountDueNowUsd ?? Math.round(pipe.talent.monthlyRateUsd * 0.5);
                     const dueLabel = plan?.cycleLabel || "Initial Onboarding Payment";
+                    const signedCnt = pipe.signatureRequests.filter((s) => s.status === "SIGNED").length;
+                    const readyToPay =
+                      pipe.signatureRequests.length >= 3 && signedCnt === pipe.signatureRequests.length;
+
+                    if (!readyToPay) {
+                      return (
+                        <div className="rounded-xl border-2 border-amber-300 bg-amber-50 p-4 flex flex-wrap items-center justify-between gap-4">
+                          <div className="flex items-start gap-3 text-xs text-amber-950">
+                            <FileSignature className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
+                            <div>
+                              <strong>Complete All 3 Agreements Before Payment ({signedCnt}/3 Signed):</strong>{" "}
+                              Sign the Mutual NDA, Master Service Agreement (MSA), and Statement of Work (SOW) sequentially to unlock Step 6 Payment.
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleGenerateContract(pipe.id)}
+                            className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-[#0A192F] px-5 py-2 text-xs font-bold text-white hover:bg-[#1D4ED8] transition"
+                          >
+                            <FileSignature className="h-3.5 w-3.5" />
+                            Open Next Agreement ({signedCnt}/3) →
+                          </button>
+                        </div>
+                      );
+                    }
+
                     return (
                       <div className="rounded-xl border-2 border-[#1D4ED8] bg-sky-50/70 p-4 flex flex-wrap items-center justify-between gap-4">
                         <div className="flex items-start gap-3 text-xs text-[#0A192F]">
                           <CreditCard className="h-5 w-5 text-[#1D4ED8] shrink-0 mt-0.5" />
                           <div>
-                            <strong>Contract Signed — Complete Step 6 Pipeline Payment:</strong> Settle{" "}
+                            <strong>All 3 Agreements Signed — Complete Step 6 Pipeline Payment:</strong> Settle{" "}
                             <strong>{dueLabel} (${dueAmt.toLocaleString()} USD)</strong> via{" "}
                             <strong>PayHere, Dodo Payments, or PayPal</strong> to mark this specialist{" "}
                             <strong>HIRED / PLACED</strong>. Remaining 1st month balance &amp; monthly retainers appear in your Payments tab.
@@ -923,8 +971,11 @@ export function ClientPortalDashboard() {
                     const step4Done =
                       pipe.meetings.some((m) => m.status === "COMPLETED") || stageIdx >= 4;
                     const step5Unlocked = step4Unlocked && step4Done;
-                    const step5Done = latestSig?.status === "SIGNED" || stageIdx >= 5;
-                    const step6Unlocked = step5Unlocked && step5Done;
+                    const totalSigs = pipe.signatureRequests.length;
+                    const signedSigs = pipe.signatureRequests.filter((s) => s.status === "SIGNED").length;
+                    const allSigsSigned = totalSigs >= 3 && signedSigs === totalSigs;
+                    const step5Done = allSigsSigned;
+                    const step6Unlocked = (step5Unlocked && allSigsSigned) || pipe.stage === "HIRED";
 
                     const plan = billingPlans.find((b) => b.pipelineRequestId === pipe.id);
                     const dueAmt = plan?.amountDueNowUsd ?? Math.round(pipe.talent.monthlyRateUsd * 0.5);
@@ -1107,7 +1158,7 @@ export function ClientPortalDashboard() {
                           </button>
                         </div>
 
-                        {/* Step 5: Contract & Sign-Off (Locked until Step 4 Done) */}
+                        {/* Step 5: Contracts & Sign-Off (Locked until Step 4 Done) */}
                         <div
                           className={`rounded-xl border p-4 space-y-3 flex flex-col justify-between transition ${
                             !step5Unlocked
@@ -1117,11 +1168,11 @@ export function ClientPortalDashboard() {
                                 : "border-[#1D4ED8] bg-sky-50/30"
                           }`}
                         >
-                          <div className="space-y-2">
+                          <div className="space-y-2.5">
                             <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#0A0F1A]">
                               <span className="inline-flex items-center gap-1.5">
                                 <FileSignature className="h-4 w-4 text-[#1D4ED8]" />
-                                Step 5: Contract &amp; Sign-Off
+                                Step 5: Agreements (3 Docs)
                               </span>
                               {!step5Unlocked ? (
                                 <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-600">
@@ -1129,22 +1180,71 @@ export function ClientPortalDashboard() {
                                 </span>
                               ) : step5Done ? (
                                 <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                                  Signed
+                                  All Signed ✓
+                                </span>
+                              ) : totalSigs > 0 ? (
+                                <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-[#1D4ED8]">
+                                  {signedSigs}/{totalSigs} Signed
                                 </span>
                               ) : null}
                             </div>
                             <p className="text-xs text-slate-500">
-                              Generate and electronically sign the Staff Augmentation SOW with the Via Codos Director Seal.
+                              Dual-party execution (Client + Via Codos Management) for Mutual NDA, MSA &amp; SOW.
                             </p>
+                            {pipe.signatureRequests.length > 0 && (() => {
+                              const firstUnsignedIdx = pipe.signatureRequests.findIndex(
+                                (s) => s.status !== "SIGNED"
+                              );
+                              return (
+                                <div className="space-y-1">
+                                  {pipe.signatureRequests.map((sr, sIdx) => {
+                                    const isLockedDoc =
+                                      firstUnsignedIdx !== -1 &&
+                                      sIdx > firstUnsignedIdx &&
+                                      sr.status !== "SIGNED";
+                                    if (isLockedDoc) {
+                                      return (
+                                        <div
+                                          key={sr.id}
+                                          title="Sign the previous agreement first to unlock"
+                                          className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-1.5 text-[11px] text-slate-400 cursor-not-allowed"
+                                        >
+                                          <span className="truncate font-medium">
+                                            {sIdx + 1}. {sr.documentTitle}
+                                          </span>
+                                          <span className="shrink-0 font-bold text-slate-500">Locked</span>
+                                        </div>
+                                      );
+                                    }
+                                    return (
+                                      <Link
+                                        key={sr.id}
+                                        href={`/sign/${sr.token}`}
+                                        className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] hover:border-[#1D4ED8]"
+                                      >
+                                        <span className="truncate font-medium text-slate-800">
+                                          {sIdx + 1}. {sr.documentTitle}
+                                        </span>
+                                        <span
+                                          className={`shrink-0 font-bold ${
+                                            sr.status === "SIGNED" ? "text-emerald-700" : "text-[#1D4ED8]"
+                                          }`}
+                                        >
+                                          {sr.status === "SIGNED" ? "Signed ✓" : "Sign →"}
+                                        </span>
+                                      </Link>
+                                    );
+                                  })}
+                                </div>
+                              );
+                            })()}
                           </div>
-                          {latestSig ? (
+                          {step5Done && pipe.signatureRequests.length >= 3 && latestSig ? (
                             <Link
                               href={`/sign/${latestSig.token}`}
                               className="w-full text-center rounded-full bg-[#0A192F] py-2 text-xs font-bold text-white hover:bg-[#1E3A8A]"
                             >
-                              {latestSig.status === "SIGNED"
-                                ? "View Executed Contract"
-                                : "Open E-Sign Contract →"}
+                              View Executed Contracts ({signedSigs}/{totalSigs})
                             </Link>
                           ) : (
                             <button
@@ -1153,7 +1253,11 @@ export function ClientPortalDashboard() {
                               onClick={() => handleGenerateContract(pipe.id)}
                               className="w-full rounded-full bg-[#0A192F] py-2 text-xs font-bold text-white hover:bg-[#1E3A8A] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed transition"
                             >
-                              {step5Unlocked ? "Proceed to E-Sign Contract →" : "Complete Step 4 First"}
+                              {!step5Unlocked
+                                ? "Complete Step 4 First"
+                                : pipe.signatureRequests.length > 0
+                                  ? `Open Next Agreement to Sign (${signedSigs}/3) →`
+                                  : "Proceed to E-Sign 3 Agreements →"}
                             </button>
                           )}
                         </div>
@@ -1704,22 +1808,57 @@ export function ClientPortalDashboard() {
                           <div className="text-right text-[11px] text-slate-500">
                             Full Balance Due For This Cycle
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPaymentError(null);
-                              setPaymentModal({
-                                purpose: plan.nextPurpose,
-                                targetId: plan.pipelineRequestId,
-                                title: `${plan.cycleLabel} — ${plan.profileCode} (Due ${plan.nextDueDate})`,
-                                amountUsd: plan.amountDueNowUsd,
-                              });
-                            }}
-                            className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#0A192F] transition"
-                          >
-                            <CreditCard className="h-3.5 w-3.5" />
-                            Pay Full Balance (${plan.amountDueNowUsd.toLocaleString()}) →
-                          </button>
+                          <div className="flex flex-wrap items-center justify-end gap-2">
+                            {plan.activeInvoiceNo && (
+                              <a
+                                href={`/api/portal/payments/invoice/${encodeURIComponent(plan.activeInvoiceNo)}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 rounded-full border border-[#0A192F] bg-white px-3.5 py-2 text-[11px] font-bold text-[#0A192F] hover:bg-slate-50 transition"
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                                Invoice ({plan.activeInvoiceNo})
+                              </a>
+                            )}
+                            {(() => {
+                              const linkedReq = requests.find((r) => r.id === plan.pipelineRequestId);
+                              const contractsComplete =
+                                linkedReq?.stage === "HIRED" ||
+                                (linkedReq &&
+                                  linkedReq.signatureRequests.length >= 3 &&
+                                  linkedReq.signatureRequests.every((s) => s.status === "SIGNED"));
+                              if (!contractsComplete) {
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => setPortalTab("staff")}
+                                    className="inline-flex items-center gap-1.5 rounded-full bg-amber-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-amber-700 transition"
+                                  >
+                                    <FileSignature className="h-3.5 w-3.5" />
+                                    Sign All 3 Agreements First →
+                                  </button>
+                                );
+                              }
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setPaymentError(null);
+                                    setPaymentModal({
+                                      purpose: plan.nextPurpose,
+                                      targetId: plan.pipelineRequestId,
+                                      title: `${plan.cycleLabel} — ${plan.profileCode} (Due ${plan.nextDueDate})`,
+                                      amountUsd: plan.amountDueNowUsd,
+                                    });
+                                  }}
+                                  className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#0A192F] transition"
+                                >
+                                  <CreditCard className="h-3.5 w-3.5" />
+                                  Pay Full Balance (${plan.amountDueNowUsd.toLocaleString()}) →
+                                </button>
+                              );
+                            })()}
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -1770,6 +1909,71 @@ export function ClientPortalDashboard() {
               </div>
             </div>
           )}
+
+          {/* Auto-Generated Monthly Invoices (04_Invoice_Template) */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="font-heading text-base font-bold text-[#0A0F1A]">
+                Auto-Generated Engagement Invoices ({invoices.length})
+              </h4>
+              <span className="text-[11px] text-slate-500">
+                Auto-filled at payment opening &amp; every recurring monthly cycle
+              </span>
+            </div>
+
+            {invoices.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                Invoices auto-generate here when hiring payment opens and at each monthly cycle.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100 text-xs">
+                {invoices.map((inv) => (
+                  <div
+                    key={inv.id}
+                    className="py-3 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div className="space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-bold text-[#0A192F]">{inv.invoiceNo}</span>
+                        <span className="font-semibold text-slate-800">{inv.description}</span>
+                        <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-mono text-slate-600">
+                          {inv.sowReference}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {inv.engineerLabel} · Invoice Date: <strong>{inv.invoiceDate}</strong> · Due Date:{" "}
+                        <strong className="text-[#1D4ED8]">{inv.dueDate}</strong>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <strong className="text-[#0A0F1A]">
+                        ${inv.amountUsd.toLocaleString()}.00 USD
+                      </strong>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                          inv.status === "PAID"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-amber-100 text-amber-800"
+                        }`}
+                      >
+                        {inv.status}
+                      </span>
+                      <a
+                        href={`/api/portal/payments/invoice/${encodeURIComponent(inv.invoiceNo)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-full bg-[#0A192F] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#1E3A8A]"
+                      >
+                        <Download className="h-3 w-3" />
+                        Invoice PDF
+                      </a>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
 
           {/* Completed Settlements & Official Monthly Payslips */}
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">

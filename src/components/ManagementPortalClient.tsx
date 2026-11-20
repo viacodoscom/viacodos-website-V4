@@ -61,7 +61,7 @@ interface UnifiedMeetingItem {
   status: string;
 }
 
-export function ManagementPortalClient() {
+export function ManagementPortalClient({ embedded = false }: { embedded?: boolean }) {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [viewer, setViewer] = useState<{
@@ -221,7 +221,7 @@ export function ManagementPortalClient() {
         <div>
           <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]">
             <ShieldCheck className="h-3.5 w-3.5" />
-            Via Codos Management Command Hub · For Delivery Managers Only
+            Via Codos Management Command Hub · Admin Panel Access Only
           </div>
           <h2 className="font-heading text-2xl font-extrabold text-[#0A0F1A] mt-0.5">
             Client &amp; Employer Communications + Online Meeting Rooms
@@ -231,13 +231,15 @@ export function ManagementPortalClient() {
           </p>
         </div>
 
-        <Link
-          href="/admin"
-          className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-[#0A0F1A] hover:border-[#0A192F]"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Return to Admin Console
-        </Link>
+        {!embedded && (
+          <Link
+            href="/admin"
+            className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-[#0A0F1A] hover:border-[#0A192F]"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Return to Admin Console
+          </Link>
+        )}
       </div>
 
       {/* Audience Channel Switcher: Clients vs Employers / Engineers */}

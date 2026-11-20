@@ -3,6 +3,11 @@ import { prisma } from "@/lib/prisma";
 import { hashPassword, signClientToken, CLIENT_COOKIE } from "@/lib/auth";
 import { dispatchEmail } from "@/lib/email";
 import { checkRateLimit, getClientIp } from "@/lib/security";
+import {
+  validateEmailAddress,
+  validateOptionalHttpUrl,
+  validatePhoneNumber,
+} from "@/lib/sanitize";
 
 export async function POST(req: NextRequest) {
   try {
@@ -19,20 +24,35 @@ export async function POST(req: NextRequest) {
     const { name, email, password, companyName, companyWebsite, companyCountry, jobTitle, phone } =
       body;
 
-    if (!name || !email || !password || !companyName) {
+    if (!name || String(name).trim().length < 2 || !companyName || String(companyName).trim().length < 2) {
       return NextResponse.json(
-        { error: "Name, work email, password, and company name are required." },
+        { error: "Full name and legal company name are required." },
         { status: 400 }
       );
     }
-    if (String(password).length < 8) {
+
+    const emailCheck = validateEmailAddress(email);
+    if (!emailCheck.valid) {
+      return NextResponse.json({ error: emailCheck.error }, { status: 400 });
+    }
+    const normalizedEmail = emailCheck.normalized;
+
+    const phoneCheck = validatePhoneNumber(phone, false);
+    if (!phoneCheck.valid) {
+      return NextResponse.json({ error: phoneCheck.error }, { status: 400 });
+    }
+
+    const websiteCheck = validateOptionalHttpUrl(companyWebsite, "Company Website");
+    if (!websiteCheck.valid) {
+      return NextResponse.json({ error: websiteCheck.error }, { status: 400 });
+    }
+
+    if (!password || String(password).length < 8) {
       return NextResponse.json(
         { error: "Password must be at least 8 characters long." },
         { status: 400 }
       );
     }
-
-    const normalizedEmail = String(email).toLowerCase().trim();
     const existing = await prisma.clientUser.findUnique({ where: { email: normalizedEmail } });
     if (existing) {
       return NextResponse.json({ error: "An account with this email already exists." }, { status: 409 });
@@ -40,14 +60,14 @@ export async function POST(req: NextRequest) {
 
     const client = await prisma.clientUser.create({
       data: {
-        name: String(name),
+        name: String(name).trim(),
         email: normalizedEmail,
         passwordHash: hashPassword(String(password)),
-        companyName: String(companyName),
-        companyWebsite: companyWebsite ? String(companyWebsite) : null,
-        companyCountry: companyCountry ? String(companyCountry) : null,
-        jobTitle: jobTitle ? String(jobTitle) : null,
-        phone: phone ? String(phone) : null,
+        companyName: String(companyName).trim(),
+        companyWebsite: websiteCheck.normalized || null,
+        companyCountry: companyCountry ? String(companyCountry).trim() : null,
+        jobTitle: jobTitle ? String(jobTitle).trim() : null,
+        phone: phoneCheck.normalized || null,
         verificationStatus: "PENDING",
       },
     });

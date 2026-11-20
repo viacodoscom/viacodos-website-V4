@@ -1,8 +1,22 @@
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { slugify } from "@/lib/sanitize";
+import {
+  slugify,
+  validateEmailAddress,
+  validateNicOrPassport,
+  validateOptionalHttpUrl,
+  validatePhoneNumber,
+} from "@/lib/sanitize";
+import { ENGINEER_COOKIE, signEngineerToken } from "@/lib/auth";
+import { dispatchEmail } from "@/lib/email";
+import { recordAuditLog } from "@/lib/audit";
+import {
+  createRegisteredEngineerAccount,
+  findEngineerAccountByEmail,
+} from "@/lib/engineer-store";
 import {
   checkRateLimit,
   getClientIp,
@@ -23,9 +37,12 @@ export async function POST(req: NextRequest) {
 
     const formData = await req.formData();
     const applicantName = String(formData.get("applicantName") || "").trim();
-    const applicantEmail = String(formData.get("applicantEmail") || "").trim();
-    const applicantPhone = String(formData.get("applicantPhone") || "").trim();
-    const portfolioUrl = String(formData.get("portfolioUrl") || "").trim();
+    const applicantEmailRaw = String(formData.get("applicantEmail") || "").trim();
+    const applicantPhoneRaw = String(formData.get("applicantPhone") || "").trim();
+    const password = String(formData.get("password") || "");
+    const nicRaw = String(formData.get("nicNumber") || "").trim();
+    const residentialAddress = String(formData.get("residentialAddress") || "").trim();
+    const portfolioRaw = String(formData.get("portfolioUrl") || "").trim();
     const jobPostingId = String(formData.get("jobPostingId") || "").trim() || null;
     const selectedDomain = String(formData.get("selectedDomain") || "").trim();
     const customDomainName = String(formData.get("customDomainName") || "").trim();
@@ -37,10 +54,59 @@ export async function POST(req: NextRequest) {
     const consentToProfile = formData.get("consentToProfile") === "true";
     const cvFile = formData.get("cv") as File | null;
 
-    if (!applicantName || !applicantEmail) {
+    if (applicantName.length < 2) {
       return NextResponse.json(
-        { error: "Full name and email address are required." },
+        { error: "Please enter your full legal name (at least 2 characters)." },
         { status: 400 }
+      );
+    }
+
+    const emailCheck = validateEmailAddress(applicantEmailRaw);
+    if (!emailCheck.valid) {
+      return NextResponse.json({ error: emailCheck.error }, { status: 400 });
+    }
+    const applicantEmail = emailCheck.normalized;
+
+    const phoneCheck = validatePhoneNumber(applicantPhoneRaw, true);
+    if (!phoneCheck.valid) {
+      return NextResponse.json({ error: phoneCheck.error }, { status: 400 });
+    }
+    const applicantPhone = phoneCheck.normalized;
+
+    const nicCheck = validateNicOrPassport(nicRaw);
+    if (!nicCheck.valid) {
+      return NextResponse.json({ error: nicCheck.error }, { status: 400 });
+    }
+    const nicNumber = nicCheck.normalized;
+
+    if (residentialAddress.length < 5) {
+      return NextResponse.json(
+        { error: "Please enter a valid residential address (at least 5 characters)." },
+        { status: 400 }
+      );
+    }
+
+    const portfolioCheck = validateOptionalHttpUrl(portfolioRaw, "Portfolio / LinkedIn URL");
+    if (!portfolioCheck.valid) {
+      return NextResponse.json({ error: portfolioCheck.error }, { status: 400 });
+    }
+    const portfolioUrl = portfolioCheck.normalized;
+
+    if (!password || password.length < 8) {
+      return NextResponse.json(
+        { error: "Portal account password must be at least 8 characters long." },
+        { status: 400 }
+      );
+    }
+
+    const existingAccount = await findEngineerAccountByEmail(applicantEmail);
+    if (existingAccount) {
+      return NextResponse.json(
+        {
+          error:
+            "An Employer / Engineer Portal account with this email already exists. Please sign in at /engineer/login.",
+        },
+        { status: 409 }
       );
     }
 
@@ -109,7 +175,7 @@ export async function POST(req: NextRequest) {
       data: {
         jobPostingId,
         applicantName,
-        applicantEmail,
+        applicantEmail: applicantEmail.toLowerCase(),
         applicantPhone: applicantPhone || null,
         portfolioUrl: portfolioUrl || null,
         domainName: finalDomainName,
@@ -121,15 +187,100 @@ export async function POST(req: NextRequest) {
         cvFileUrl,
         cvOriginalName,
         consentToProfile,
-        screeningStatus: "NEW",
+        screeningStatus: "PENDING",
+        screeningNotes: `NIC: ${nicNumber} | Address: ${residentialAddress} | Portal account created (PENDING Admin acceptance)`,
       },
     });
 
-    return NextResponse.json({
+    const jobRow = jobPostingId
+      ? await prisma.jobPosting.findUnique({ where: { id: jobPostingId }, select: { title: true } })
+      : null;
+
+    const category = domainCategory === "MANAGEMENT" ? "MANAGEMENT" : "IT";
+    const prefix = category === "MANAGEMENT" ? "VC-MG" : "VC-IT";
+    const tempCode = `${prefix}-PEND-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
+    const monthlyRate = expectedMonthlyRateUsd || 4500;
+    const hourlyRate = Math.max(12, Math.round(monthlyRate / 160));
+    const roleTitle = jobRow?.title || `${finalDomainName} Specialist`;
+
+    // Private DRAFT talent profile (never shown publicly until Admin converts & publishes)
+    const draftTalent = await prisma.talentProfile.create({
+      data: {
+        profileCode: tempCode,
+        displayName: applicantName,
+        category,
+        domainSlug: finalDomainSlug,
+        domainName: finalDomainName,
+        roleTitle,
+        summary: summary || `${yearsExperience}+ years experience in ${finalDomainName}.`,
+        skillsJson: JSON.stringify(skillsArr),
+        yearsExperience,
+        projectsJson: JSON.stringify([]),
+        industriesJson: JSON.stringify(["External IT Sector"]),
+        availability: "IMMEDIATE",
+        hourlyRateUsd: hourlyRate,
+        monthlyRateUsd: monthlyRate,
+        visibilityFlag: "REAL",
+        placementStatus: "AVAILABLE",
+        internalCandidateId: application.id,
+        status: "DRAFT",
+      },
+    });
+
+    const engineerAccount = await createRegisteredEngineerAccount({
+      applicationId: application.id,
+      talentId: draftTalent.id,
+      profileCode: tempCode,
+      email: applicantEmail,
+      name: applicantName,
+      password,
+      status: "PENDING",
+    });
+
+    await dispatchEmail({
+      toEmail: applicantEmail.toLowerCase(),
+      subject: "Via Codos Employer / Engineer Portal Account Created (Pending Review)",
+      bodyText: `Dear ${applicantName},\n\nThank you for registering with Via Codos (${finalDomainName}).\n\nYour Employer / Engineer Portal account (${tempCode}) has been created and is currently in a PENDING state awaiting Via Codos Admin review.\n\nOnce an administrator accepts your application, we will send your Contract of Employment (06_Employment_Contract.docx) for electronic signature. Full portal workspace access will unlock immediately after your signed contract is completed.\n\nYou can check your live onboarding status anytime at /engineer.\n\nRegards,\nVia Codos Talent & Operations`,
+      relatedEntity: `JobApplication:${application.id}`,
+    });
+
+    await recordAuditLog({
+      actorEmail: applicantEmail.toLowerCase(),
+      actorRole: "ENGINEER_APPLICANT",
+      action: "ENGINEER_REGISTER",
+      entityType: "JobApplication",
+      entityId: application.id,
+      entityLabel: `${applicantName} (${tempCode})`,
+      summary: `Candidate registered with Employer/Engineer Portal account in PENDING state awaiting Admin acceptance.`,
+      ipAddress: ip,
+    });
+
+    const token = await signEngineerToken({
+      engineerId: engineerAccount.id,
+      talentId: draftTalent.id,
+      profileCode: tempCode,
+      email: engineerAccount.email,
+      name: engineerAccount.name,
+      roleTitle,
+      kind: "engineer",
+    });
+
+    const res = NextResponse.json({
       application,
       autoCreatedDomain,
       domainName: finalDomainName,
+      accountStatus: "PENDING",
+      profileCode: tempCode,
+      redirectUrl: "/engineer",
     });
+    res.cookies.set(ENGINEER_COOKIE, token, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      path: "/",
+      maxAge: 60 * 60 * 12,
+    });
+    return res;
   } catch (err) {
     console.error("Career application error:", err);
     return NextResponse.json(

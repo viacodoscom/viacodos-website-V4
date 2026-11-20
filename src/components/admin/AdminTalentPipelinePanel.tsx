@@ -17,6 +17,7 @@ export function AdminTalentPipelinePanel({
   inquiries,
   billingPlans = [],
   projectUnits = [],
+  engineers = [],
   talentData,
   onReload,
   notify,
@@ -26,12 +27,14 @@ export function AdminTalentPipelinePanel({
   inquiries: any[];
   billingPlans?: any[];
   projectUnits?: any[];
+  engineers?: any[];
   talentData: { profiles: any[]; metrics: any };
   onReload: () => void;
   notify: (msg: string) => void;
 }) {
   const [planDrafts, setPlanDrafts] = useState<Record<string, any>>({});
   const [unitDrafts, setUnitDrafts] = useState<Record<string, any>>({});
+  const [reportMonth, setReportMonth] = useState(() => new Date().toISOString().slice(0, 7));
 
   const getPlanDraft = (p: any) =>
     planDrafts[p.id] ?? {
@@ -276,10 +279,170 @@ export function AdminTalentPipelinePanel({
                     Mark Placed
                   </button>
                 )}
+                <a
+                  href={`/api/admin/engineers/${r.talentId}/report?type=FULL_WORK_DOSSIER&month=${encodeURIComponent(reportMonth)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-full bg-[#0A192F] px-3 py-1.5 font-bold text-white hover:bg-[#1E3A8A]"
+                >
+                  <Download className="h-3 w-3" /> Full Work PDF
+                </a>
+                <a
+                  href={`/api/admin/engineers/${r.talentId}/report?type=MONTHLY_REPORT&month=${encodeURIComponent(reportMonth)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:border-[#0A192F]"
+                >
+                  Report (05)
+                </a>
+                <a
+                  href={`/api/admin/engineers/${r.talentId}/report?type=ONBOARDING`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 font-semibold text-emerald-800 hover:bg-emerald-100"
+                >
+                  Onboarding (07)
+                </a>
+                <a
+                  href={`/api/admin/engineers/${r.talentId}/report?type=OFFBOARDING`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1.5 font-semibold text-amber-800 hover:bg-amber-100"
+                >
+                  Offboarding (08)
+                </a>
               </div>
             </div>
           ))}
         </div>
+      </div>
+
+      {/* 2B. Assigned Engineers — Full Work Details, Onboarding/Offboarding Checklists & Monthly Performance Reports */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="font-heading text-base font-bold text-[#0A0F1A]">
+              Assigned Engineers &amp; Website Work Reports ({engineers.length})
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Download each assigned employee&apos;s complete work dossier alongside Monthly Performance Report (05), Onboarding Checklist (07), and Offboarding Checklist (08) populated with live portal tasks, website assignment, contract, and billing data.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 text-xs">
+            <label className="font-semibold text-slate-600">Report Month:</label>
+            <input
+              type="month"
+              value={reportMonth}
+              onChange={(e) => setReportMonth(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+            />
+          </div>
+        </div>
+
+        {engineers.length === 0 ? (
+          <p className="text-xs text-slate-500">
+            No registered or client-assigned engineers found yet.
+          </p>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {engineers.map((eng: any) => (
+              <div
+                key={eng.talentId}
+                className="py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 text-xs"
+              >
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-bold bg-[#0A192F] text-white px-2 py-0.5 rounded">
+                      {eng.profileCode}
+                    </span>
+                    <strong className="text-sm text-[#0A0F1A]">{eng.name}</strong>
+                    <span className="text-slate-500">({eng.email})</span>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 font-bold ${
+                        eng.portalStatus === "ACTIVE"
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-amber-100 text-amber-800"
+                      }`}
+                    >
+                      Portal: {eng.portalStatus}
+                    </span>
+                    {eng.contractStatus && (
+                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-semibold text-slate-700">
+                        Contract: {eng.contractStatus}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-slate-600">
+                    {eng.roleTitle} · {eng.domainName} · Tasks:{" "}
+                    <strong>
+                      {eng.taskStats?.done || 0} Done / {eng.taskStats?.inProgress || 0} Active /{" "}
+                      {eng.taskStats?.todo || 0} Todo
+                    </strong>
+                  </div>
+                  {eng.assignments && eng.assignments.length > 0 ? (
+                    <div className="flex flex-wrap gap-2 pt-0.5">
+                      {eng.assignments.map((asg: any) => (
+                        <span
+                          key={asg.pipelineRequestId}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] text-[#0A192F]"
+                        >
+                          <strong>{asg.clientCompany}</strong>
+                          {asg.clientWebsite ? (
+                            <span className="text-[#1D4ED8] font-mono">
+                              ({asg.clientWebsite})
+                            </span>
+                          ) : (
+                            <span className="text-slate-500">(No website on file)</span>
+                          )}
+                          · {asg.stage}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-slate-400">
+                      Not yet assigned to a client website engagement.
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <a
+                    href={`/api/admin/engineers/${eng.talentId}/report?type=FULL_WORK_DOSSIER&month=${encodeURIComponent(reportMonth)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-full bg-[#1D4ED8] px-3.5 py-1.5 font-bold text-white hover:bg-[#0A192F] transition"
+                  >
+                    <Download className="h-3.5 w-3.5" /> Full Work Detail PDF
+                  </a>
+                  <a
+                    href={`/api/admin/engineers/${eng.talentId}/report?type=MONTHLY_REPORT&month=${encodeURIComponent(reportMonth)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1.5 font-semibold text-[#0A192F] hover:border-[#0A192F]"
+                  >
+                    <Download className="h-3 w-3" /> Monthly Report (05)
+                  </a>
+                  <a
+                    href={`/api/admin/engineers/${eng.talentId}/report?type=ONBOARDING`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-3 py-1.5 font-semibold text-emerald-800 hover:bg-emerald-100"
+                  >
+                    <Download className="h-3 w-3" /> Onboarding (07)
+                  </a>
+                  <a
+                    href={`/api/admin/engineers/${eng.talentId}/report?type=OFFBOARDING`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-3 py-1.5 font-semibold text-amber-800 hover:bg-amber-100"
+                  >
+                    <Download className="h-3 w-3" /> Offboarding (08)
+                  </a>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* 3. Structured Staff Augmentation Inquiries */}
@@ -455,10 +618,25 @@ export function AdminTalentPipelinePanel({
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <div className="text-[11px] text-slate-500">
-                      {p.reminderSentAt
-                        ? `Last client due notice sent: ${new Date(p.reminderSentAt).toLocaleString()}`
-                        : "No due reminder sent yet for current cycle."}
+                    <div className="text-[11px] text-slate-500 space-y-0.5">
+                      <div>
+                        {p.reminderSentAt
+                          ? `Last client due notice sent: ${new Date(p.reminderSentAt).toLocaleString()}`
+                          : "No due reminder sent yet for current cycle."}
+                      </div>
+                      {p.activeInvoiceNo && (
+                        <div>
+                          Auto Invoice:{" "}
+                          <a
+                            href={`/api/portal/payments/invoice/${encodeURIComponent(p.activeInvoiceNo)}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-mono font-bold text-[#1D4ED8] hover:underline"
+                          >
+                            {p.activeInvoiceNo} (PDF) →
+                          </a>
+                        </div>
+                      )}
                     </div>
                     <div className="flex flex-wrap gap-2">
                       <button
@@ -639,13 +817,39 @@ export function AdminCareersScreeningPanel({
   };
 
   const updateScreeningStatus = async (applicationId: string, screeningStatus: string) => {
-    await fetch("/api/admin/careers", {
+    const res = await fetch("/api/admin/careers", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "UPDATE_SCREENING", applicationId, screeningStatus }),
     });
-    notify(`Applicant moved to ${screeningStatus}`);
-    onReload();
+    const d = await res.json();
+    if (res.ok) {
+      notify(
+        d.signUrl
+          ? `Accepted applicant and sent Contract of Employment E-Sign (${d.signUrl})`
+          : `Applicant moved to ${d.application?.screeningStatus || screeningStatus}`
+      );
+      onReload();
+    } else {
+      notify(d.error || "Failed to update applicant status.");
+    }
+  };
+
+  const acceptAndSendContract = async (app: any) => {
+    const res = await fetch("/api/admin/careers", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "ACCEPT_AND_SEND_CONTRACT", applicationId: app.id }),
+    });
+    const d = await res.json();
+    if (res.ok) {
+      notify(
+        `Accepted ${app.applicantName} and sent Contract of Employment E-Sign (${d.signUrl})!`
+      );
+      onReload();
+    } else {
+      notify(d.error || "Failed to send Employment Contract.");
+    }
   };
 
   const handleConvertSubmit = async (e: React.FormEvent) => {
@@ -790,11 +994,36 @@ export function AdminCareersScreeningPanel({
                         ? "bg-emerald-100 text-emerald-800"
                         : app.screeningStatus === "APPROVED"
                         ? "bg-sky-100 text-sky-800"
+                        : app.screeningStatus === "PENDING" ||
+                          app.screeningStatus === "CONTRACT_PENDING"
+                        ? "bg-amber-100 text-amber-800"
                         : "bg-slate-100 text-slate-700"
                     }`}
                   >
                     {app.screeningStatus}
                   </span>
+                  {app.portalAccountStatus && (
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 font-bold ${
+                        app.portalAccountStatus === "ACTIVE"
+                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                          : "bg-indigo-50 text-indigo-700 border border-indigo-200"
+                      }`}
+                    >
+                      Portal: {app.portalAccountStatus}
+                    </span>
+                  )}
+                  {app.employmentContract && (
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 font-bold ${
+                        app.employmentContract.status === "SIGNED"
+                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                          : "bg-amber-50 text-amber-700 border border-amber-200"
+                      }`}
+                    >
+                      Contract: {app.employmentContract.status}
+                    </span>
+                  )}
                 </div>
                 <div className="text-slate-600">
                   {app.yearsExperience} yrs exp · Consent to Anonymize:{" "}
@@ -812,6 +1041,38 @@ export function AdminCareersScreeningPanel({
                     <Download className="h-3 w-3" /> CV
                   </a>
                 )}
+                {app.employmentContract?.status === "SIGNED" && app.employmentContract.pdfUrl && (
+                  <a
+                    href={app.employmentContract.pdfUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-3 py-1.5 font-semibold text-emerald-800 hover:bg-emerald-100"
+                  >
+                    <Download className="h-3 w-3" /> Employment Contract PDF
+                  </a>
+                )}
+                {app.employmentContract && app.employmentContract.status !== "SIGNED" && (
+                  <a
+                    href={`/sign/${app.employmentContract.token}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-3 py-1.5 font-semibold text-amber-800 hover:bg-amber-100"
+                  >
+                    Pending Sign Link →
+                  </a>
+                )}
+                {!app.employmentContract &&
+                  (app.screeningStatus === "PENDING" ||
+                    app.screeningStatus === "NEW" ||
+                    app.screeningStatus === "SCREENING") && (
+                    <button
+                      type="button"
+                      onClick={() => acceptAndSendContract(app)}
+                      className="inline-flex items-center gap-1 rounded-full bg-[#1D4ED8] px-3.5 py-1.5 font-bold text-white hover:bg-[#0A192F]"
+                    >
+                      <UserCheck className="h-3.5 w-3.5" /> Accept &amp; Send Contract
+                    </button>
+                  )}
                 {app.screeningStatus !== "CONVERTED" && (
                   <>
                     <select
@@ -819,6 +1080,8 @@ export function AdminCareersScreeningPanel({
                       onChange={(e) => updateScreeningStatus(app.id, e.target.value)}
                       className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-semibold"
                     >
+                      <option value="PENDING">PENDING</option>
+                      <option value="CONTRACT_PENDING">CONTRACT_PENDING</option>
                       <option value="NEW">NEW</option>
                       <option value="SCREENING">SCREENING</option>
                       <option value="APPROVED">APPROVED</option>
@@ -827,12 +1090,26 @@ export function AdminCareersScreeningPanel({
                     {app.consentToProfile && (
                       <button
                         type="button"
+                        disabled={
+                          app.screeningStatus === "PENDING" ||
+                          app.screeningStatus === "CONTRACT_PENDING" ||
+                          (Boolean(app.employmentContract) &&
+                            app.employmentContract.status !== "SIGNED")
+                        }
+                        title={
+                          app.screeningStatus === "PENDING" ||
+                          app.screeningStatus === "CONTRACT_PENDING" ||
+                          (Boolean(app.employmentContract) &&
+                            app.employmentContract.status !== "SIGNED")
+                            ? "Admin must accept and engineer must sign Contract of Employment before profile conversion"
+                            : "Convert applicant into a live anonymized profile"
+                        }
                         onClick={() => {
                           setConvertApp(app);
                           setConvertRoleTitle(`Senior ${app.domainName} Specialist`);
                           setConvertRate(String(app.expectedMonthlyRateUsd || 4800));
                         }}
-                        className="inline-flex items-center gap-1 rounded-full bg-emerald-700 px-3.5 py-1.5 font-bold text-white hover:bg-emerald-800"
+                        className="inline-flex items-center gap-1 rounded-full bg-emerald-700 px-3.5 py-1.5 font-bold text-white hover:bg-emerald-800 disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         <Sparkles className="h-3.5 w-3.5" /> Convert to Live Profile
                       </button>

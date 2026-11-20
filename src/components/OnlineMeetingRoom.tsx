@@ -541,13 +541,13 @@ export function OnlineMeetingRoom({ roomCode }: { roomCode: string }) {
 
   const returnHref =
     selfInfo?.role === "manager"
-      ? "/management"
+      ? "/admin?tab=MANAGEMENT"
       : selfInfo?.role === "engineer"
         ? "/engineer"
         : "/portal";
   const returnLabel =
     selfInfo?.role === "manager"
-      ? "Return to Management Portal"
+      ? "Return to Admin Management Portal"
       : selfInfo?.role === "engineer"
         ? "Return to Employer Portal"
         : "Return to Client Portal";

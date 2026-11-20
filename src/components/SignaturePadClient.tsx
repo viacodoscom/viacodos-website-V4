@@ -15,7 +15,15 @@ import {
   ShieldCheck,
   ArrowRight,
   LogIn,
+  FileText,
 } from "lucide-react";
+
+export interface PipelineDocSummary {
+  id: string;
+  token: string;
+  documentTitle: string;
+  status: string;
+}
 
 interface SigReqView {
   id: string;
@@ -35,8 +43,17 @@ interface SigReqView {
   signedPdfPath: string | null;
 }
 
-export function SignaturePadClient({ initialRequest }: { initialRequest: SigReqView }) {
+export function SignaturePadClient({
+  initialRequest,
+  initialPipelineDocs = [],
+  isEngineerContract = false,
+}: {
+  initialRequest: SigReqView;
+  initialPipelineDocs?: PipelineDocSummary[];
+  isEngineerContract?: boolean;
+}) {
   const [reqData, setReqData] = useState<SigReqView>(initialRequest);
+  const [pipelineDocs, setPipelineDocs] = useState<PipelineDocSummary[]>(initialPipelineDocs);
   const [mode, setMode] = useState<"DRAW" | "TYPE" | "UPLOAD">("DRAW");
   const [typedName, setTypedName] = useState(initialRequest.clientName || "");
   const [typedFont, setTypedFont] = useState<"Georgia, serif" | "'Brush Script MT', cursive">(
@@ -44,7 +61,7 @@ export function SignaturePadClient({ initialRequest }: { initialRequest: SigReqV
   );
   const [signatureDataUrl, setSignatureDataUrl] = useState<string>("");
   const [signerFullName, setSignerFullName] = useState(initialRequest.clientName || "");
-  const [signerTitle, setSignerTitle] = useState("");
+  const [signerTitle, setSignerTitle] = useState(isEngineerContract ? "Employee" : "");
   const [signedDateText, setSignedDateText] = useState(
     new Date().toISOString().slice(0, 10)
   );
@@ -188,7 +205,7 @@ export function SignaturePadClient({ initialRequest }: { initialRequest: SigReqV
           signatureDataUrl,
           signaturePosition: sigPos,
           signerFullName,
-          signerTitle,
+          signerTitle: isEngineerContract ? "Employee" : signerTitle,
           signedDateText,
           agreedToElectronic: agreed,
         }),
@@ -198,6 +215,15 @@ export function SignaturePadClient({ initialRequest }: { initialRequest: SigReqV
         setError(data.error || "Failed to execute signature.");
       } else {
         setReqData(data.signatureRequest);
+        if (Array.isArray(data.pipelineDocs)) {
+          setPipelineDocs(data.pipelineDocs);
+        } else {
+          setPipelineDocs((prev) =>
+            prev.map((d) =>
+              d.token === reqData.token ? { ...d, status: "SIGNED" } : d
+            )
+          );
+        }
       }
     } catch {
       setError("Network error while signing document.");
@@ -206,94 +232,242 @@ export function SignaturePadClient({ initialRequest }: { initialRequest: SigReqV
     }
   };
 
-  if (reqData.status === "SIGNED") {
+  const nextUnsignedDoc = pipelineDocs.find(
+    (d) => d.status !== "SIGNED" && d.token !== reqData.token
+  );
+  const signedDocsCount = pipelineDocs.filter((d) => d.status === "SIGNED").length;
+  const currentDocIndex = pipelineDocs.findIndex((d) => d.token === reqData.token);
+
+  const renderPipelineStepper = () => {
+    if (pipelineDocs.length <= 1) return null;
+    const firstUnsignedIdx = pipelineDocs.findIndex((d) => d.status !== "SIGNED");
     return (
-      <div className="mx-auto max-w-3xl rounded-2xl border border-emerald-200 bg-white p-8 shadow-lg space-y-6">
-        <div className="flex items-center gap-3">
-          <div className="h-12 w-12 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-            <CheckCircle2 className="h-7 w-7" />
-          </div>
-          <div>
-            <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">
-              Electronically Executed &amp; Stamped
-            </span>
-            <h2 className="font-heading text-2xl font-extrabold text-[#0A0F1A]">
-              {reqData.documentTitle} (v{reqData.documentVersion})
-            </h2>
-          </div>
+      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="inline-flex items-center gap-1.5 font-bold uppercase tracking-wider text-[#0A192F]">
+            <FileText className="h-4 w-4 text-[#1D4ED8]" />
+            Pipeline Agreement Suite ({signedDocsCount}/{pipelineDocs.length} Signed)
+          </span>
+          <span className="text-[11px] text-slate-500">
+            Sequential Execution: Mutual NDA → Master Service Agreement → Statement of Work
+          </span>
         </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          {pipelineDocs.map((doc, idx) => {
+            const isCurrent = doc.token === reqData.token;
+            const isSigned = doc.status === "SIGNED";
+            const isLocked = firstUnsignedIdx !== -1 && idx > firstUnsignedIdx && !isSigned;
+            const badgeText = isSigned ? "Signed ✓" : isCurrent ? "Sign Now" : "Locked";
 
-        <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-5 space-y-2 text-xs text-slate-700">
-          <div>
-            <strong>Signed By:</strong> {reqData.signerFullName} ({reqData.clientEmail})
-          </div>
-          <div>
-            <strong>Execution Date:</strong> {reqData.signedDateText}
-          </div>
-          <div className="font-mono break-all">
-            <strong>SHA-256 Verification Hash:</strong> {reqData.verificationHash}
-          </div>
-          <div className="flex items-center gap-2 text-emerald-700 font-semibold pt-1">
-            <Mail className="h-4 w-4" />
-            Signed PDF dispatched to both {reqData.clientEmail} and {reqData.partyBEmail}
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1 text-xs">
-              <div className="font-bold uppercase tracking-wider text-[#0A192F]">
-                Counter-Signed By Party B
-              </div>
-              <div className="font-semibold text-slate-800">{reqData.partyBName} (PV 00360256)</div>
-              <div className="text-slate-500">Authorized Signatory: Director · {reqData.partyBEmail}</div>
+            if (isLocked) {
+              return (
+                <div
+                  key={doc.id}
+                  title="Sign the current agreement first to unlock this document"
+                  className="rounded-xl border border-slate-200 bg-slate-100/70 px-3.5 py-2.5 text-xs text-slate-400 opacity-75 cursor-not-allowed flex items-center justify-between gap-2"
+                >
+                  <span className="truncate">
+                    {idx + 1}. {doc.documentTitle}
+                  </span>
+                  <span className="shrink-0 rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-500">
+                    {badgeText}
+                  </span>
+                </div>
+              );
+            }
+
+            return (
+              <Link
+                key={doc.id}
+                href={`/sign/${doc.token}`}
+                className={`rounded-xl border px-3.5 py-2.5 text-xs transition flex items-center justify-between gap-2 ${
+                  isCurrent
+                    ? "border-[#1D4ED8] bg-sky-50 text-[#0A192F] font-bold shadow-2xs"
+                    : "border-emerald-200 bg-emerald-50/70 text-emerald-900 font-semibold hover:border-emerald-400"
+                }`}
+              >
+                <span className="truncate">
+                  {idx + 1}. {doc.documentTitle}
+                </span>
+                <span
+                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                    isSigned ? "bg-emerald-600 text-white" : "bg-[#1D4ED8] text-white"
+                  }`}
+                >
+                  {badgeText}
+                </span>
+              </Link>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  if (reqData.status === "SIGNED") {
+    const remainingCount = pipelineDocs.filter((d) => d.status !== "SIGNED").length;
+    return (
+      <div className="mx-auto max-w-4xl space-y-5">
+        {renderPipelineStepper()}
+        <div className="rounded-2xl border border-emerald-200 bg-white p-8 shadow-lg space-y-6">
+          <div className="flex items-center gap-3">
+            <div className="h-12 w-12 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+              <CheckCircle2 className="h-7 w-7" />
             </div>
-            <img
-              src="/assets/viacodos-director-sign.jpg"
-              alt="Via Codos (PVT) LTD PV 00360256 Director Signature"
-              className="h-20 w-auto object-contain mix-blend-multiply"
-            />
+            <div>
+              <span className="text-xs font-bold uppercase tracking-wider text-emerald-700">
+                Electronically Executed &amp; Stamped
+                {currentDocIndex >= 0 ? ` · Document ${currentDocIndex + 1} of ${pipelineDocs.length}` : ""}
+              </span>
+              <h2 className="font-heading text-2xl font-extrabold text-[#0A0F1A]">
+                {reqData.documentTitle} (v{reqData.documentVersion})
+              </h2>
+            </div>
           </div>
-        </div>
 
-        <div className="rounded-xl border border-emerald-200 bg-gradient-to-r from-emerald-50 via-white to-sky-50 p-5 space-y-3">
-          <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-[#0A192F]">
-            <span className="rounded-full bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white">
-              Contract Signed
-            </span>
-            <ArrowRight className="h-4 w-4 text-emerald-600 shrink-0" />
-            <span className="inline-flex items-center gap-1.5 text-[#1D4ED8]">
-              <LogIn className="h-4 w-4" />
-              Next Step: Complete Pipeline Payment in Client Portal (PayHere · Dodo · PayPal)
-            </span>
+          <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-5 space-y-2 text-xs text-slate-700">
+            <div>
+              <strong>Signed By:</strong> {reqData.signerFullName} ({reqData.clientEmail})
+            </div>
+            <div>
+              <strong>Execution Date:</strong> {reqData.signedDateText}
+            </div>
+            <div className="font-mono break-all">
+              <strong>SHA-256 Verification Hash:</strong> {reqData.verificationHash}
+            </div>
+            <div className="flex items-center gap-2 text-emerald-700 font-semibold pt-1">
+              <Mail className="h-4 w-4" />
+              Signed PDF dispatched to both {reqData.clientEmail} and {reqData.partyBEmail}
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1 text-xs">
+                <div className="font-bold uppercase tracking-wider text-[#0A192F]">
+                  Counter-Signed By Via Codos Management (Party B)
+                </div>
+                <div className="font-semibold text-slate-800">{reqData.partyBName} (PV 00360256)</div>
+                <div className="text-slate-500">Authorized Signatory: Director · {reqData.partyBEmail}</div>
+              </div>
+              <img
+                src="/assets/viacodos-director-sign.jpg"
+                alt="Via Codos (PVT) LTD PV 00360256 Director Signature"
+                className="h-20 w-auto object-contain mix-blend-multiply"
+              />
+            </div>
           </div>
-          <p className="text-xs text-slate-600 leading-relaxed">
-            <strong>Pre-Instruction:</strong> Return to your Client Portal to complete the hiring pipeline payment step via <strong>PayHere, Dodo Payments, or PayPal</strong> and activate your placed engineer. Once placed, manage tasks directly inside the portal with remaining retainers settled at the <strong>end of each month</strong>.
-          </p>
-        </div>
 
-        <div className="flex flex-wrap gap-3">
-          <Link
-            href="/portal"
-            className="inline-flex items-center gap-2 rounded-full bg-[#1D4ED8] px-6 py-3 text-sm font-bold text-white hover:bg-[#0A192F] transition"
-          >
-            <LogIn className="h-4 w-4" />
-            Proceed to Pipeline Payment in Client Portal
-            <ArrowRight className="h-4 w-4" />
-          </Link>
-          <a
-            href={`/api/sign/${reqData.token}/pdf`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-2 rounded-full bg-[#0A192F] px-6 py-3 text-sm font-bold text-white hover:bg-[#1E3A8A] transition"
-          >
-            <Download className="h-4 w-4" />
-            Download Stamped Signed PDF
-          </a>
+          {isEngineerContract ? (
+            <div className="rounded-xl border border-emerald-200 bg-gradient-to-r from-emerald-50 via-white to-sky-50 p-5 space-y-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-[#0A192F]">
+                <span className="rounded-full bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white">
+                  Employment Contract Signed ✓
+                </span>
+                <ArrowRight className="h-4 w-4 text-emerald-600 shrink-0" />
+                <span className="inline-flex items-center gap-1.5 text-[#1D4ED8]">
+                  <CheckCircle2 className="h-4 w-4" />
+                  Engineer Registration Submitted to Via Codos Talent Screening Queue
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Your dual-party <strong>Contract of Employment</strong> has been cryptographically executed and your Employer / Engineer Portal account is now <strong>ACTIVE</strong>. Enter your portal workspace to view assigned client tasks, AI interviews, and management syncs.
+              </p>
+            </div>
+          ) : nextUnsignedDoc ? (
+            <div className="rounded-xl border-2 border-[#1D4ED8] bg-gradient-to-r from-sky-50 via-white to-indigo-50 p-5 space-y-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-[#0A192F]">
+                <span className="rounded-full bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white">
+                  Signed ✓
+                </span>
+                <ArrowRight className="h-4 w-4 text-[#1D4ED8] shrink-0" />
+                <span className="inline-flex items-center gap-1.5 text-[#1D4ED8]">
+                  <FileText className="h-4 w-4" />
+                  Next Document Ready ({remainingCount} remaining in Step 5): {nextUnsignedDoc.documentTitle}
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Proceed to the next agreement below to complete all required dual-party contracts (Mutual NDA, Master Service Agreement, and Statement of Work) before Step 6 Payment.
+              </p>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-emerald-200 bg-gradient-to-r from-emerald-50 via-white to-sky-50 p-5 space-y-3">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-[#0A192F]">
+                <span className="rounded-full bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white">
+                  {pipelineDocs.length > 1 ? `All ${pipelineDocs.length} Agreements Signed ✓` : "Contract Signed ✓"}
+                </span>
+                <ArrowRight className="h-4 w-4 text-emerald-600 shrink-0" />
+                <span className="inline-flex items-center gap-1.5 text-[#1D4ED8]">
+                  <LogIn className="h-4 w-4" />
+                  Next Step: Complete Pipeline Payment in Client Portal (PayHere · Dodo · PayPal)
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                <strong>Pre-Instruction:</strong> Return to your Client Portal to complete the hiring pipeline payment step via <strong>PayHere, Dodo Payments, or PayPal</strong> and activate your placed engineer. Once placed, manage tasks directly inside the portal with remaining retainers settled at the <strong>end of each month</strong>.
+              </p>
+            </div>
+          )}
+
+          <div className="flex flex-wrap gap-3">
+            {isEngineerContract ? (
+              <>
+                <Link
+                  href="/engineer"
+                  className="inline-flex items-center gap-2 rounded-full bg-[#1D4ED8] px-6 py-3 text-sm font-bold text-white hover:bg-[#0A192F] transition shadow-md"
+                >
+                  <LogIn className="h-4 w-4" />
+                  Enter Employer / Engineer Portal →
+                </Link>
+                <Link
+                  href="/company/careers"
+                  className="inline-flex items-center gap-2 rounded-full border border-slate-300 bg-white px-5 py-3 text-xs font-semibold text-slate-700 hover:border-[#0A192F] transition"
+                >
+                  Back to Careers
+                </Link>
+              </>
+            ) : nextUnsignedDoc ? (
+              <Link
+                href={`/sign/${nextUnsignedDoc.token}`}
+                className="inline-flex items-center gap-2 rounded-full bg-[#1D4ED8] px-6 py-3 text-sm font-bold text-white hover:bg-[#0A192F] transition shadow-md"
+              >
+                <FileText className="h-4 w-4" />
+                Next Document: {nextUnsignedDoc.documentTitle}
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+            ) : (
+              <Link
+                href="/portal"
+                className="inline-flex items-center gap-2 rounded-full bg-[#1D4ED8] px-6 py-3 text-sm font-bold text-white hover:bg-[#0A192F] transition shadow-md"
+              >
+                <LogIn className="h-4 w-4" />
+                Proceed to Pipeline Payment in Client Portal
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+            )}
+            <a
+              href={`/api/sign/${reqData.token}/pdf`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 rounded-full bg-[#0A192F] px-6 py-3 text-sm font-bold text-white hover:bg-[#1E3A8A] transition"
+            >
+              <Download className="h-4 w-4" />
+              Download Stamped Signed PDF
+            </a>
+            {!isEngineerContract && nextUnsignedDoc && (
+              <Link
+                href="/portal"
+                className="inline-flex items-center gap-2 rounded-full border border-slate-300 bg-white px-5 py-3 text-xs font-semibold text-slate-700 hover:border-[#0A192F] transition"
+              >
+                Return to Client Portal
+              </Link>
+            )}
+          </div>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+    <div className="space-y-6">
+      {renderPipelineStepper()}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
       {/* Left: Agreement Document & Interactive Signature Field Placement */}
       <div className="lg:col-span-7 space-y-6">
         <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
@@ -536,14 +710,22 @@ export function SignaturePadClient({ initialRequest }: { initialRequest: SigReqV
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">
-                  Title / Role
+                  {isEngineerContract ? "Assigned Role (Locked)" : "Title / Role"}
                 </label>
                 <input
                   type="text"
-                  value={signerTitle}
-                  onChange={(e) => setSignerTitle(e.target.value)}
-                  placeholder="e.g. Director"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-[#0A192F] focus:outline-none"
+                  value={isEngineerContract ? "Employee" : signerTitle}
+                  readOnly={isEngineerContract}
+                  disabled={isEngineerContract}
+                  onChange={(e) => {
+                    if (!isEngineerContract) setSignerTitle(e.target.value);
+                  }}
+                  placeholder={isEngineerContract ? "Employee" : "e.g. Director"}
+                  className={`w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none ${
+                    isEngineerContract
+                      ? "bg-slate-100 text-slate-700 font-semibold cursor-not-allowed"
+                      : "focus:border-[#0A192F]"
+                  }`}
                 />
               </div>
               <div>
@@ -585,9 +767,10 @@ export function SignaturePadClient({ initialRequest }: { initialRequest: SigReqV
             disabled={submitting}
             className="w-full rounded-full bg-[#0A192F] py-3.5 text-sm font-bold text-white shadow-md hover:bg-[#1E3A8A] disabled:opacity-50 transition"
           >
-            {submitting ? "Stamping PDF & Sending Copies..." : "Complete & Sign Agreement"}
+            {submitting ? "Stamping PDF & Sending Copies..." : "Sign Agreement"}
           </button>
         </form>
+      </div>
       </div>
     </div>
   );

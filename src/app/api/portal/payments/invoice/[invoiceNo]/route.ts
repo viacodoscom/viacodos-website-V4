@@ -1,0 +1,73 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { getAdminSession, getClientSession } from "@/lib/auth";
+import { generateMonthlyInvoicePdf } from "@/lib/invoice-pdf";
+import { getInvoiceByNo } from "@/lib/payment-store";
+
+export async function GET(
+  _req: NextRequest,
+  { params }: { params: Promise<{ invoiceNo: string }> }
+) {
+  const [clientSession, adminSession] = await Promise.all([
+    getClientSession(),
+    getAdminSession(),
+  ]);
+  if (!clientSession && !adminSession) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const { invoiceNo } = await params;
+  const inv = await getInvoiceByNo(decodeURIComponent(invoiceNo));
+  if (!inv) {
+    return NextResponse.json({ error: "Invoice not found." }, { status: 404 });
+  }
+
+  if (!adminSession && clientSession && inv.clientId !== clientSession.clientId) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
+  let absPath = inv.pdfPath ? path.join(process.cwd(), inv.pdfPath) : "";
+  let fileBuffer: Buffer | null = null;
+  if (absPath) {
+    try {
+      fileBuffer = await fs.readFile(absPath);
+    } catch {
+      fileBuffer = null;
+    }
+  }
+
+  if (!fileBuffer) {
+    const client = await prisma.clientUser.findUnique({ where: { id: inv.clientId } });
+    if (!client) {
+      return NextResponse.json({ error: "Client account not found." }, { status: 404 });
+    }
+    const generated = await generateMonthlyInvoicePdf({
+      invoiceNo: inv.invoiceNo,
+      invoiceDate: inv.invoiceDate,
+      dueDate: inv.dueDate,
+      sowReference: inv.sowReference,
+      clientCompany: client.companyName,
+      clientAddress: client.companyCountry || "Client Registered Office",
+      clientName: client.name,
+      clientEmail: client.email,
+      description: inv.description,
+      engineerLabel: inv.engineerLabel,
+      periodLabel: inv.periodLabel,
+      amountUsd: inv.amountUsd,
+      status: inv.status === "PAID" ? "PAID" : "OPEN",
+      paidOrderRef: inv.paidOrderRef,
+    });
+    absPath = generated.absolutePath;
+    fileBuffer = await fs.readFile(absPath);
+  }
+
+  return new NextResponse(new Uint8Array(fileBuffer), {
+    headers: {
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `inline; filename="${inv.invoiceNo}.pdf"`,
+    },
+  });
+}
+

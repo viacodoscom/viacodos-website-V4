@@ -1,11 +1,14 @@
+import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAdminSession, hasAdminRole } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { dispatchEmail } from "@/lib/email";
 import {
+  ensureCycleInvoiceForPlan,
   getCycleDueDetails,
   listAllBillingPlansForAdmin,
+  listAllInvoicesForAdmin,
   markBillingReminderSent,
   updateBillingPlanByAdmin,
 } from "@/lib/payment-store";
@@ -40,9 +43,13 @@ export async function GET() {
   ]);
 
   const clientMap = new Map(clients.map((c) => [c.id, c]));
+  const rawInvoices = await listAllInvoicesForAdmin();
   const billingPlans = rawPlans.map((plan) => {
     const due = getCycleDueDetails(plan);
     const c = clientMap.get(plan.clientId);
+    const activeInv = rawInvoices.find(
+      (i) => i.planId === plan.id && i.cycleNumber === plan.currentCycleNumber
+    );
     return {
       ...plan,
       amountDueNowUsd: due.amountUsd,
@@ -50,6 +57,7 @@ export async function GET() {
       clientCompany: c?.companyName || "Client",
       clientEmail: c?.email || "",
       clientName: c?.name || "",
+      activeInvoiceNo: activeInv?.invoiceNo ?? null,
     };
   });
 
@@ -232,12 +240,17 @@ export async function POST(req: NextRequest) {
           : `Recurring payment reminder: $${due.amountUsd.toLocaleString()} USD (${due.cycleLabel}) for ${target.profileCode} is due on ${target.nextDueDate}. Please complete full cycle payment in Client Portal -> Payments.`;
 
       const updated = await markBillingReminderSent(target.id, customNote);
+      const cycleInvoice = await ensureCycleInvoiceForPlan(target);
 
       await dispatchEmail({
         toEmail: client.email,
         ccEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
         subject: `Recurring Payment Due Notification (${target.nextDueDate}) — ${target.profileCode}`,
-        bodyText: `Dear ${client.name},\n\nThis is your scheduled recurring billing notice for ${target.profileCode} (${target.roleTitle}).\n\nCycle: ${due.cycleLabel}\nDue Date: ${target.nextDueDate}\nFull Balance Amount Due: $${due.amountUsd.toLocaleString()} USD\n\nPlease sign in to your Client Portal (/portal -> Payments tab) to settle the full due amount via PayHere, Dodo Payments, or PayPal. Your official Monthly Payslip PDF will be issued automatically once paid.\n\nRegards,\nVia Codos Legal & Finance`,
+        bodyText: `Dear ${client.name},\n\nThis is your scheduled recurring billing notice for ${target.profileCode} (${target.roleTitle}).\n\nInvoice No.: ${cycleInvoice?.invoiceNo || "Auto-Generated"}\nCycle: ${due.cycleLabel}\nDue Date: ${target.nextDueDate}\nFull Balance Amount Due: $${due.amountUsd.toLocaleString()} USD\n\nPlease review the attached official Invoice PDF and sign in to your Client Portal (/portal -> Payments tab) to settle the full due amount via PayHere, Dodo Payments, or PayPal.\n\nRegards,\nVia Codos Legal & Finance`,
+        attachmentPath: cycleInvoice?.pdfPath
+          ? path.join(process.cwd(), cycleInvoice.pdfPath)
+          : undefined,
+        attachmentName: cycleInvoice ? `${cycleInvoice.invoiceNo}.pdf` : undefined,
         relatedEntity: `MonthlyBillingPlan:${target.id}`,
       });
 

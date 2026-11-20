@@ -4,6 +4,7 @@ import { getEngineerSession } from "@/lib/auth";
 import { safeJsonParse } from "@/lib/sanitize";
 import {
   findEngineerAccountById,
+  isEngineerAccountUnlocked,
   listEngineerTasks,
   listMessagesForTalent,
 } from "@/lib/engineer-store";
@@ -15,8 +16,18 @@ export async function GET() {
   }
 
   const account = await findEngineerAccountById(session.engineerId);
-  if (!account || account.status !== "ACTIVE") {
+  if (!account || account.status === "REJECTED" || account.status === "DISABLED") {
     return NextResponse.json({ error: "Engineer account disabled." }, { status: 401 });
+  }
+  const unlocked = await isEngineerAccountUnlocked(account);
+  if (!unlocked) {
+    return NextResponse.json(
+      {
+        error: "Portal locked until Admin acceptance and Employment Contract signature.",
+        accountStatus: account.status,
+      },
+      { status: 403 }
+    );
   }
 
   const [talent, engagements, tasks, messages] = await Promise.all([

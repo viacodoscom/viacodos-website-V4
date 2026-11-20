@@ -3,6 +3,10 @@ import { prisma } from "@/lib/prisma";
 import { getClientSession } from "@/lib/auth";
 import { anonymizeTalentProfile } from "@/lib/sanitize";
 import { dispatchEmail } from "@/lib/email";
+import {
+  ensurePipelineSignatureSuiteForRequest,
+  sortPipelineSignatureRequests,
+} from "@/lib/legal-templates";
 
 export async function GET() {
   const session = await getClientSession();
@@ -25,12 +29,24 @@ export async function GET() {
     orderBy: { updatedAt: "desc" },
   });
 
-  // Fetch linked signature requests
+  // Ensure pipelines that finished Step 4 (or reached CONTRACT/PAYMENT/HIRED) have all 3 canonical agreements (NDA, MSA, SOW)
+  for (const r of requests) {
+    const readyForContracts =
+      r.meetings.some((m) => m.status === "COMPLETED") ||
+      ["CONTRACT", "PAYMENT", "HIRED"].includes(r.stage);
+    if (readyForContracts) {
+      await ensurePipelineSignatureSuiteForRequest({ ...r, client }, client.email);
+    }
+  }
+
+  // Fetch linked signature requests ordered by agreement sequence (NDA -> MSA -> SOW)
   const reqIds = requests.map((r) => r.id);
-  const signatures = await prisma.signatureRequest.findMany({
+  const rawSignatures = await prisma.signatureRequest.findMany({
     where: { pipelineRequestId: { in: reqIds } },
-    orderBy: { createdAt: "desc" },
+    include: { document: { select: { slug: true } } },
+    orderBy: { createdAt: "asc" },
   });
+  const signatures = sortPipelineSignatureRequests(rawSignatures);
 
   return NextResponse.json({
     client: {

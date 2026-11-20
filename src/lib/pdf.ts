@@ -2,11 +2,16 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
+import {
+  drawViaCodosContinuationHeader,
+  drawViaCodosPdfHeader,
+} from "@/lib/pdf-branding";
 
 function stripHtmlToBlocks(html: string): Array<{ text: string; isHeading: boolean }> {
   const normalized = html
     .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|li|h1|h2|h3|h4|blockquote)>/gi, "\n")
+    .replace(/<\/(td|th)>/gi, " — ")
+    .replace(/<\/(p|div|li|h1|h2|h3|h4|blockquote|tr)>/gi, "\n")
     .replace(/<(h1|h2|h3|h4)[^>]*>/gi, "\n###HEADING###")
     .replace(/<li[^>]*>/gi, "• ")
     .replace(/<[^>]+>/g, "")
@@ -99,36 +104,17 @@ export async function generateSignedAgreementPdf(input: GenerateSignedPdfInput):
   let page = pdfDoc.addPage([pageWidth, pageHeight]);
   let y = pageHeight - 54;
 
-  // Header Banner
-  page.drawRectangle({
-    x: 0,
-    y: pageHeight - 86,
-    width: pageWidth,
-    height: 86,
-    color: navy,
-  });
-  page.drawText("VIA CODOS (PVT) LTD", {
-    x: marginX,
-    y: pageHeight - 36,
-    size: 10,
-    font: fontBold,
-    color: rgb(0.75, 0.85, 0.98),
-  });
-  page.drawText(sanitizePdfText(input.documentTitle), {
-    x: marginX,
-    y: pageHeight - 58,
-    size: 16,
-    font: fontBold,
-    color: rgb(1, 1, 1),
-  });
-  page.drawText(
-    sanitizePdfText(`Version ${input.documentVersion}  |  Electronic Execution Record`),
+  // Header Banner with Official Via Codos Logo
+  await drawViaCodosPdfHeader(
+    pdfDoc,
+    page,
+    { regular: fontRegular, bold: fontBold },
     {
-      x: marginX,
-      y: pageHeight - 74,
-      size: 8.5,
-      font: fontRegular,
-      color: rgb(0.8, 0.87, 0.95),
+      title: sanitizePdfText(input.documentTitle).slice(0, 44),
+      subtitle: sanitizePdfText(`Version ${input.documentVersion}  |  Dual-Party Electronic Execution`),
+      badgeText: "EXECUTED AGREEMENT",
+      badgeColor: rgb(0.02, 0.52, 0.35),
+      marginX,
     }
   );
 
@@ -169,7 +155,8 @@ export async function generateSignedAgreementPdf(input: GenerateSignedPdfInput):
     for (const line of wrapped) {
       if (y < 95) {
         page = pdfDoc.addPage([pageWidth, pageHeight]);
-        y = pageHeight - 56;
+        await drawViaCodosContinuationHeader(pdfDoc, page, { regular: fontRegular }, marginX);
+        y = pageHeight - 68;
       }
       page.drawText(line, {
         x: marginX,
@@ -186,7 +173,8 @@ export async function generateSignedAgreementPdf(input: GenerateSignedPdfInput):
   // Ensure enough space for dual-party signature execution block (or start a fresh page)
   if (y < 290) {
     page = pdfDoc.addPage([pageWidth, pageHeight]);
-    y = pageHeight - 54;
+    await drawViaCodosContinuationHeader(pdfDoc, page, { regular: fontRegular }, marginX);
+    y = pageHeight - 68;
   } else {
     y -= 14;
   }

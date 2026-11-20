@@ -1,11 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getEngineerSession } from "@/lib/auth";
-import { createEngineerTask, updateEngineerTask } from "@/lib/engineer-store";
+import {
+  createEngineerTask,
+  findEngineerAccountById,
+  isEngineerAccountUnlocked,
+  updateEngineerTask,
+} from "@/lib/engineer-store";
 
 export async function POST(req: NextRequest) {
   const session = await getEngineerSession();
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const account = await findEngineerAccountById(session.engineerId);
+  if (!(await isEngineerAccountUnlocked(account))) {
+    return NextResponse.json(
+      { error: "Portal locked until Admin acceptance and Employment Contract signature." },
+      { status: 403 }
+    );
   }
 
   try {
@@ -35,6 +47,13 @@ export async function PATCH(req: NextRequest) {
   const session = await getEngineerSession();
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const account = await findEngineerAccountById(session.engineerId);
+  if (!(await isEngineerAccountUnlocked(account))) {
+    return NextResponse.json(
+      { error: "Portal locked until Admin acceptance and Employment Contract signature." },
+      { status: 403 }
+    );
   }
 
   try {

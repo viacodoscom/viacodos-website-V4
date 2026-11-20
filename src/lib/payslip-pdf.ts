@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
+import { drawViaCodosPdfHeader } from "@/lib/pdf-branding";
 
 function sanitizePdfText(text: string): string {
   return String(text || "")
@@ -48,52 +49,19 @@ export async function generateMonthlyPayslipPdf(
   const black = rgb(0.06, 0.08, 0.12);
   const border = rgb(0.84, 0.88, 0.92);
 
-  // Header Banner
-  page.drawRectangle({
-    x: 0,
-    y: 745,
-    width: 595.28,
-    height: 97,
-    color: navy,
-  });
-
-  page.drawText("VIA CODOS (PVT) LTD", {
-    x: 45,
-    y: 805,
-    size: 16,
-    font: fontBold,
-    color: rgb(1, 1, 1),
-  });
-  page.drawText("PV 00360256 · Galle, Ginthota, Sri Lanka · info@viacodos.com", {
-    x: 45,
-    y: 787,
-    size: 8.5,
-    font: fontRegular,
-    color: rgb(0.75, 0.84, 0.96),
-  });
-  page.drawText("OFFICIAL MONTHLY PAYSLIP & SETTLEMENT STATEMENT", {
-    x: 45,
-    y: 763,
-    size: 10.5,
-    font: fontBold,
-    color: rgb(0.49, 0.78, 1),
-  });
-
-  // Receipt Status Pill
-  page.drawRectangle({
-    x: 430,
-    y: 775,
-    width: 120,
-    height: 26,
-    color: emerald,
-  });
-  page.drawText("PAYMENT CONFIRMED", {
-    x: 441,
-    y: 784,
-    size: 8.5,
-    font: fontBold,
-    color: rgb(1, 1, 1),
-  });
+  // Header Banner with Official Via Codos Logo
+  await drawViaCodosPdfHeader(
+    pdfDoc,
+    page,
+    { regular: fontRegular, bold: fontBold },
+    {
+      title: "MONTHLY PAYSLIP",
+      subtitle: "Official Settlement Statement",
+      badgeText: "PAYMENT CONFIRMED",
+      badgeColor: emerald,
+      marginX: 45,
+    }
+  );
 
   // Reference Metadata Block
   let y = 710;

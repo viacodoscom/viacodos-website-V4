@@ -44,7 +44,12 @@ export async function POST(req: NextRequest) {
     }
 
     const account = await findEngineerAccountByIdentifier(cleanId);
-    if (!account || account.status !== "ACTIVE" || !verifyPassword(String(password), account.passwordHash)) {
+    if (
+      !account ||
+      account.status === "REJECTED" ||
+      account.status === "DISABLED" ||
+      !verifyPassword(String(password), account.passwordHash)
+    ) {
       recordLoginFailure(lockKey);
       return NextResponse.json({ error: "Invalid engineer credentials." }, { status: 401 });
     }
@@ -73,6 +78,7 @@ export async function POST(req: NextRequest) {
         email: account.email,
         name: account.name,
         roleTitle: talent.roleTitle,
+        status: account.status,
       },
     });
     res.cookies.set(ENGINEER_COOKIE, token, {

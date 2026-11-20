@@ -105,9 +105,15 @@ export function EngineerLoginForm() {
           </button>
         </form>
 
-        <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5 text-[11px] text-slate-600 space-y-1">
-          <div className="font-bold text-[#0A192F]">Looking for another portal?</div>
-          <div className="flex items-center gap-4">
+        <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5 text-[11px] text-slate-600 space-y-1.5">
+          <div className="font-bold text-[#0A192F]">Looking to join or switch portals?</div>
+          <div className="flex flex-wrap items-center gap-4">
+            <Link
+              href="/company/careers#candidate-application-form"
+              className="text-emerald-700 font-semibold hover:underline"
+            >
+              Join Via Codos &amp; Sign Contract →
+            </Link>
             <Link href="/portal/login" className="text-[#1D4ED8] font-semibold hover:underline">
               Client Portal →
             </Link>

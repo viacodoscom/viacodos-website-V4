@@ -11,6 +11,8 @@ storage/uploads/*
 storage/cvs/*
 storage/interviews/*
 storage/signed-pdfs/*
+storage/invoices/*
+storage/payslips/*
 _generator/
 *.log
 *.tsbuildinfo

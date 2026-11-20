@@ -27,7 +27,14 @@ import {
   validateUploadFile,
   validateAndScanUploadBuffer,
 } from "../src/lib/security";
-import { anonymizeTalentProfile, sanitizeRichHtml } from "../src/lib/sanitize";
+import {
+  anonymizeTalentProfile,
+  sanitizeRichHtml,
+  validateEmailAddress,
+  validateNicOrPassport,
+  validateOptionalHttpUrl,
+  validatePhoneNumber,
+} from "../src/lib/sanitize";
 import { createPayHereCheckoutPayload, verifyPayHereNotifySignature } from "../src/lib/payments";
 
 test("Authentication: scrypt password hashing uses random salt and rejects bad passwords", () => {
@@ -249,6 +256,8 @@ test("API Authorization Policy: privileged admin, management, portal, and engine
   const apiRoot = path.resolve(process.cwd(), "src/app/api");
   const protectedChecks: Array<{ relPath: string; requiredCall: string }> = [
     { relPath: "admin/careers/route.ts", requiredCall: "getAdminSession" },
+    { relPath: "admin/engineers/route.ts", requiredCall: "getAdminSession" },
+    { relPath: "admin/engineers/[talentId]/report/route.ts", requiredCall: "getAdminSession" },
     { relPath: "admin/talent/route.ts", requiredCall: "getAdminSession" },
     { relPath: "admin/pipeline/route.ts", requiredCall: "getAdminSession" },
     { relPath: "admin/legal/route.ts", requiredCall: "getAdminSession" },
@@ -272,5 +281,24 @@ test("API Authorization Policy: privileged admin, management, portal, and engine
       `Expected ${item.relPath} to enforce ${item.requiredCall}`
     );
   }
+});
+
+test("Form Validation: enforces strict email, phone/WhatsApp, NIC/passport, and HTTP URL rules", () => {
+  assert.equal(validateEmailAddress("dev@viacodos.com").valid, true);
+  assert.equal(validateEmailAddress("bad-email").valid, false);
+  assert.equal(validateEmailAddress("user@localhost").valid, false);
+
+  assert.equal(validatePhoneNumber("+94 77 123 4567", true).valid, true);
+  assert.equal(validatePhoneNumber("0771234567", true).valid, true);
+  assert.equal(validatePhoneNumber("", true).valid, false);
+  assert.equal(validatePhoneNumber("123", true).valid, false);
+  assert.equal(validatePhoneNumber("abc-1234567", false).valid, false);
+
+  assert.equal(validateNicOrPassport("199812345678").valid, true);
+  assert.equal(validateNicOrPassport("981234567v").valid, true);
+  assert.equal(validateNicOrPassport("12").valid, false);
+
+  assert.equal(validateOptionalHttpUrl("https://github.com/viacodos").valid, true);
+  assert.equal(validateOptionalHttpUrl("javascript:alert(1)").valid, false);
 });
 

@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { CheckCircle2, ArrowRight, Users, CreditCard } from "lucide-react";
+import { validateEmailAddress, validatePhoneNumber } from "@/lib/sanitize";
 
 export function StaffAugRequestForm() {
   const searchParams = useSearchParams();
@@ -54,20 +55,46 @@ export function StaffAugRequestForm() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSubmitting(true);
     setError(null);
+
+    if (form.name.trim().length < 2) {
+      setError("Please enter your full name (at least 2 characters).");
+      return;
+    }
+    const emailCheck = validateEmailAddress(form.email);
+    if (!emailCheck.valid) {
+      setError(emailCheck.error || "Please enter a valid work email address.");
+      return;
+    }
+    const phoneCheck = validatePhoneNumber(form.phone, false);
+    if (!phoneCheck.valid) {
+      setError(phoneCheck.error || "Please enter a valid phone / WhatsApp number.");
+      return;
+    }
+    if (form.message.trim().length < 10) {
+      setError("Please provide requirement details (at least 10 characters).");
+      return;
+    }
+
+    setSubmitting(true);
     try {
+      const sanitizedForm = {
+        ...form,
+        name: form.name.trim(),
+        email: emailCheck.normalized,
+        phone: phoneCheck.normalized,
+      };
       const payload =
         engagementTrack === "project"
           ? {
-              ...form,
+              ...sanitizedForm,
               serviceLine: "Project-Based Outsourcing (Pay Per Task Unit)",
               engagementModel: `Project-Only · Pay Per Task Unit (~$${form.taskUnitRateUsd || "250"}/unit)`,
               roleNeeded: form.roleNeeded
                 ? `[PROJECT TASK-UNIT] ${form.roleNeeded}`
                 : "[PROJECT TASK-UNIT] Scoped Project Deliverables",
             }
-          : form;
+          : sanitizedForm;
 
       const res = await fetch("/api/staffing-inquiries", {
         method: "POST",
@@ -261,9 +288,11 @@ export function StaffAugRequestForm() {
         <div>
           <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">Phone / WhatsApp</label>
           <input
-            type="text"
+            type="tel"
+            inputMode="tel"
             value={form.phone}
             onChange={(e) => setForm({ ...form, phone: e.target.value })}
+            placeholder="e.g. +94 77 123 4567"
             className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-[#0A192F] focus:outline-none"
           />
         </div>

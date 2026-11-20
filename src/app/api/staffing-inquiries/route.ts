@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { dispatchEmail } from "@/lib/email";
 import { checkRateLimit, getClientIp } from "@/lib/security";
+import { validateEmailAddress, validatePhoneNumber } from "@/lib/sanitize";
 
 export async function POST(req: NextRequest) {
   try {
@@ -33,11 +34,20 @@ export async function POST(req: NextRequest) {
       ndaRequired,
     } = body;
 
-    if (!name || !email || !message) {
+    if (!name || String(name).trim().length < 2 || !message || String(message).trim().length < 10) {
       return NextResponse.json(
-        { error: "Name, work email, and requirement details are required." },
+        { error: "Name and requirement details (min 10 characters) are required." },
         { status: 400 }
       );
+    }
+
+    const emailCheck = validateEmailAddress(email);
+    if (!emailCheck.valid) {
+      return NextResponse.json({ error: emailCheck.error }, { status: 400 });
+    }
+    const phoneCheck = validatePhoneNumber(phone, false);
+    if (!phoneCheck.valid) {
+      return NextResponse.json({ error: phoneCheck.error }, { status: 400 });
     }
 
     const referenceCode = `VC-REQ-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
@@ -45,10 +55,10 @@ export async function POST(req: NextRequest) {
     const inquiry = await prisma.staffingInquiry.create({
       data: {
         referenceCode,
-        name: String(name),
-        email: String(email),
-        company: company ? String(company) : null,
-        phone: phone ? String(phone) : null,
+        name: String(name).trim(),
+        email: emailCheck.normalized,
+        company: company ? String(company).trim() : null,
+        phone: phoneCheck.normalized || null,
         serviceLine: String(serviceLine || "IT Outsourcing & Staff Augmentation"),
         roleNeeded: roleNeeded ? String(roleNeeded) : null,
         domain: domain ? String(domain) : null,

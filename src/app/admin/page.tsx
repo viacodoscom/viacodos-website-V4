@@ -6,7 +6,11 @@ import { AdminDashboardClient } from "@/components/admin/AdminDashboardClient";
 
 export const dynamic = "force-dynamic";
 
-export default async function AdminPage() {
+export default async function AdminPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>;
+}) {
   const session = await getAdminSession();
   if (!session) {
     redirect("/admin/login");
@@ -14,12 +18,18 @@ export default async function AdminPage() {
 
   const adminRecord = await prisma.adminUser.findUnique({
     where: { id: session.userId },
-    select: { id: true, email: true, role: true },
+    select: { id: true, email: true, role: true, isActive: true },
   });
-  if (!adminRecord) {
+  if (!adminRecord || !adminRecord.isActive) {
     redirect("/admin/login");
   }
 
-  return <AdminDashboardClient adminEmail={adminRecord.email} adminRole={adminRecord.role} />;
+  const params = await searchParams;
+  return (
+    <AdminDashboardClient
+      adminEmail={adminRecord.email}
+      adminRole={adminRecord.role}
+      initialTab={params?.tab}
+    />
+  );
 }
-

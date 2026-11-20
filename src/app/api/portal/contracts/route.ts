@@ -1,8 +1,7 @@
-import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getClientSession } from "@/lib/auth";
-import { escapeHtml, sanitizeRichHtml } from "@/lib/security";
+import { ensurePipelineSignatureSuiteForRequest } from "@/lib/legal-templates";
 
 export async function POST(req: NextRequest) {
   const session = await getClientSession();
@@ -34,56 +33,25 @@ export async function POST(req: NextRequest) {
     ["CONTRACT", "PAYMENT", "HIRED"].includes(pipe.stage);
   if (!meetingCompleted) {
     return NextResponse.json(
-      { error: "Steps are sequential: hold and complete Step 4 (3-Way Management Meeting inside the platform room) before generating the E-Sign contract." },
+      { error: "Steps are sequential: hold and complete Step 4 (3-Way Management Meeting inside the platform room) before generating the E-Sign agreements." },
       { status: 400 }
     );
   }
 
-  // Find SOW template (or any private template)
-  const template =
-    (await prisma.legalDocument.findUnique({ where: { slug: "template-staff-augmentation-sow" } })) ||
-    (await prisma.legalDocument.findFirst({ where: { isTemplate: true, status: "PUBLISHED" } }));
+  const orderedRequests = await ensurePipelineSignatureSuiteForRequest(pipe, session.email);
 
-  if (!template) {
-    return NextResponse.json({ error: "No contract template configured." }, { status: 500 });
+  if (["APPROVED", "INTERVIEW", "MEETING"].includes(pipe.stage)) {
+    await prisma.profileRequest.update({
+      where: { id: pipe.id },
+      data: { stage: "CONTRACT" },
+    });
   }
 
-  const effectiveDate = new Date().toISOString().slice(0, 10);
-  const renderedHtml = sanitizeRichHtml(
-    template.contentHtml
-      .replace(/\{\{effectiveDate\}\}/g, escapeHtml(effectiveDate))
-      .replace(/\{\{clientName\}\}/g, escapeHtml(pipe.client.name))
-      .replace(/\{\{clientEmail\}\}/g, escapeHtml(pipe.client.email))
-      .replace(/\{\{clientCompany\}\}/g, escapeHtml(pipe.client.companyName))
-      .replace(/\{\{profileCode\}\}/g, escapeHtml(pipe.talent.profileCode))
-      .replace(/\{\{roleTitle\}\}/g, escapeHtml(pipe.talent.roleTitle))
-      .replace(/\{\{monthlyRateUsd\}\}/g, escapeHtml(String(pipe.talent.monthlyRateUsd)))
-  );
-
-  const token = `sign-${crypto.randomBytes(10).toString("hex")}`;
-  const sigReq = await prisma.signatureRequest.create({
-    data: {
-      token,
-      documentId: template.id,
-      documentTitle: `${template.title} — ${pipe.talent.profileCode}`,
-      documentVersion: template.version,
-      renderedHtml,
-      clientName: pipe.client.name,
-      clientEmail: pipe.client.email,
-      clientCompany: pipe.client.companyName,
-      pipelineRequestId: pipe.id,
-      createdBy: session.email,
-    },
-  });
-
-  await prisma.profileRequest.update({
-    where: { id: pipe.id },
-    data: { stage: "CONTRACT" },
-  });
+  const nextUnsigned = orderedRequests.find((r) => r.status !== "SIGNED") || orderedRequests[0];
 
   return NextResponse.json({
-    signatureRequest: sigReq,
-    signUrl: `/sign/${token}`,
+    signatureRequest: nextUnsigned,
+    signatureRequests: orderedRequests,
+    signUrl: `/sign/${nextUnsigned.token}`,
   });
 }
-

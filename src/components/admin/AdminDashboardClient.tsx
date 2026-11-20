@@ -14,8 +14,10 @@ import {
   History,
   LogOut,
   ExternalLink,
+  Video,
 } from "lucide-react";
 import { ViaCodosLogo } from "@/components/ViaCodosLogo";
+import { ManagementPortalClient } from "@/components/ManagementPortalClient";
 import {
   AdminPagesBuilderPanel,
   AdminCatalogEditorPanel,
@@ -34,18 +36,36 @@ type AdminTab =
   | "MENUS_MEDIA"
   | "LEGAL"
   | "PIPELINE"
+  | "MANAGEMENT"
   | "CAREERS"
   | "AUDIT";
+
+const VALID_TABS: AdminTab[] = [
+  "OVERVIEW",
+  "PAGES",
+  "CATALOG",
+  "MENUS_MEDIA",
+  "LEGAL",
+  "PIPELINE",
+  "MANAGEMENT",
+  "CAREERS",
+  "AUDIT",
+];
 
 export function AdminDashboardClient({
   adminEmail,
   adminRole,
+  initialTab,
 }: {
   adminEmail: string;
   adminRole: string;
+  initialTab?: string;
 }) {
   const router = useRouter();
-  const [tab, setTab] = useState<AdminTab>("OVERVIEW");
+  const normalizedInitial = String(initialTab || "").toUpperCase() as AdminTab;
+  const [tab, setTab] = useState<AdminTab>(
+    VALID_TABS.includes(normalizedInitial) ? normalizedInitial : "OVERVIEW"
+  );
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -78,6 +98,7 @@ export function AdminDashboardClient({
     billingPlans: [],
     projectUnits: [],
   });
+  const [engineersData, setEngineersData] = useState<any>({ engineers: [] });
   const [careersData, setCareersData] = useState<any>({
     domains: [],
     postings: [],
@@ -97,11 +118,12 @@ export function AdminDashboardClient({
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [c, l, t, p, ca, au, mf] = await Promise.all([
+      const [c, l, t, p, eng, ca, au, mf] = await Promise.all([
         fetch("/api/admin/content").then((r) => r.json()),
         fetch("/api/admin/legal").then((r) => r.json()),
         fetch("/api/admin/talent").then((r) => r.json()),
         fetch("/api/admin/pipeline").then((r) => r.json()),
+        fetch("/api/admin/engineers").then((r) => r.json()),
         fetch("/api/admin/careers").then((r) => r.json()),
         fetch("/api/admin/audit").then((r) => r.json()),
         fetch("/api/admin/auth/mfa").then((r) => r.json()),
@@ -110,6 +132,7 @@ export function AdminDashboardClient({
       setLegalData(l);
       setTalentData(t);
       setPipelineData(p);
+      setEngineersData(eng);
       setCareersData(ca);
       setAuditData(au);
       setMfaEnabled(Boolean(mf?.mfaEnabled));
@@ -135,6 +158,7 @@ export function AdminDashboardClient({
     { id: "MENUS_MEDIA", label: "Menus, Hero & Media", icon: Menu },
     { id: "LEGAL", label: "Legal & E-Sign", icon: Scale },
     { id: "PIPELINE", label: "Client Pipeline & Talent", icon: Users },
+    { id: "MANAGEMENT", label: "Management Portal", icon: Video },
     { id: "CAREERS", label: "Careers & Screening", icon: Briefcase },
     { id: "AUDIT", label: "Audit Log & Emails", icon: History },
   ];
@@ -157,12 +181,14 @@ export function AdminDashboardClient({
             <span className="hidden md:inline text-slate-300">
               {adminEmail} ({adminRole})
             </span>
-            <Link
-              href="/management"
-              className="inline-flex items-center gap-1 rounded-full bg-[#1D4ED8] px-3.5 py-1.5 font-bold text-white hover:bg-sky-600"
+            <button
+              type="button"
+              onClick={() => setTab("MANAGEMENT")}
+              className="inline-flex items-center gap-1 rounded-full bg-[#1D4ED8] px-3.5 py-1.5 font-bold text-white hover:bg-sky-600 transition"
             >
-              Management Portal →
-            </Link>
+              <Video className="h-3.5 w-3.5" />
+              Management Portal
+            </button>
             <Link
               href="/"
               target="_blank"
@@ -452,6 +478,7 @@ export function AdminDashboardClient({
                   inquiries={pipelineData.inquiries}
                   billingPlans={pipelineData.billingPlans || []}
                   projectUnits={pipelineData.projectUnits || []}
+                  engineers={engineersData.engineers || []}
                   talentData={talentData}
                   onReload={loadAll}
                   notify={notify}
@@ -466,6 +493,8 @@ export function AdminDashboardClient({
                   notify={notify}
                 />
               )}
+
+              {tab === "MANAGEMENT" && <ManagementPortalClient embedded />}
 
               {tab === "AUDIT" && (
                 <div className="space-y-6">

@@ -80,3 +80,91 @@ export function sanitizeRichHtml(html: string | null | undefined): string {
     .replace(/(href|src)\s*=\s*(["'])\s*(?:javascript:|vbscript:|data:text\/html)/gi, "$1=$2#blocked-");
 }
 
+const EMAIL_RE = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/;
+const PHONE_ALLOWED_CHARS_RE = /^\+?[\d\s().-]+$/;
+const NIC_PASSPORT_RE = /^(?:\d{9}[VX]|\d{12}|[A-Z0-9-]{5,20})$/;
+
+export function validateEmailAddress(raw: string | null | undefined): {
+  valid: boolean;
+  normalized: string;
+  error?: string;
+} {
+  const normalized = String(raw || "").trim().toLowerCase();
+  if (!normalized) {
+    return { valid: false, normalized, error: "Email address is required." };
+  }
+  if (normalized.length > 254 || !EMAIL_RE.test(normalized)) {
+    return {
+      valid: false,
+      normalized,
+      error: "Please enter a valid email address (e.g. name@domain.com).",
+    };
+  }
+  return { valid: true, normalized };
+}
+
+export function validatePhoneNumber(
+  raw: string | null | undefined,
+  required = false
+): { valid: boolean; normalized: string; error?: string } {
+  const normalized = String(raw || "").trim();
+  if (!normalized) {
+    if (required) {
+      return { valid: false, normalized, error: "Phone / WhatsApp number is required." };
+    }
+    return { valid: true, normalized };
+  }
+  if (!PHONE_ALLOWED_CHARS_RE.test(normalized)) {
+    return {
+      valid: false,
+      normalized,
+      error: "Phone number may only contain digits, spaces, +, -, and parentheses.",
+    };
+  }
+  const digits = normalized.replace(/\D/g, "");
+  if (digits.length < 7 || digits.length > 15) {
+    return {
+      valid: false,
+      normalized,
+      error: "Please enter a valid phone number (7 to 15 digits, e.g. +94 77 123 4567).",
+    };
+  }
+  return { valid: true, normalized };
+}
+
+export function validateNicOrPassport(raw: string | null | undefined): {
+  valid: boolean;
+  normalized: string;
+  error?: string;
+} {
+  const normalized = String(raw || "").trim().toUpperCase();
+  if (!normalized) {
+    return { valid: false, normalized, error: "National ID / NIC number is required." };
+  }
+  if (!NIC_PASSPORT_RE.test(normalized)) {
+    return {
+      valid: false,
+      normalized,
+      error: "Enter a valid NIC (e.g. 199812345678 or 981234567V) or Passport ID.",
+    };
+  }
+  return { valid: true, normalized };
+}
+
+export function validateOptionalHttpUrl(
+  raw: string | null | undefined,
+  label = "URL"
+): { valid: boolean; normalized: string; error?: string } {
+  const normalized = String(raw || "").trim();
+  if (!normalized) return { valid: true, normalized };
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return { valid: false, normalized, error: `${label} must start with http:// or https://` };
+    }
+    return { valid: true, normalized: parsed.toString() };
+  } catch {
+    return { valid: false, normalized, error: `Please enter a valid ${label} (e.g. https://...).` };
+  }
+}
+

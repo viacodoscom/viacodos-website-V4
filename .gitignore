@@ -54,6 +54,8 @@ storage/uploads/*
 storage/signed-pdfs/*
 storage/interviews/*
 storage/cvs/*
+storage/invoices/*
+storage/payslips/*
 
 # Legacy / OS
 _generator/__pycache__/

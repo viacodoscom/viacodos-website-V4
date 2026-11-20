@@ -10,6 +10,7 @@ export interface EngineerAccountRow {
   name: string;
   passwordHash: string;
   status: string;
+  applicationId?: string | null;
   createdAt: string;
 }
 
@@ -54,10 +55,22 @@ async function initEngineerTablesAndSeed(): Promise<void> {
       "name" TEXT NOT NULL,
       "passwordHash" TEXT NOT NULL,
       "status" TEXT NOT NULL DEFAULT 'ACTIVE',
+      "applicationId" TEXT,
       "createdAt" TEXT NOT NULL,
       "updatedAt" TEXT NOT NULL
     )
   `);
+
+  try {
+    const cols = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
+      `PRAGMA table_info("EngineerAccount")`
+    );
+    if (!cols.some((c) => c.name === "applicationId")) {
+      await prisma.$executeRawUnsafe(`ALTER TABLE "EngineerAccount" ADD COLUMN "applicationId" TEXT`);
+    }
+  } catch {
+    // Column migration ignored if unsupported or already applied
+  }
 
   await prisma.$executeRawUnsafe(`
     CREATE TABLE IF NOT EXISTS "EngineerTask" (
@@ -225,6 +238,125 @@ export async function findEngineerAccountById(id: string): Promise<EngineerAccou
     SELECT * FROM "EngineerAccount" WHERE "id" = ${id} LIMIT 1
   `;
   return rows[0] ?? null;
+}
+
+export async function findEngineerAccountByEmail(email: string): Promise<EngineerAccountRow | null> {
+  await ensureEngineerStore();
+  const lowerEmail = email.trim().toLowerCase();
+  const rows = await prisma.$queryRaw<EngineerAccountRow[]>`
+    SELECT * FROM "EngineerAccount" WHERE LOWER("email") = ${lowerEmail} LIMIT 1
+  `;
+  return rows[0] ?? null;
+}
+
+export async function findEngineerAccountByApplicationId(
+  applicationId: string
+): Promise<EngineerAccountRow | null> {
+  await ensureEngineerStore();
+  const rows = await prisma.$queryRaw<EngineerAccountRow[]>`
+    SELECT * FROM "EngineerAccount" WHERE "applicationId" = ${applicationId} LIMIT 1
+  `;
+  return rows[0] ?? null;
+}
+
+export async function createRegisteredEngineerAccount(input: {
+  applicationId: string;
+  talentId: string;
+  profileCode: string;
+  email: string;
+  name: string;
+  password: string;
+  status?: string;
+}): Promise<EngineerAccountRow> {
+  await ensureEngineerStore();
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const status = input.status || "PENDING";
+  const normalizedEmail = input.email.trim().toLowerCase();
+
+  await prisma.$executeRaw`
+    INSERT INTO "EngineerAccount" ("id", "talentId", "profileCode", "email", "name", "passwordHash", "status", "applicationId", "createdAt", "updatedAt")
+    VALUES (
+      ${id},
+      ${input.talentId},
+      ${input.profileCode},
+      ${normalizedEmail},
+      ${input.name.trim()},
+      ${hashPassword(input.password)},
+      ${status},
+      ${input.applicationId},
+      ${now},
+      ${now}
+    )
+  `;
+
+  const created = await findEngineerAccountById(id);
+  if (!created) {
+    throw new Error("Failed to read created EngineerAccount");
+  }
+  return created;
+}
+
+export async function updateEngineerAccountStatus(input: {
+  applicationId?: string;
+  email?: string;
+  id?: string;
+  status: string;
+  profileCode?: string;
+  talentId?: string;
+}): Promise<EngineerAccountRow | null> {
+  await ensureEngineerStore();
+  let existing: EngineerAccountRow | null = null;
+  if (input.id) {
+    existing = await findEngineerAccountById(input.id);
+  }
+  if (!existing && input.applicationId) {
+    existing = await findEngineerAccountByApplicationId(input.applicationId);
+  }
+  if (!existing && input.email) {
+    existing = await findEngineerAccountByEmail(input.email);
+  }
+  if (!existing) return null;
+
+  const now = new Date().toISOString();
+  const nextProfileCode = input.profileCode ?? existing.profileCode;
+  const nextTalentId = input.talentId ?? existing.talentId;
+
+  await prisma.$executeRaw`
+    UPDATE "EngineerAccount"
+    SET "status" = ${input.status},
+        "profileCode" = ${nextProfileCode},
+        "talentId" = ${nextTalentId},
+        "updatedAt" = ${now}
+    WHERE "id" = ${existing.id}
+  `;
+
+  return findEngineerAccountById(existing.id);
+}
+
+export async function listEngineerPortalAccounts(): Promise<
+  Array<Omit<EngineerAccountRow, "passwordHash">>
+> {
+  await ensureEngineerStore();
+  return prisma.$queryRaw<Array<Omit<EngineerAccountRow, "passwordHash">>>`
+    SELECT "id", "talentId", "profileCode", "email", "name", "status", "applicationId", "createdAt"
+    FROM "EngineerAccount"
+    ORDER BY "createdAt" DESC
+  `;
+}
+
+export async function isEngineerAccountUnlocked(account: EngineerAccountRow | null): Promise<boolean> {
+  if (!account || account.status !== "ACTIVE") return false;
+  if (account.applicationId) {
+    const sig = await prisma.signatureRequest.findFirst({
+      where: { createdBy: `careers-registration:${account.applicationId}` },
+      select: { status: true },
+    });
+    if (!sig || sig.status !== "SIGNED") {
+      return false;
+    }
+  }
+  return true;
 }
 
 export async function listEngineerTasks(talentId: string): Promise<EngineerTaskRow[]> {

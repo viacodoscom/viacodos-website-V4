@@ -13,17 +13,28 @@ import {
 } from "@/lib/management-store";
 
 function normalizeMeetingLink(raw: string | null): string {
-  if (!raw) return "/management";
+  if (!raw) return "/admin?tab=MANAGEMENT";
   const match = raw.match(/(3way-[a-z0-9-]+|mgmt-[a-z0-9-]+)$/i);
   if (match) return `/meeting/${match[1]}`;
   return raw;
 }
 
+async function requireActiveAdmin() {
+  const session = await getAdminSession();
+  if (!session) return null;
+  const record = await prisma.adminUser.findUnique({
+    where: { id: session.userId },
+    select: { id: true, email: true, name: true, role: true, isActive: true },
+  });
+  if (!record || !record.isActive) return null;
+  return { ...session, email: record.email, name: record.name, role: record.role };
+}
+
 export async function GET() {
-  const admin = await getAdminSession();
+  const admin = await requireActiveAdmin();
   if (!admin) {
     return NextResponse.json(
-      { error: "Management Portal is restricted to Via Codos Management personnel." },
+      { error: "Management Portal is restricted to authenticated Admin personnel." },
       { status: 401 }
     );
   }
@@ -132,7 +143,7 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const admin = await getAdminSession();
+  const admin = await requireActiveAdmin();
   if (!admin) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }

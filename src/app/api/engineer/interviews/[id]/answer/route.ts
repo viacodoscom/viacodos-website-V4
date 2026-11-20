@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getEngineerSession } from "@/lib/auth";
 import { safeJsonParse } from "@/lib/sanitize";
+import {
+  findEngineerAccountById,
+  isEngineerAccountUnlocked,
+} from "@/lib/engineer-store";
 
 export async function POST(
   req: NextRequest,
@@ -10,6 +14,13 @@ export async function POST(
   const session = await getEngineerSession();
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const account = await findEngineerAccountById(session.engineerId);
+  if (!(await isEngineerAccountUnlocked(account))) {
+    return NextResponse.json(
+      { error: "Portal locked until Admin acceptance and Employment Contract signature." },
+      { status: 403 }
+    );
   }
 
   try {

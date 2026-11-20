@@ -3,9 +3,33 @@ import { prisma } from "@/lib/prisma";
 import { dispatchEmail } from "@/lib/email";
 import { payProjectTaskUnit } from "@/lib/project-task-store";
 import { generateMonthlyPayslipPdf } from "@/lib/payslip-pdf";
+import { generateMonthlyInvoicePdf } from "@/lib/invoice-pdf";
 
 export type PaymentProvider = "PAYHERE" | "DODO" | "PAYPAL";
 export type PaymentPurpose = "PROJECT_TASK_UNIT" | "STAFF_ONBOARDING" | "STAFF_MONTH_END";
+
+export interface BillingInvoiceRow {
+  id: string;
+  invoiceNo: string;
+  planId: string;
+  pipelineRequestId: string;
+  clientId: string;
+  profileCode: string;
+  cycleNumber: number;
+  cycleLabel: string;
+  sowReference: string;
+  invoiceDate: string;
+  dueDate: string;
+  periodLabel: string;
+  description: string;
+  engineerLabel: string;
+  amountUsd: number;
+  status: string; // OPEN | PAID
+  paidOrderRef: string | null;
+  pdfPath: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export interface PaymentTransactionRow {
   id: string;
@@ -150,6 +174,31 @@ async function initPaymentTables(): Promise<void> {
       "updatedAt" TEXT NOT NULL
     )
   `);
+
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "BillingInvoice" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "invoiceNo" TEXT NOT NULL UNIQUE,
+      "planId" TEXT NOT NULL,
+      "pipelineRequestId" TEXT NOT NULL,
+      "clientId" TEXT NOT NULL,
+      "profileCode" TEXT NOT NULL,
+      "cycleNumber" INTEGER NOT NULL,
+      "cycleLabel" TEXT NOT NULL,
+      "sowReference" TEXT NOT NULL,
+      "invoiceDate" TEXT NOT NULL,
+      "dueDate" TEXT NOT NULL,
+      "periodLabel" TEXT NOT NULL,
+      "description" TEXT NOT NULL,
+      "engineerLabel" TEXT NOT NULL,
+      "amountUsd" INTEGER NOT NULL,
+      "status" TEXT NOT NULL DEFAULT 'OPEN',
+      "paidOrderRef" TEXT,
+      "pdfPath" TEXT,
+      "createdAt" TEXT NOT NULL,
+      "updatedAt" TEXT NOT NULL
+    )
+  `);
 }
 
 export async function ensurePaymentSchema(): Promise<void> {
@@ -211,7 +260,226 @@ export async function ensureMonthlyBillingPlanForPipeline(pipe: {
   const created = await prisma.$queryRaw<MonthlyBillingPlanRow[]>`
     SELECT * FROM "MonthlyBillingPlan" WHERE "id" = ${id} LIMIT 1
   `;
+  if (created[0]) {
+    await ensureCycleInvoiceForPlan(created[0]);
+  }
   return created[0];
+}
+
+export async function ensureCycleInvoiceForPlan(
+  plan: MonthlyBillingPlanRow,
+  opts?: { forcePdfRegen?: boolean; emailOnCreate?: boolean }
+): Promise<BillingInvoiceRow | null> {
+  await ensurePaymentSchema();
+  const [client, talent] = await Promise.all([
+    prisma.clientUser.findUnique({ where: { id: plan.clientId } }),
+    prisma.talentProfile.findUnique({ where: { id: plan.talentId } }),
+  ]);
+  if (!client) return null;
+
+  const due = getCycleDueDetails(plan);
+  const exp = talent?.yearsExperience ?? 5;
+  const levelLabel = exp >= 7 ? "Principal (7-10+ yrs)" : exp >= 3 ? "Core (3-6 yrs)" : "Foundation (0-2 yrs)";
+  const domainName = talent?.domainName || "Software Engineering";
+  const sowReference = `SOW-${plan.pipelineRequestId.slice(-6).toUpperCase()}`;
+  const periodLabel = `${plan.nextDueDate.slice(0, 7)} (Due ${plan.nextDueDate})`;
+  const description = `Monthly Engagement Fee — ${domainName} (${due.cycleLabel})`;
+  const engineerLabel = `${plan.profileCode} (${levelLabel})`;
+  const cleanCode = plan.profileCode.replace(/[^A-Z0-9]/gi, "");
+  const invoiceNo = `INV-${plan.nextDueDate.slice(0, 7)}-${cleanCode}-C${plan.currentCycleNumber}`;
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const now = new Date().toISOString();
+
+  const existingRows = await prisma.$queryRaw<BillingInvoiceRow[]>`
+    SELECT * FROM "BillingInvoice"
+    WHERE "planId" = ${plan.id} AND "cycleNumber" = ${plan.currentCycleNumber}
+    LIMIT 1
+  `;
+  const existing = existingRows[0];
+
+  if (existing) {
+    const needsSync =
+      opts?.forcePdfRegen ||
+      (existing.status === "OPEN" &&
+        (existing.dueDate !== plan.nextDueDate ||
+          existing.amountUsd !== due.amountUsd ||
+          existing.invoiceNo !== invoiceNo));
+
+    if (!needsSync && existing.pdfPath) {
+      return existing;
+    }
+
+    const finalInvoiceNo = existing.status === "OPEN" ? invoiceNo : existing.invoiceNo;
+    const pdf = await generateMonthlyInvoicePdf({
+      invoiceNo: finalInvoiceNo,
+      invoiceDate: existing.invoiceDate,
+      dueDate: plan.nextDueDate,
+      sowReference,
+      clientCompany: client.companyName,
+      clientAddress: client.companyCountry || "Client Registered Office",
+      clientName: client.name,
+      clientEmail: client.email,
+      description,
+      engineerLabel,
+      periodLabel,
+      amountUsd: existing.status === "OPEN" ? due.amountUsd : existing.amountUsd,
+      status: existing.status === "PAID" ? "PAID" : "OPEN",
+      paidOrderRef: existing.paidOrderRef,
+    });
+
+    await prisma.$executeRaw`
+      UPDATE "BillingInvoice"
+      SET "invoiceNo" = ${finalInvoiceNo},
+          "dueDate" = ${plan.nextDueDate},
+          "periodLabel" = ${periodLabel},
+          "description" = ${description},
+          "engineerLabel" = ${engineerLabel},
+          "amountUsd" = ${existing.status === "OPEN" ? due.amountUsd : existing.amountUsd},
+          "pdfPath" = ${pdf.relativePath},
+          "updatedAt" = ${now}
+      WHERE "id" = ${existing.id}
+    `;
+
+    const updated = await prisma.$queryRaw<BillingInvoiceRow[]>`
+      SELECT * FROM "BillingInvoice" WHERE "id" = ${existing.id} LIMIT 1
+    `;
+    return updated[0] ?? existing;
+  }
+
+  const pdf = await generateMonthlyInvoicePdf({
+    invoiceNo,
+    invoiceDate: todayIso,
+    dueDate: plan.nextDueDate,
+    sowReference,
+    clientCompany: client.companyName,
+    clientAddress: client.companyCountry || "Client Registered Office",
+    clientName: client.name,
+    clientEmail: client.email,
+    description,
+    engineerLabel,
+    periodLabel,
+    amountUsd: due.amountUsd,
+    status: "OPEN",
+  });
+
+  const id = crypto.randomUUID();
+  await prisma.$executeRaw`
+    INSERT INTO "BillingInvoice" ("id", "invoiceNo", "planId", "pipelineRequestId", "clientId", "profileCode", "cycleNumber", "cycleLabel", "sowReference", "invoiceDate", "dueDate", "periodLabel", "description", "engineerLabel", "amountUsd", "status", "paidOrderRef", "pdfPath", "createdAt", "updatedAt")
+    VALUES (
+      ${id},
+      ${invoiceNo},
+      ${plan.id},
+      ${plan.pipelineRequestId},
+      ${plan.clientId},
+      ${plan.profileCode},
+      ${plan.currentCycleNumber},
+      ${due.cycleLabel},
+      ${sowReference},
+      ${todayIso},
+      ${plan.nextDueDate},
+      ${periodLabel},
+      ${description},
+      ${engineerLabel},
+      ${due.amountUsd},
+      ${"OPEN"},
+      ${null},
+      ${pdf.relativePath},
+      ${now},
+      ${now}
+    )
+  `;
+
+  if (opts?.emailOnCreate) {
+    await dispatchEmail({
+      toEmail: client.email,
+      ccEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
+      subject: `Invoice ${invoiceNo} (${due.cycleLabel} · Due ${plan.nextDueDate}) — ${plan.profileCode}`,
+      bodyText: `Dear ${client.name},\n\nAn automatic invoice has been generated for your upcoming billing cycle.\n\nInvoice No.: ${invoiceNo}\nInvoice Date: ${todayIso}\nDue Date: ${plan.nextDueDate}\nSOW Reference: ${sowReference}\nDescription: ${description}\nAmount Due: $${due.amountUsd.toLocaleString()}.00 USD\n\nPlease review the attached Invoice PDF and complete payment inside your Client Portal -> Payments tab.\n\nRegards,\nVia Codos Legal & Finance`,
+      attachmentPath: pdf.absolutePath,
+      attachmentName: `${invoiceNo}.pdf`,
+      relatedEntity: `BillingInvoice:${id}`,
+    });
+  }
+
+  const createdRows = await prisma.$queryRaw<BillingInvoiceRow[]>`
+    SELECT * FROM "BillingInvoice" WHERE "id" = ${id} LIMIT 1
+  `;
+  return createdRows[0] ?? null;
+}
+
+export async function markPlanCycleInvoicePaid(
+  plan: MonthlyBillingPlanRow,
+  cycleNumber: number,
+  paidOrderRef: string
+): Promise<void> {
+  await ensurePaymentSchema();
+  const rows = await prisma.$queryRaw<BillingInvoiceRow[]>`
+    SELECT * FROM "BillingInvoice"
+    WHERE "planId" = ${plan.id} AND "cycleNumber" = ${cycleNumber}
+    LIMIT 1
+  `;
+  const existing = rows[0];
+  if (!existing) return;
+
+  const client = await prisma.clientUser.findUnique({ where: { id: plan.clientId } });
+  const now = new Date().toISOString();
+  let nextPdfPath = existing.pdfPath;
+
+  if (client) {
+    const pdf = await generateMonthlyInvoicePdf({
+      invoiceNo: existing.invoiceNo,
+      invoiceDate: existing.invoiceDate,
+      dueDate: existing.dueDate,
+      sowReference: existing.sowReference,
+      clientCompany: client.companyName,
+      clientAddress: client.companyCountry || "Client Registered Office",
+      clientName: client.name,
+      clientEmail: client.email,
+      description: existing.description,
+      engineerLabel: existing.engineerLabel,
+      periodLabel: existing.periodLabel,
+      amountUsd: existing.amountUsd,
+      status: "PAID",
+      paidOrderRef,
+    });
+    nextPdfPath = pdf.relativePath;
+  }
+
+  await prisma.$executeRaw`
+    UPDATE "BillingInvoice"
+    SET "status" = ${"PAID"},
+        "paidOrderRef" = ${paidOrderRef},
+        "pdfPath" = ${nextPdfPath},
+        "updatedAt" = ${now}
+    WHERE "id" = ${existing.id}
+  `;
+}
+
+export async function listClientInvoices(clientId: string): Promise<BillingInvoiceRow[]> {
+  await ensurePaymentSchema();
+  return prisma.$queryRaw<BillingInvoiceRow[]>`
+    SELECT * FROM "BillingInvoice"
+    WHERE "clientId" = ${clientId}
+    ORDER BY "createdAt" DESC
+    LIMIT 100
+  `;
+}
+
+export async function listAllInvoicesForAdmin(): Promise<BillingInvoiceRow[]> {
+  await ensurePaymentSchema();
+  return prisma.$queryRaw<BillingInvoiceRow[]>`
+    SELECT * FROM "BillingInvoice"
+    ORDER BY "createdAt" DESC
+    LIMIT 200
+  `;
+}
+
+export async function getInvoiceByNo(invoiceNo: string): Promise<BillingInvoiceRow | null> {
+  await ensurePaymentSchema();
+  const rows = await prisma.$queryRaw<BillingInvoiceRow[]>`
+    SELECT * FROM "BillingInvoice" WHERE "invoiceNo" = ${invoiceNo} LIMIT 1
+  `;
+  return rows[0] ?? null;
 }
 
 export async function syncClientBillingPlans(clientId: string): Promise<MonthlyBillingPlanRow[]> {
@@ -226,7 +494,8 @@ export async function syncClientBillingPlans(clientId: string): Promise<MonthlyB
     },
   });
 
-  await Promise.all(activePipes.map((p) => ensureMonthlyBillingPlanForPipeline(p)));
+  const ensuredPlans = await Promise.all(activePipes.map((p) => ensureMonthlyBillingPlanForPipeline(p)));
+  await Promise.all(ensuredPlans.map((pl) => ensureCycleInvoiceForPlan(pl)));
 
   return prisma.$queryRaw<MonthlyBillingPlanRow[]>`
     SELECT * FROM "MonthlyBillingPlan"
@@ -246,7 +515,8 @@ export async function listAllBillingPlansForAdmin(): Promise<MonthlyBillingPlanR
     },
   });
 
-  await Promise.all(activePipes.map((p) => ensureMonthlyBillingPlanForPipeline(p)));
+  const ensuredPlans = await Promise.all(activePipes.map((p) => ensureMonthlyBillingPlanForPipeline(p)));
+  await Promise.all(ensuredPlans.map((pl) => ensureCycleInvoiceForPlan(pl)));
 
   return prisma.$queryRaw<MonthlyBillingPlanRow[]>`
     SELECT * FROM "MonthlyBillingPlan"
@@ -324,6 +594,9 @@ export async function updateBillingPlanByAdmin(input: {
   const updated = await prisma.$queryRaw<MonthlyBillingPlanRow[]>`
     SELECT * FROM "MonthlyBillingPlan" WHERE "id" = ${input.planId} LIMIT 1
   `;
+  if (updated[0]) {
+    await ensureCycleInvoiceForPlan(updated[0], { forcePdfRegen: true });
+  }
   return updated[0] ?? null;
 }
 
@@ -459,6 +732,7 @@ export async function markPaymentTransactionPaid(
     });
     if (pipe && pipe.clientId === existing.clientId) {
       const plan = await ensureMonthlyBillingPlanForPipeline(pipe);
+      const settledCycle = plan.currentCycleNumber;
       fullMonthlyRateUsd = plan.fullMonthlyRateUsd;
 
       if (plan.currentCycleNumber === 0) {
@@ -488,6 +762,13 @@ export async function markPaymentTransactionPaid(
               "updatedAt" = ${now}
           WHERE "id" = ${plan.id}
         `;
+      }
+
+      // Mark settled cycle invoice PAID and auto-generate + email the next monthly cycle invoice
+      await markPlanCycleInvoicePaid(plan, settledCycle, orderRef);
+      const reloadedPlan = await getMonthlyBillingPlanByPipelineId(pipe.id);
+      if (reloadedPlan) {
+        await ensureCycleInvoiceForPlan(reloadedPlan, { emailOnCreate: true });
       }
 
       if (pipe.stage !== "HIRED") {

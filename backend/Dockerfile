@@ -28,6 +28,7 @@ COPY --from=builder --chown=backend:nodejs /app/package.json /app/package-lock.j
 COPY --from=builder --chown=backend:nodejs /app/node_modules ./node_modules
 COPY --from=builder --chown=backend:nodejs /app/dist ./dist
 COPY --from=builder --chown=backend:nodejs /app/prisma ./prisma
+COPY --from=builder --chown=backend:nodejs /app/assets ./assets
 
 USER backend
 EXPOSE 4000

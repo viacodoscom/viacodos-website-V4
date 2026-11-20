@@ -4,6 +4,10 @@ import { getEngineerSession } from "@/lib/auth";
 import { dispatchEmail } from "@/lib/email";
 import { recordAuditLog } from "@/lib/audit";
 import {
+  findEngineerAccountById,
+  isEngineerAccountUnlocked,
+} from "@/lib/engineer-store";
+import {
   createManagementMessage,
   createManagementPortalRoom,
   listManagementPortalRoomsForEngineer,
@@ -15,6 +19,13 @@ export async function GET() {
   const session = await getEngineerSession();
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const account = await findEngineerAccountById(session.engineerId);
+  if (!(await isEngineerAccountUnlocked(account))) {
+    return NextResponse.json(
+      { error: "Portal locked until Admin acceptance and Employment Contract signature." },
+      { status: 403 }
+    );
   }
 
   const [portalRooms, pipelineMeetings, messages] = await Promise.all([
@@ -69,6 +80,13 @@ export async function POST(req: NextRequest) {
   const session = await getEngineerSession();
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const account = await findEngineerAccountById(session.engineerId);
+  if (!(await isEngineerAccountUnlocked(account))) {
+    return NextResponse.json(
+      { error: "Portal locked until Admin acceptance and Employment Contract signature." },
+      { status: 403 }
+    );
   }
 
   try {

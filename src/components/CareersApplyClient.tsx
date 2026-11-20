@@ -1,7 +1,15 @@
 "use client";
 
 import React, { useState } from "react";
-import { Upload, CheckCircle2, Sparkles, Briefcase, MapPin } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Upload, CheckCircle2, Sparkles, Briefcase, MapPin, FileSignature } from "lucide-react";
+import {
+  validateEmailAddress,
+  validateNicOrPassport,
+  validateOptionalHttpUrl,
+  validatePhoneNumber,
+} from "@/lib/sanitize";
 
 interface JobPostingView {
   id: string;
@@ -28,10 +36,15 @@ export function CareersApplyClient({
   jobs: JobPostingView[];
   domains: JobDomainView[];
 }) {
+  const router = useRouter();
   const [selectedJobId, setSelectedJobId] = useState<string>("");
   const [applicantName, setApplicantName] = useState("");
   const [applicantEmail, setApplicantEmail] = useState("");
   const [applicantPhone, setApplicantPhone] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [nicNumber, setNicNumber] = useState("");
+  const [residentialAddress, setResidentialAddress] = useState("");
   const [portfolioUrl, setPortfolioUrl] = useState("");
   const [selectedDomain, setSelectedDomain] = useState(domains[0]?.name || "Software Engineering");
   const [isNewDomain, setIsNewDomain] = useState(false);
@@ -46,10 +59,54 @@ export function CareersApplyClient({
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [successInfo, setSuccessInfo] = useState<{
     domainName: string;
     autoCreatedDomain: boolean;
+    profileCode?: string;
+    redirectUrl?: string;
   } | null>(null);
+
+  const clearFieldError = (field: string) => {
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+  };
+
+  const validateSingleField = (field: string, value: string) => {
+    let msg = "";
+    if (field === "applicantName" && value.trim().length < 2) {
+      msg = "Enter your full name (at least 2 characters).";
+    } else if (field === "applicantEmail") {
+      msg = validateEmailAddress(value).error || "";
+    } else if (field === "applicantPhone") {
+      msg = validatePhoneNumber(value, true).error || "";
+    } else if (field === "nicNumber") {
+      msg = validateNicOrPassport(value).error || "";
+    } else if (field === "residentialAddress" && value.trim().length < 5) {
+      msg = "Enter your full residential address (at least 5 characters).";
+    } else if (field === "portfolioUrl") {
+      msg = validateOptionalHttpUrl(value, "Portfolio / LinkedIn URL").error || "";
+    } else if (field === "password" && value.length < 8) {
+      msg = "Password must be at least 8 characters.";
+    } else if (field === "confirmPassword" && value !== password) {
+      msg = "Passwords do not match.";
+    } else if (field === "skills" && value.split(",").map((s) => s.trim()).filter(Boolean).length === 0) {
+      msg = "Enter at least one skill (comma separated).";
+    }
+    setFieldErrors((prev) => {
+      if (!msg) {
+        const next = { ...prev };
+        delete next[field];
+        return next;
+      }
+      return { ...prev, [field]: msg };
+    });
+    return !msg;
+  };
 
   const handleApplyToRole = (job: JobPostingView) => {
     setSelectedJobId(job.id);
@@ -62,14 +119,56 @@ export function CareersApplyClient({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSubmitting(true);
     setError(null);
+
+    const nextErrors: Record<string, string> = {};
+    if (applicantName.trim().length < 2) {
+      nextErrors.applicantName = "Enter your full name (at least 2 characters).";
+    }
+    const emailRes = validateEmailAddress(applicantEmail);
+    if (!emailRes.valid && emailRes.error) nextErrors.applicantEmail = emailRes.error;
+
+    const phoneRes = validatePhoneNumber(applicantPhone, true);
+    if (!phoneRes.valid && phoneRes.error) nextErrors.applicantPhone = phoneRes.error;
+
+    const nicRes = validateNicOrPassport(nicNumber);
+    if (!nicRes.valid && nicRes.error) nextErrors.nicNumber = nicRes.error;
+
+    if (residentialAddress.trim().length < 5) {
+      nextErrors.residentialAddress = "Enter your full residential address (at least 5 characters).";
+    }
+    const urlRes = validateOptionalHttpUrl(portfolioUrl, "Portfolio / LinkedIn URL");
+    if (!urlRes.valid && urlRes.error) nextErrors.portfolioUrl = urlRes.error;
+
+    if (password.length < 8) {
+      nextErrors.password = "Portal account password must be at least 8 characters long.";
+    }
+    if (password !== confirmPassword) {
+      nextErrors.confirmPassword = "Portal passwords do not match.";
+    }
+    if (isNewDomain && customDomainName.trim().length < 2) {
+      nextErrors.customDomainName = "Enter the new domain name.";
+    }
+    if (skills.split(",").map((s) => s.trim()).filter(Boolean).length === 0) {
+      nextErrors.skills = "Enter at least one technical or domain skill.";
+    }
+
+    setFieldErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) {
+      setError("Please fix the highlighted validation errors before submitting.");
+      return;
+    }
+
+    setSubmitting(true);
     try {
       const fd = new FormData();
-      fd.append("applicantName", applicantName);
-      fd.append("applicantEmail", applicantEmail);
-      fd.append("applicantPhone", applicantPhone);
-      fd.append("portfolioUrl", portfolioUrl);
+      fd.append("applicantName", applicantName.trim());
+      fd.append("applicantEmail", emailRes.normalized);
+      fd.append("applicantPhone", phoneRes.normalized);
+      fd.append("password", password);
+      fd.append("nicNumber", nicRes.normalized);
+      fd.append("residentialAddress", residentialAddress.trim());
+      fd.append("portfolioUrl", urlRes.normalized);
       if (selectedJobId) fd.append("jobPostingId", selectedJobId);
       fd.append("selectedDomain", selectedDomain);
       if (isNewDomain && customDomainName.trim()) {
@@ -91,7 +190,11 @@ export function CareersApplyClient({
         setSuccessInfo({
           domainName: data.domainName,
           autoCreatedDomain: data.autoCreatedDomain,
+          profileCode: data.profileCode,
+          redirectUrl: data.redirectUrl || "/engineer",
         });
+        router.push(data.redirectUrl || "/engineer");
+        router.refresh();
       }
     } catch {
       setError("Network error submitting application.");
@@ -174,28 +277,43 @@ export function CareersApplyClient({
               <CheckCircle2 className="h-8 w-8" />
             </div>
             <h3 className="font-heading text-2xl font-extrabold text-[#0A0F1A]">
-              Application Received into Screening Queue
+              Portal Account Created — Status: Pending Admin Acceptance
             </h3>
             <p className="text-sm text-slate-600">
-              Thank you, <strong>{applicantName}</strong>. Your CV and profile have been submitted under the{" "}
-              <strong>{successInfo.domainName}</strong> domain.
+              Thank you, <strong>{applicantName}</strong>. Your Employer / Engineer Portal account (
+              <strong>{successInfo.profileCode || "PENDING"}</strong>) under{" "}
+              <strong>{successInfo.domainName}</strong> has been created and is now in a{" "}
+              <strong>Pending</strong> state awaiting Via Codos Admin review. Once accepted, your Contract of Employment E-Sign link will be sent before full portal access unlocks.
               {successInfo.autoCreatedDomain &&
                 " (A new domain was automatically registered for your specialization!)"}
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                setSuccessInfo(null);
-                setApplicantName("");
-                setApplicantEmail("");
-                setSkills("");
-                setSummary("");
-                setCvFile(null);
-              }}
-              className="rounded-full bg-[#0A192F] px-5 py-2.5 text-xs font-semibold text-white"
-            >
-              Submit Another Application
-            </button>
+            <div className="flex flex-wrap justify-center gap-3">
+              <Link
+                href={successInfo.redirectUrl || "/engineer"}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-6 py-3 text-xs font-bold text-white hover:bg-[#0A192F]"
+              >
+                <FileSignature className="h-4 w-4" />
+                Open Employer / Engineer Portal Status →
+              </Link>
+              <button
+                type="button"
+                onClick={() => {
+                  setSuccessInfo(null);
+                  setApplicantName("");
+                  setApplicantEmail("");
+                  setPassword("");
+                  setConfirmPassword("");
+                  setNicNumber("");
+                  setResidentialAddress("");
+                  setSkills("");
+                  setSummary("");
+                  setCvFile(null);
+                }}
+                className="rounded-full border border-slate-300 bg-white px-5 py-2.5 text-xs font-semibold text-[#0A192F]"
+              >
+                Submit Another Application
+              </button>
+            </div>
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-6">
@@ -227,9 +345,22 @@ export function CareersApplyClient({
                   required
                   type="text"
                   value={applicantName}
-                  onChange={(e) => setApplicantName(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:border-[#0A192F] focus:outline-none"
+                  onChange={(e) => {
+                    setApplicantName(e.target.value);
+                    clearFieldError("applicantName");
+                  }}
+                  onBlur={(e) => validateSingleField("applicantName", e.target.value)}
+                  className={`w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm focus:outline-none ${
+                    fieldErrors.applicantName
+                      ? "border-red-500 focus:border-red-600"
+                      : "border-slate-300 focus:border-[#0A192F]"
+                  }`}
                 />
+                {fieldErrors.applicantName && (
+                  <p className="mt-1 text-[11px] font-medium text-red-600">
+                    {fieldErrors.applicantName}
+                  </p>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">
@@ -238,32 +369,185 @@ export function CareersApplyClient({
                 <input
                   required
                   type="email"
+                  inputMode="email"
+                  autoComplete="email"
                   value={applicantEmail}
-                  onChange={(e) => setApplicantEmail(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:border-[#0A192F] focus:outline-none"
+                  onChange={(e) => {
+                    setApplicantEmail(e.target.value);
+                    clearFieldError("applicantEmail");
+                  }}
+                  onBlur={(e) => validateSingleField("applicantEmail", e.target.value)}
+                  placeholder="e.g. engineer@domain.com"
+                  className={`w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm focus:outline-none ${
+                    fieldErrors.applicantEmail
+                      ? "border-red-500 focus:border-red-600"
+                      : "border-slate-300 focus:border-[#0A192F]"
+                  }`}
                 />
+                {fieldErrors.applicantEmail && (
+                  <p className="mt-1 text-[11px] font-medium text-red-600">
+                    {fieldErrors.applicantEmail}
+                  </p>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">
-                  Phone / WhatsApp
+                  Phone / WhatsApp *
                 </label>
                 <input
-                  type="text"
+                  required
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
                   value={applicantPhone}
-                  onChange={(e) => setApplicantPhone(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:border-[#0A192F] focus:outline-none"
+                  onChange={(e) => {
+                    setApplicantPhone(e.target.value);
+                    clearFieldError("applicantPhone");
+                  }}
+                  onBlur={(e) => validateSingleField("applicantPhone", e.target.value)}
+                  placeholder="e.g. +94 77 123 4567"
+                  className={`w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm focus:outline-none ${
+                    fieldErrors.applicantPhone
+                      ? "border-red-500 focus:border-red-600"
+                      : "border-slate-300 focus:border-[#0A192F]"
+                  }`}
                 />
+                {fieldErrors.applicantPhone && (
+                  <p className="mt-1 text-[11px] font-medium text-red-600">
+                    {fieldErrors.applicantPhone}
+                  </p>
+                )}
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">
+                  National ID / NIC Number *
+                </label>
+                <input
+                  required
+                  type="text"
+                  value={nicNumber}
+                  onChange={(e) => {
+                    setNicNumber(e.target.value);
+                    clearFieldError("nicNumber");
+                  }}
+                  onBlur={(e) => validateSingleField("nicNumber", e.target.value)}
+                  placeholder="e.g. 199812345678 / 981234567V"
+                  className={`w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm focus:outline-none ${
+                    fieldErrors.nicNumber
+                      ? "border-red-500 focus:border-red-600"
+                      : "border-slate-300 focus:border-[#0A192F]"
+                  }`}
+                />
+                {fieldErrors.nicNumber && (
+                  <p className="mt-1 text-[11px] font-medium text-red-600">
+                    {fieldErrors.nicNumber}
+                  </p>
+                )}
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">
+                  Residential Address *
+                </label>
+                <input
+                  required
+                  type="text"
+                  value={residentialAddress}
+                  onChange={(e) => {
+                    setResidentialAddress(e.target.value);
+                    clearFieldError("residentialAddress");
+                  }}
+                  onBlur={(e) => validateSingleField("residentialAddress", e.target.value)}
+                  placeholder="City / Street address for Employment Contract"
+                  className={`w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm focus:outline-none ${
+                    fieldErrors.residentialAddress
+                      ? "border-red-500 focus:border-red-600"
+                      : "border-slate-300 focus:border-[#0A192F]"
+                  }`}
+                />
+                {fieldErrors.residentialAddress && (
+                  <p className="mt-1 text-[11px] font-medium text-red-600">
+                    {fieldErrors.residentialAddress}
+                  </p>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">
                   GitHub / LinkedIn / Portfolio URL
                 </label>
                 <input
-                  type="text"
+                  type="url"
                   value={portfolioUrl}
-                  onChange={(e) => setPortfolioUrl(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:border-[#0A192F] focus:outline-none"
+                  onChange={(e) => {
+                    setPortfolioUrl(e.target.value);
+                    clearFieldError("portfolioUrl");
+                  }}
+                  onBlur={(e) => validateSingleField("portfolioUrl", e.target.value)}
+                  placeholder="https://github.com/username or https://linkedin.com/in/..."
+                  className={`w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm focus:outline-none ${
+                    fieldErrors.portfolioUrl
+                      ? "border-red-500 focus:border-red-600"
+                      : "border-slate-300 focus:border-[#0A192F]"
+                  }`}
                 />
+                {fieldErrors.portfolioUrl && (
+                  <p className="mt-1 text-[11px] font-medium text-red-600">
+                    {fieldErrors.portfolioUrl}
+                  </p>
+                )}
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">
+                  Employer / Engineer Portal Password *
+                </label>
+                <input
+                  required
+                  minLength={8}
+                  type="password"
+                  value={password}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    clearFieldError("password");
+                  }}
+                  onBlur={(e) => validateSingleField("password", e.target.value)}
+                  placeholder="Create a password (min. 8 characters)"
+                  className={`w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm focus:outline-none ${
+                    fieldErrors.password
+                      ? "border-red-500 focus:border-red-600"
+                      : "border-slate-300 focus:border-[#0A192F]"
+                  }`}
+                />
+                {fieldErrors.password && (
+                  <p className="mt-1 text-[11px] font-medium text-red-600">
+                    {fieldErrors.password}
+                  </p>
+                )}
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">
+                  Confirm Portal Password *
+                </label>
+                <input
+                  required
+                  minLength={8}
+                  type="password"
+                  value={confirmPassword}
+                  onChange={(e) => {
+                    setConfirmPassword(e.target.value);
+                    clearFieldError("confirmPassword");
+                  }}
+                  onBlur={(e) => validateSingleField("confirmPassword", e.target.value)}
+                  placeholder="Re-enter portal password"
+                  className={`w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm focus:outline-none ${
+                    fieldErrors.confirmPassword
+                      ? "border-red-500 focus:border-red-600"
+                      : "border-slate-300 focus:border-[#0A192F]"
+                  }`}
+                />
+                {fieldErrors.confirmPassword && (
+                  <p className="mt-1 text-[11px] font-medium text-red-600">
+                    {fieldErrors.confirmPassword}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -401,12 +685,21 @@ export function CareersApplyClient({
               </span>
             </label>
 
+            <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-[#0A192F] flex items-center gap-2">
+              <FileSignature className="h-4 w-4 text-[#1D4ED8] shrink-0" />
+              <span>
+                <strong>Portal Onboarding Flow:</strong> Submitting creates your Employer / Engineer Portal account in a{" "}
+                <strong>Pending</strong> state. Once Via Codos Admin accepts your application, you will receive your{" "}
+                <strong>Contract of Employment (06_Employment_Contract.docx)</strong> for electronic signature before portal access unlocks.
+              </span>
+            </div>
+
             <button
               type="submit"
               disabled={submitting}
               className="w-full sm:w-auto rounded-full bg-[#0A192F] px-8 py-3.5 text-sm font-bold text-white hover:bg-[#1E3A8A] disabled:opacity-50 transition"
             >
-              {submitting ? "Uploading CV & Submitting..." : "Submit Career Application"}
+              {submitting ? "Creating Portal Account..." : "Register & Create Portal Account →"}
             </button>
           </form>
         )}

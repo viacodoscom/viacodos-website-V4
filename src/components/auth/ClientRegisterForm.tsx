@@ -5,6 +5,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Building2 } from "lucide-react";
 import { ViaCodosLogo } from "@/components/ViaCodosLogo";
+import {
+  validateEmailAddress,
+  validateOptionalHttpUrl,
+  validatePhoneNumber,
+} from "@/lib/sanitize";
 
 export function ClientRegisterForm() {
   const router = useRouter();
@@ -23,13 +28,49 @@ export function ClientRegisterForm() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
     setError(null);
+
+    if (form.name.trim().length < 2) {
+      setError("Please enter your full name (at least 2 characters).");
+      return;
+    }
+    const emailCheck = validateEmailAddress(form.email);
+    if (!emailCheck.valid) {
+      setError(emailCheck.error || "Please enter a valid work email.");
+      return;
+    }
+    if (form.password.length < 8) {
+      setError("Password must be at least 8 characters long.");
+      return;
+    }
+    if (form.companyName.trim().length < 2) {
+      setError("Please enter your legal company name.");
+      return;
+    }
+    const websiteCheck = validateOptionalHttpUrl(form.companyWebsite, "Company Website");
+    if (!websiteCheck.valid) {
+      setError(websiteCheck.error || "Please enter a valid Company Website URL.");
+      return;
+    }
+    const phoneCheck = validatePhoneNumber(form.phone, false);
+    if (!phoneCheck.valid) {
+      setError(phoneCheck.error || "Please enter a valid phone number.");
+      return;
+    }
+
+    setLoading(true);
     try {
       const res = await fetch("/api/portal/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify({
+          ...form,
+          name: form.name.trim(),
+          email: emailCheck.normalized,
+          companyName: form.companyName.trim(),
+          companyWebsite: websiteCheck.normalized,
+          phone: phoneCheck.normalized,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -108,10 +149,11 @@ export function ClientRegisterForm() {
               <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">Password *</label>
               <input
                 required
-                minLength={6}
+                minLength={8}
                 type="password"
                 value={form.password}
                 onChange={(e) => setForm({ ...form, password: e.target.value })}
+                placeholder="Min. 8 characters"
                 className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-[#0A192F] focus:outline-none"
               />
             </div>
@@ -159,9 +201,11 @@ export function ClientRegisterForm() {
               <div>
                 <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">Phone</label>
                 <input
-                  type="text"
+                  type="tel"
+                  inputMode="tel"
                   value={form.phone}
                   onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                  placeholder="e.g. +1 415 555 0199"
                   className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-[#0A192F] focus:outline-none"
                 />
               </div>

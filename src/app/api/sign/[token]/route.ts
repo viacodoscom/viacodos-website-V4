@@ -3,6 +3,11 @@ import { prisma } from "@/lib/prisma";
 import { generateSignedAgreementPdf } from "@/lib/pdf";
 import { dispatchEmail } from "@/lib/email";
 import { recordAuditLog } from "@/lib/audit";
+import { updateEngineerAccountStatus } from "@/lib/engineer-store";
+import {
+  ensurePipelineSignatureSuiteForRequest,
+  sortPipelineSignatureRequests,
+} from "@/lib/legal-templates";
 
 export async function GET(
   _req: NextRequest,
@@ -38,6 +43,31 @@ export async function POST(
       return NextResponse.json({ error: "This agreement has already been signed." }, { status: 400 });
     }
 
+    // Sequential signing enforcement: all earlier pipeline documents must be SIGNED first
+    if (sigReq.pipelineRequestId) {
+      const pipe = await prisma.profileRequest.findUnique({
+        where: { id: sigReq.pipelineRequestId },
+        include: { client: true, talent: true },
+      });
+      if (pipe) {
+        await ensurePipelineSignatureSuiteForRequest(pipe, sigReq.createdBy || sigReq.clientEmail);
+      }
+      const siblingsBefore = sortPipelineSignatureRequests(
+        await prisma.signatureRequest.findMany({
+          where: { pipelineRequestId: sigReq.pipelineRequestId },
+          include: { document: { select: { slug: true } } },
+          orderBy: { createdAt: "asc" },
+        })
+      );
+      const currentIdx = siblingsBefore.findIndex((s) => s.token === token);
+      if (currentIdx > 0 && siblingsBefore.slice(0, currentIdx).some((s) => s.status !== "SIGNED")) {
+        return NextResponse.json(
+          { error: "Steps are sequential: please sign the previous agreement first before signing this document." },
+          { status: 400 }
+        );
+      }
+    }
+
     const body = await req.json();
     const {
       signatureMode,
@@ -62,6 +92,14 @@ export async function POST(
       );
     }
 
+    const createdByTag = String(sigReq.createdBy || "");
+    const isEngineerContract = createdByTag.startsWith("careers-registration:");
+    const effectiveSignerTitle = isEngineerContract
+      ? "Employee"
+      : signerTitle
+      ? String(signerTitle)
+      : null;
+
     const signerIp =
       req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
       req.headers.get("x-real-ip") ||
@@ -79,7 +117,7 @@ export async function POST(
       partyBName: sigReq.partyBName,
       partyBEmail: sigReq.partyBEmail,
       signerFullName: String(signerFullName),
-      signerTitle: signerTitle ? String(signerTitle) : null,
+      signerTitle: effectiveSignerTitle,
       signedDateText: String(signedDateText),
       signatureDataUrl: String(signatureDataUrl),
       signatureMode: String(signatureMode || "DRAW"),
@@ -95,7 +133,7 @@ export async function POST(
         signatureDataUrl: String(signatureDataUrl),
         signaturePositionJson: JSON.stringify(signaturePosition || { xPct: 0.1, yPct: 0.2 }),
         signerFullName: String(signerFullName),
-        signerTitle: signerTitle ? String(signerTitle) : null,
+        signerTitle: effectiveSignerTitle,
         signedDateText: String(signedDateText),
         agreedToElectronic: true,
         signerIp,
@@ -128,12 +166,45 @@ export async function POST(
       }),
     ]);
 
-    // If linked to a client hiring pipeline request, advance stage to PAYMENT step before final HIRED/PLACED
+    // If linked to a client hiring pipeline request, advance stage to PAYMENT only once ALL pipeline agreements are SIGNED
+    let allPipelineDocsSigned = true;
+    let nextPipelineDoc: { token: string; documentTitle: string; status: string } | null = null;
+    let pipelineDocsList: Array<{ id: string; token: string; documentTitle: string; status: string }> = [];
+
     if (sigReq.pipelineRequestId) {
       const pipe = await prisma.profileRequest.findUnique({
         where: { id: sigReq.pipelineRequestId },
+        include: { client: true, talent: true },
       });
-      if (pipe && pipe.stage !== "HIRED") {
+      if (pipe) {
+        await ensurePipelineSignatureSuiteForRequest(pipe, sigReq.createdBy || sigReq.clientEmail);
+      }
+
+      const siblings = sortPipelineSignatureRequests(
+        await prisma.signatureRequest.findMany({
+          where: { pipelineRequestId: sigReq.pipelineRequestId },
+          include: { document: { select: { slug: true } } },
+          orderBy: { createdAt: "asc" },
+        })
+      );
+
+      pipelineDocsList = siblings.map((s) => ({
+        id: s.id,
+        token: s.token,
+        documentTitle: s.documentTitle,
+        status: s.status,
+      }));
+      allPipelineDocsSigned = siblings.length >= 3 && siblings.every((s) => s.status === "SIGNED");
+      const next = siblings.find((s) => s.status !== "SIGNED" && s.token !== token);
+      if (next) {
+        nextPipelineDoc = {
+          token: next.token,
+          documentTitle: next.documentTitle,
+          status: next.status,
+        };
+      }
+
+      if (allPipelineDocsSigned && pipe && pipe.stage !== "HIRED") {
         await prisma.profileRequest.update({
           where: { id: pipe.id },
           data: { stage: "PAYMENT" },
@@ -141,14 +212,43 @@ export async function POST(
       }
     }
 
+    // Handle Engineer Registration Contract of Employment execution
+    if (isEngineerContract) {
+      const appId = createdByTag.replace("careers-registration:", "");
+      const existingApp = await prisma.jobApplication.findUnique({
+        where: { id: appId },
+        select: { id: true, screeningStatus: true, screeningNotes: true },
+      });
+      if (existingApp) {
+        const nextStatus =
+          existingApp.screeningStatus === "PENDING" ||
+          existingApp.screeningStatus === "CONTRACT_PENDING" ||
+          existingApp.screeningStatus === "NEW"
+            ? "APPROVED"
+            : existingApp.screeningStatus;
+        await prisma.jobApplication.update({
+          where: { id: existingApp.id },
+          data: {
+            screeningStatus: nextStatus,
+            screeningNotes: `${existingApp.screeningNotes ? `${existingApp.screeningNotes} | ` : ""}Employment Contract Signed ✓ (/api/sign/${token}/pdf · Hash: ${pdfResult.verificationHash})`,
+          },
+        });
+      }
+      await updateEngineerAccountStatus({
+        applicationId: appId,
+        email: sigReq.clientEmail,
+        status: "ACTIVE",
+      });
+    }
+
     await recordAuditLog({
       actorEmail: sigReq.clientEmail,
-      actorRole: "CLIENT_SIGNER",
-      action: "SIGN",
+      actorRole: isEngineerContract ? "ENGINEER_APPLICANT" : "CLIENT_SIGNER",
+      action: isEngineerContract ? "ENGINEER_CONTRACT_SIGNED" : "SIGN",
       entityType: "SignatureRequest",
       entityId: sigReq.id,
       entityLabel: sigReq.documentTitle,
-      summary: `Document electronically signed by ${signerFullName} (${sigReq.clientEmail}); stamped PDF stored and emailed to both parties.`,
+      summary: `${isEngineerContract ? "Engineer Employment Contract" : "Document"} electronically signed by ${signerFullName} (${sigReq.clientEmail}); stamped PDF stored and emailed to both parties.`,
       ipAddress: signerIp,
     });
 
@@ -156,6 +256,10 @@ export async function POST(
       signatureRequest: updated,
       pdfUrl: `/api/sign/${token}/pdf`,
       verificationHash: pdfResult.verificationHash,
+      allSigned: allPipelineDocsSigned,
+      nextDocument: nextPipelineDoc,
+      pipelineDocs: pipelineDocsList,
+      isEngineerContract,
     });
   } catch (err) {
     console.error("E-sign submit error:", err);

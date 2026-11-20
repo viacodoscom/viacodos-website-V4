@@ -9,6 +9,7 @@ import {
   ensureMonthlyBillingPlanForPipeline,
   getCycleDueDetails,
   getPaymentTransactionByOrderRef,
+  listClientInvoices,
   listClientPaymentTransactions,
   markPaymentTransactionPaid,
   syncClientBillingPlans,
@@ -34,18 +35,23 @@ export async function GET() {
     listClientPaymentTransactions(session.clientId),
     syncClientBillingPlans(session.clientId),
   ]);
+  const invoices = await listClientInvoices(session.clientId);
 
   const billingPlans = rawPlans.map((plan) => {
     const due = getCycleDueDetails(plan);
+    const activeInv = invoices.find(
+      (i) => i.planId === plan.id && i.cycleNumber === plan.currentCycleNumber
+    );
     return {
       ...plan,
       amountDueNowUsd: due.amountUsd,
       cycleLabel: due.cycleLabel,
       nextPurpose: due.purpose,
+      activeInvoiceNo: activeInv?.invoiceNo ?? null,
     };
   });
 
-  return NextResponse.json({ providers, transactions, billingPlans });
+  return NextResponse.json({ providers, transactions, billingPlans, invoices });
 }
 
 export async function POST(req: NextRequest) {
@@ -161,12 +167,17 @@ export async function POST(req: NextRequest) {
       if (!pipe || pipe.clientId !== session.clientId) {
         return NextResponse.json({ error: "Pipeline engagement not found." }, { status: 404 });
       }
-      const signedContract = await prisma.signatureRequest.findFirst({
-        where: { pipelineRequestId: pipe.id, status: "SIGNED" },
+      const sigs = await prisma.signatureRequest.findMany({
+        where: { pipelineRequestId: pipe.id },
+        select: { status: true },
       });
-      if (!signedContract && !["PAYMENT", "HIRED"].includes(pipe.stage)) {
+      const allSigned = sigs.length >= 3 && sigs.every((s) => s.status === "SIGNED");
+      if (!allSigned && pipe.stage !== "HIRED") {
         return NextResponse.json(
-          { error: "Steps are sequential: complete Step 5 (E-Sign Contract) before pipeline payment." },
+          {
+            error:
+              "Steps are sequential: all 3 agreements (Mutual NDA, Master Service Agreement, and Statement of Work) must be signed before proceeding to payment.",
+          },
           { status: 400 }
         );
       }

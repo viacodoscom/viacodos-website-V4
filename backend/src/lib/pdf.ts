@@ -98,37 +98,97 @@ export async function generateSignedAgreementPdf(input: GenerateSignedPdfInput):
   let page = pdfDoc.addPage([pageWidth, pageHeight]);
   let y = pageHeight - 54;
 
+  // White top letterhead so dark-ink Via Codos logo renders sharply
   page.drawRectangle({
     x: 0,
-    y: pageHeight - 86,
+    y: pageHeight - 97,
     width: pageWidth,
-    height: 86,
-    color: navy,
-  });
-  page.drawText("VIA CODOS (PVT) LTD", {
-    x: marginX,
-    y: pageHeight - 36,
-    size: 10,
-    font: fontBold,
-    color: rgb(0.75, 0.85, 0.98),
-  });
-  page.drawText(sanitizePdfText(input.documentTitle), {
-    x: marginX,
-    y: pageHeight - 58,
-    size: 16,
-    font: fontBold,
+    height: 97,
     color: rgb(1, 1, 1),
   });
-  page.drawText(
-    sanitizePdfText(`Version ${input.documentVersion}  |  Electronic Execution Record`),
-    {
-      x: marginX,
-      y: pageHeight - 74,
-      size: 8.5,
-      font: fontRegular,
-      color: rgb(0.8, 0.87, 0.95),
+  page.drawRectangle({
+    x: 0,
+    y: pageHeight - 97,
+    width: pageWidth,
+    height: 2.5,
+    color: navy,
+  });
+  page.drawRectangle({
+    x: 0,
+    y: pageHeight - 99.5,
+    width: pageWidth,
+    height: 1.5,
+    color: rgb(0.11, 0.31, 0.85),
+  });
+
+  try {
+    const candidates = [
+      path.join(process.cwd(), "assets", "viacodos-pdf-logo.png"),
+      path.join(process.cwd(), "..", "public", "assets", "viacodos-pdf-logo.png"),
+    ];
+    let logoBytes: Buffer | null = null;
+    for (const c of candidates) {
+      try {
+        logoBytes = await fs.readFile(c);
+        break;
+      } catch {
+        // Try next path
+      }
     }
-  );
+    if (logoBytes) {
+      const logoImg = await pdfDoc.embedPng(logoBytes);
+      const dims = logoImg.scaleToFit(160, 48);
+      page.drawImage(logoImg, {
+        x: marginX,
+        y: pageHeight - 60,
+        width: dims.width,
+        height: dims.height,
+      });
+    } else {
+      page.drawText("VIA CODOS (PVT) LTD", {
+        x: marginX,
+        y: pageHeight - 44,
+        size: 15,
+        font: fontBold,
+        color: navy,
+      });
+    }
+  } catch {
+    page.drawText("VIA CODOS (PVT) LTD", {
+      x: marginX,
+      y: pageHeight - 44,
+      size: 15,
+      font: fontBold,
+      color: navy,
+    });
+  }
+
+  page.drawText("PV 00360256 · Galle, Ginthota, Sri Lanka · info@viacodos.com", {
+    x: marginX,
+    y: pageHeight - 80,
+    size: 8,
+    font: fontRegular,
+    color: slate,
+  });
+
+  const cleanTitle = sanitizePdfText(input.documentTitle).slice(0, 42);
+  const titleW = fontBold.widthOfTextAtSize(cleanTitle, 11.5);
+  page.drawText(cleanTitle, {
+    x: Math.max(marginX + 180, pageWidth - marginX - titleW),
+    y: pageHeight - 54,
+    size: 11.5,
+    font: fontBold,
+    color: navy,
+  });
+  const subTxt = sanitizePdfText(`Version ${input.documentVersion}  |  Electronic Execution Record`);
+  const subW = fontRegular.widthOfTextAtSize(subTxt, 8.5);
+  page.drawText(subTxt, {
+    x: Math.max(marginX + 180, pageWidth - marginX - subW),
+    y: pageHeight - 72,
+    size: 8.5,
+    font: fontRegular,
+    color: rgb(0.11, 0.31, 0.85),
+  });
 
   y = pageHeight - 114;
 
