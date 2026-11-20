@@ -115,6 +115,8 @@ jobs:
 
       - name: Verify standalone Express + Azure SQL backend build
         working-directory: backend
+        env:
+          DATABASE_URL: "sqlserver://127.0.0.1:1433;database=ci_check"
         run: |
           npm ci
           npx prisma generate
