@@ -21,7 +21,7 @@
     "express": "^4.21.2",
     "jose": "^6.1.0",
     "multer": "^2.0.0",
-    "nodemailer": "^7.0.6",
+    "nodemailer": "^10.6.0",
     "pdf-lib": "^1.17.1"
   },
   "devDependencies": {
@@ -34,6 +34,10 @@
     "prisma": "^6.16.0",
     "tsx": "^4.19.3",
     "typescript": "^5.8.3"
+  },
+  "overrides": {
+    "deepmerge-ts": "^8.0.2",
+    "effect": "^3.22.5"
   }
 }
 
