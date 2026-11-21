@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getClientSession } from "@/lib/auth";
 import { dispatchEmail } from "@/lib/email";
+import { formatInstantInTimezone, isValidIanaTimezone, localSlotToUtcIso } from "@/lib/timezone";
 
 export async function POST(req: NextRequest) {
   const session = await getClientSession();
@@ -32,12 +33,14 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const safeTz = isValidIanaTimezone(String(timezone || "")) ? String(timezone).trim() : "UTC";
+  const slotIso = localSlotToUtcIso(String(scheduledSlot), safeTz);
   const meetingRoomCode = crypto.randomBytes(4).toString("hex");
   const meeting = await prisma.managementMeeting.create({
     data: {
       pipelineRequestId: pipe.id,
-      scheduledSlot: new Date(scheduledSlot),
-      timezone: String(timezone || "UTC"),
+      scheduledSlot: new Date(slotIso),
+      timezone: safeTz,
       meetingLink: `/meeting/3way-${meetingRoomCode}`,
       attendeesJson: JSON.stringify([
         `${session.name} (Client - ${session.companyName})`,
@@ -60,7 +63,7 @@ export async function POST(req: NextRequest) {
     toEmail: session.email,
     ccEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
     subject: `3-Way Management Meeting Confirmed [${pipe.talent.profileCode}]`,
-    bodyText: `Three-way meeting via Via Codos Management booked for ${scheduledSlot} (${timezone || "UTC"}).\nMeeting Room: ${meeting.meetingLink}\nNotes: ${notes || "None"}`,
+    bodyText: `Three-way meeting via Via Codos Management booked for ${formatInstantInTimezone(slotIso, safeTz)} (${safeTz} · UTC: ${formatInstantInTimezone(slotIso, "UTC")}).\nMeeting Room: ${meeting.meetingLink}\nNotes: ${notes || "None"}`,
     relatedEntity: `ManagementMeeting:${meeting.id}`,
   });
 

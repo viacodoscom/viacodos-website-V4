@@ -4,6 +4,12 @@ import { getAdminSession } from "@/lib/auth";
 import { dispatchEmail } from "@/lib/email";
 import { recordAuditLog } from "@/lib/audit";
 import { listAllEngineerAccounts } from "@/lib/engineer-store";
+import { validateOptionalHttpUrl } from "@/lib/sanitize";
+import {
+  formatInstantInTimezone,
+  isValidIanaTimezone,
+  localSlotToUtcIso,
+} from "@/lib/timezone";
 import {
   createManagementMessage,
   createManagementPortalRoom,
@@ -15,9 +21,11 @@ import {
 
 function normalizeMeetingLink(raw: string | null): string {
   if (!raw) return "/admin?tab=MANAGEMENT";
-  const match = raw.match(/(3way-[a-z0-9-]+|mgmt-[a-z0-9-]+)$/i);
+  const trimmed = raw.trim();
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  const match = trimmed.match(/(3way-[a-z0-9-]+|mgmt-[a-z0-9-]+)$/i);
   if (match) return `/meeting/${match[1]}`;
-  return raw;
+  return trimmed;
 }
 
 async function requireActiveAdmin() {
@@ -97,12 +105,14 @@ export async function GET() {
       if (isEng || e) {
         counterpartyParts.push(`${e?.profileCode || r.profileCode || "Employer"} (${e?.name || "Engineer"})`);
       }
+      const roomUrl = r.externalMeetingUrl || `/meeting/${r.roomCode}`;
       return {
         id: r.id,
         source: isEng ? "ENGINEER_MANAGEMENT_SYNC" : "CLIENT_MANAGEMENT_SYNC",
         targetRole: isEng ? "ENGINEER" : "CLIENT",
         roomCode: r.roomCode,
-        roomUrl: `/meeting/${r.roomCode}`,
+        roomUrl,
+        externalMeetingUrl: r.externalMeetingUrl || null,
         title: r.title,
         clientId: allowedIds[0] || null,
         allowedClientIds: allowedIds,
@@ -116,13 +126,16 @@ export async function GET() {
     }),
     ...pipelineMeetings.map((m) => {
       const roomUrl = normalizeMeetingLink(m.meetingLink);
-      const roomCode = roomUrl.replace(/^\/meeting\//, "");
+      const roomCode = roomUrl.startsWith("http")
+        ? `ext-${m.id.slice(-8)}`
+        : roomUrl.replace(/^\/meeting\//, "");
       return {
         id: m.id,
         source: "THREE_WAY_PIPELINE",
         targetRole: "THREE_WAY",
         roomCode,
         roomUrl,
+        externalMeetingUrl: roomUrl.startsWith("http") ? roomUrl : null,
         title: `3-Way Management Call — ${m.pipelineRequest.talent.profileCode}`,
         clientId: m.pipelineRequest.clientId,
         talentId: m.pipelineRequest.talentId,
@@ -235,11 +248,21 @@ export async function POST(req: NextRequest) {
 
     if (action === "CREATE_MEETING") {
       const title = String(body.title || "Via Codos Management Sync").trim();
-      const scheduledSlot = String(body.scheduledSlot || new Date().toISOString());
-      const timezone = String(body.timezone || "UTC");
+      const rawTimezone = String(body.timezone || "UTC").trim();
+      const timezone = isValidIanaTimezone(rawTimezone) ? rawTimezone : "UTC";
+      const scheduledSlot = localSlotToUtcIso(
+        String(body.scheduledSlot || new Date().toISOString()),
+        timezone
+      );
       if (!title || title.length > 160) {
         return NextResponse.json({ error: "Valid meeting title is required." }, { status: 400 });
       }
+
+      const extCheck = validateOptionalHttpUrl(body.externalMeetingUrl, "Third-party meeting URL");
+      if (!extCheck.valid) {
+        return NextResponse.json({ error: extCheck.error }, { status: 400 });
+      }
+      const externalMeetingUrl = extCheck.normalized || null;
 
       const rawClientIds: string[] = Array.isArray(body.clientIds)
         ? body.clientIds.map((x: unknown) => String(x || "").trim()).filter(Boolean)
@@ -251,6 +274,9 @@ export async function POST(req: NextRequest) {
         uniqueClientIds.length > 0
           ? await prisma.clientUser.findMany({ where: { id: { in: uniqueClientIds } } })
           : [];
+
+      const localFormatted = formatInstantInTimezone(scheduledSlot, timezone);
+      const utcFormatted = formatInstantInTimezone(scheduledSlot, "UTC");
 
       if (targetType === "ENGINEER") {
         const talentId = String(body.talentId || "").trim();
@@ -269,21 +295,24 @@ export async function POST(req: NextRequest) {
           profileCode: eng.profileCode,
           scheduledSlot,
           timezone,
+          externalMeetingUrl,
           createdBy: admin.email,
         });
+
+        const resolvedUrl = room.externalMeetingUrl || `/meeting/${room.roomCode}`;
 
         await Promise.all([
           dispatchEmail({
             toEmail: eng.email,
             subject: `Online Management Meeting Room Ready: ${title}`,
-            bodyText: `${managerName} opened an online meeting room for you in the Employer Portal.\n\nTopic: ${title}\nJoin Link: /meeting/${room.roomCode}\nScheduled Slot: ${scheduledSlot} (${timezone})`,
+            bodyText: `${managerName} scheduled a meeting for you in the Employer Portal.\n\nTopic: ${title}\nJoin Link: ${resolvedUrl}\nScheduled Time (${timezone}): ${localFormatted}\nUTC Time: ${utcFormatted}`,
             relatedEntity: `ManagementPortalRoom:${room.id}`,
           }),
           ...invitedClients.map((client) =>
             dispatchEmail({
               toEmail: client.email,
               subject: `Online Management Meeting Room Ready: ${title}`,
-              bodyText: `${managerName} invited ${client.companyName} to an online meeting room with ${eng.profileCode}.\n\nTopic: ${title}\nJoin Link: /meeting/${room.roomCode}\nScheduled Slot: ${scheduledSlot} (${timezone})`,
+              bodyText: `${managerName} invited ${client.companyName} to a meeting with ${eng.profileCode}.\n\nTopic: ${title}\nJoin Link: ${resolvedUrl}\nScheduled Time (${timezone}): ${localFormatted}\nUTC Time: ${utcFormatted}`,
               relatedEntity: `ManagementPortalRoom:${room.id}`,
             })
           ),
@@ -296,10 +325,10 @@ export async function POST(req: NextRequest) {
           entityType: "ManagementPortalRoom",
           entityId: room.id,
           entityLabel: room.roomCode,
-          summary: `Created Employer Management Online Meeting Room "${title}" for ${eng.profileCode}${invitedClients.length > 0 ? ` + clients: ${invitedClients.map((c) => c.companyName).join(", ")}` : ""}.`,
+          summary: `Created Employer Management ${externalMeetingUrl ? "third-party" : "online"} meeting "${title}" (${timezone}) for ${eng.profileCode}${invitedClients.length > 0 ? ` + clients: ${invitedClients.map((c) => c.companyName).join(", ")}` : ""}.`,
         });
 
-        return NextResponse.json({ room, roomUrl: `/meeting/${room.roomCode}` });
+        return NextResponse.json({ room, roomUrl: resolvedUrl });
       }
 
       if (invitedClients.length === 0) {
@@ -316,15 +345,18 @@ export async function POST(req: NextRequest) {
         allowedClientIds: invitedClients.map((c) => c.id),
         scheduledSlot,
         timezone,
+        externalMeetingUrl,
         createdBy: admin.email,
       });
+
+      const resolvedUrl = room.externalMeetingUrl || `/meeting/${room.roomCode}`;
 
       await Promise.all(
         invitedClients.map((client) =>
           dispatchEmail({
             toEmail: client.email,
             subject: `Online Management Meeting Room Ready: ${title}`,
-            bodyText: `${managerName} opened a private online meeting room for ${client.companyName}.\n\nTopic: ${title}\nJoin Link: /meeting/${room.roomCode}\nScheduled Slot: ${scheduledSlot} (${timezone})\n\nOnly invited client participants and Via Codos Management can join this room.`,
+            bodyText: `${managerName} scheduled a private meeting for ${client.companyName}.\n\nTopic: ${title}\nJoin Link: ${resolvedUrl}\nScheduled Time (${timezone}): ${localFormatted}\nUTC Time: ${utcFormatted}\n\nOnly invited client participants and Via Codos Management can access this session.`,
             relatedEntity: `ManagementPortalRoom:${room.id}`,
           })
         )
@@ -337,10 +369,10 @@ export async function POST(req: NextRequest) {
         entityType: "ManagementPortalRoom",
         entityId: room.id,
         entityLabel: room.roomCode,
-        summary: `Created private Client Management Meeting "${title}" restricted to: ${invitedClients.map((c) => c.companyName).join(", ")}.`,
+        summary: `Created private Client Management ${externalMeetingUrl ? "third-party" : "online"} meeting "${title}" (${timezone}) restricted to: ${invitedClients.map((c) => c.companyName).join(", ")}.`,
       });
 
-      return NextResponse.json({ room, roomUrl: `/meeting/${room.roomCode}` });
+      return NextResponse.json({ room, roomUrl: resolvedUrl });
     }
 
     return NextResponse.json({ error: "Unknown action." }, { status: 400 });

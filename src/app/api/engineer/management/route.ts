@@ -3,6 +3,12 @@ import { prisma } from "@/lib/prisma";
 import { getEngineerSession } from "@/lib/auth";
 import { dispatchEmail } from "@/lib/email";
 import { recordAuditLog } from "@/lib/audit";
+import { validateOptionalHttpUrl } from "@/lib/sanitize";
+import {
+  formatInstantInTimezone,
+  isValidIanaTimezone,
+  localSlotToUtcIso,
+} from "@/lib/timezone";
 import {
   findEngineerAccountById,
   isEngineerAccountUnlocked,
@@ -50,7 +56,8 @@ export async function GET() {
       id: r.id,
       source: "ENGINEER_MANAGEMENT_SYNC",
       roomCode: r.roomCode,
-      roomUrl: `/meeting/${r.roomCode}`,
+      roomUrl: r.externalMeetingUrl || `/meeting/${r.roomCode}`,
+      externalMeetingUrl: r.externalMeetingUrl || null,
       title: r.title,
       profileCode: r.profileCode,
       scheduledSlot: r.scheduledSlot,
@@ -62,8 +69,9 @@ export async function GET() {
       return {
         id: m.id,
         source: "THREE_WAY_PIPELINE",
-        roomCode: roomUrl.replace(/^\/meeting\//, ""),
+        roomCode: roomUrl.startsWith("http") ? `ext-${m.id.slice(-8)}` : roomUrl.replace(/^\/meeting\//, ""),
         roomUrl,
+        externalMeetingUrl: roomUrl.startsWith("http") ? roomUrl : null,
         title: `3-Way Management Call — ${m.pipelineRequest.client.companyName}`,
         profileCode: m.pipelineRequest.talent.profileCode,
         scheduledSlot: m.scheduledSlot.toISOString(),
@@ -129,11 +137,21 @@ export async function POST(req: NextRequest) {
 
     if (action === "CREATE_MEETING") {
       const title = String(body.title || `Management Sync — ${session.profileCode}`).trim();
-      const scheduledSlot = String(body.scheduledSlot || new Date().toISOString());
-      const timezone = String(body.timezone || "UTC");
+      const rawTimezone = String(body.timezone || "UTC").trim();
+      const timezone = isValidIanaTimezone(rawTimezone) ? rawTimezone : "UTC";
+      const scheduledSlot = localSlotToUtcIso(
+        String(body.scheduledSlot || new Date().toISOString()),
+        timezone
+      );
       if (!title || title.length > 160) {
         return NextResponse.json({ error: "Meeting title is required." }, { status: 400 });
       }
+
+      const extCheck = validateOptionalHttpUrl(body.externalMeetingUrl, "Third-party meeting URL");
+      if (!extCheck.valid) {
+        return NextResponse.json({ error: extCheck.error }, { status: 400 });
+      }
+      const externalMeetingUrl = extCheck.normalized || null;
 
       const room = await createManagementPortalRoom({
         title,
@@ -143,13 +161,18 @@ export async function POST(req: NextRequest) {
         profileCode: session.profileCode,
         scheduledSlot,
         timezone,
+        externalMeetingUrl,
         createdBy: session.email,
       });
+
+      const resolvedUrl = room.externalMeetingUrl || `/meeting/${room.roomCode}`;
+      const localFormatted = formatInstantInTimezone(scheduledSlot, timezone);
+      const utcFormatted = formatInstantInTimezone(scheduledSlot, "UTC");
 
       await dispatchEmail({
         toEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
         subject: `Employer Opened Management Meeting Room: ${title}`,
-        bodyText: `${senderName} opened an online meeting room with Via Codos Management.\n\nTopic: ${title}\nJoin Link: /meeting/${room.roomCode}\nScheduled Slot: ${scheduledSlot} (${timezone})`,
+        bodyText: `${senderName} scheduled a meeting${externalMeetingUrl ? " on an external third-party platform" : ""} with Via Codos Management.\n\nTopic: ${title}\nJoin Link: ${resolvedUrl}\nScheduled Time (${timezone}): ${localFormatted}\nUTC Time: ${utcFormatted}`,
         relatedEntity: `ManagementPortalRoom:${room.id}`,
       });
 
@@ -160,10 +183,10 @@ export async function POST(req: NextRequest) {
         entityType: "ManagementPortalRoom",
         entityId: room.id,
         entityLabel: room.roomCode,
-        summary: `Employer ${session.profileCode} created online meeting room "${title}" with Via Codos Management.`,
+        summary: `Employer ${session.profileCode} created ${externalMeetingUrl ? "third-party" : "online"} meeting "${title}" (${timezone}) with Via Codos Management.`,
       });
 
-      return NextResponse.json({ room, roomUrl: `/meeting/${room.roomCode}` });
+      return NextResponse.json({ room, roomUrl: resolvedUrl });
     }
 
     return NextResponse.json({ error: "Unknown action." }, { status: 400 });

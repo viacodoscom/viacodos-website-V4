@@ -21,6 +21,8 @@ import {
   Video,
 } from "lucide-react";
 import { PortalManagementConnectPanel } from "@/components/PortalManagementConnectPanel";
+import { MeetingTimeWithAllTimezones } from "@/components/TimezoneSchedulingTools";
+import { getExternalMeetingPlatformLabel } from "@/lib/timezone";
 import { useE2eePortalChannel } from "@/lib/use-e2ee-chat";
 import type { DecryptedTextResult } from "@/lib/e2ee-client";
 
@@ -696,9 +698,10 @@ export function EngineerPortalDashboard() {
                             </span>
                           )}
                         </div>
-                        <div className="text-xs text-slate-600">
-                          Scheduled Slot: <strong>{new Date(iv.scheduledSlot).toLocaleString()}</strong> ({iv.timezone})
-                        </div>
+                        <MeetingTimeWithAllTimezones
+                          scheduledSlot={iv.scheduledSlot}
+                          timezone={iv.timezone}
+                        />
                       </div>
 
                       <div className="flex flex-wrap gap-2.5">
@@ -905,19 +908,28 @@ export function EngineerPortalDashboard() {
                         {m.status}
                       </span>
                     </div>
-                    <div className="text-xs text-slate-600">
-                      Slot: <strong>{new Date(m.scheduledSlot).toLocaleString()}</strong> ({m.timezone})
-                    </div>
+                    <MeetingTimeWithAllTimezones
+                      scheduledSlot={m.scheduledSlot}
+                      timezone={m.timezone}
+                    />
                     {m.meetingLink && (() => {
+                      const externalLabel = getExternalMeetingPlatformLabel(m.meetingLink);
+                      const isExternal = Boolean(externalLabel);
                       const match = m.meetingLink.match(/(3way-[a-z0-9-]+|mgmt-[a-z0-9-]+)$/i);
-                      const roomHref = match ? `/meeting/${match[1]}` : m.meetingLink;
+                      const roomHref = isExternal
+                        ? m.meetingLink
+                        : match
+                          ? `/meeting/${match[1]}`
+                          : m.meetingLink;
                       return (
                         <a
                           href={roomHref}
+                          target={isExternal ? "_blank" : undefined}
+                          rel={isExternal ? "noopener noreferrer" : undefined}
                           className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
                         >
                           <Video className="h-3.5 w-3.5" />
-                          Join Online Meeting Room →
+                          {isExternal ? `Open ${externalLabel} →` : "Join Online Meeting Room →"}
                         </a>
                       );
                     })()}

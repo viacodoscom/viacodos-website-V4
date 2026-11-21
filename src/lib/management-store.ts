@@ -27,6 +27,7 @@ export interface ManagementPortalRoomRow {
   profileCode: string | null;
   scheduledSlot: string;
   timezone: string;
+  externalMeetingUrl?: string | null;
   status: string;
   createdBy: string;
   createdAt: string;
@@ -102,6 +103,7 @@ async function initManagementTables(): Promise<void> {
       "profileCode" TEXT,
       "scheduledSlot" TEXT NOT NULL,
       "timezone" TEXT NOT NULL DEFAULT 'UTC',
+      "externalMeetingUrl" TEXT,
       "status" TEXT NOT NULL DEFAULT 'SCHEDULED',
       "createdBy" TEXT NOT NULL,
       "createdAt" TEXT NOT NULL
@@ -134,6 +136,11 @@ async function initManagementTables(): Promise<void> {
   if (!roomCols.some((c) => c.name === "allowedClientIdsJson")) {
     await prisma.$executeRawUnsafe(
       `ALTER TABLE "ManagementPortalRoom" ADD COLUMN "allowedClientIdsJson" TEXT`
+    );
+  }
+  if (!roomCols.some((c) => c.name === "externalMeetingUrl")) {
+    await prisma.$executeRawUnsafe(
+      `ALTER TABLE "ManagementPortalRoom" ADD COLUMN "externalMeetingUrl" TEXT`
     );
   }
 }
@@ -272,11 +279,13 @@ export async function createManagementPortalRoom(input: {
   profileCode?: string | null;
   scheduledSlot: string;
   timezone?: string;
+  externalMeetingUrl?: string | null;
   createdBy: string;
 }): Promise<ManagementPortalRoomRow> {
   await ensureManagementSchema();
   const id = crypto.randomUUID();
-  const roomCode = `mgmt-${crypto.randomBytes(4).toString("hex")}`;
+  const externalUrl = input.externalMeetingUrl ? input.externalMeetingUrl.trim() : null;
+  const roomCode = `${externalUrl ? "ext" : "mgmt"}-${crypto.randomBytes(4).toString("hex")}`;
   const now = new Date().toISOString();
   const uniqueClients = Array.from(
     new Set(
@@ -289,7 +298,7 @@ export async function createManagementPortalRoom(input: {
   const allowedJson = uniqueClients.length > 0 ? JSON.stringify(uniqueClients) : null;
 
   await prisma.$executeRaw`
-    INSERT INTO "ManagementPortalRoom" ("id", "roomCode", "title", "targetRole", "clientId", "allowedClientIdsJson", "talentId", "pipelineRequestId", "profileCode", "scheduledSlot", "timezone", "status", "createdBy", "createdAt")
+    INSERT INTO "ManagementPortalRoom" ("id", "roomCode", "title", "targetRole", "clientId", "allowedClientIdsJson", "talentId", "pipelineRequestId", "profileCode", "scheduledSlot", "timezone", "externalMeetingUrl", "status", "createdBy", "createdAt")
     VALUES (
       ${id},
       ${roomCode},
@@ -302,6 +311,7 @@ export async function createManagementPortalRoom(input: {
       ${input.profileCode ?? null},
       ${input.scheduledSlot},
       ${input.timezone || "UTC"},
+      ${externalUrl},
       ${"ACTIVE"},
       ${input.createdBy},
       ${now}
@@ -352,9 +362,11 @@ export async function findManagementPortalRoomByCode(
 
 export function normalizeMeetingLink(raw: string | null): string {
   if (!raw) return "/portal";
-  const match = raw.match(/(3way-[a-z0-9-]+|mgmt-[a-z0-9-]+)$/i);
+  const trimmed = raw.trim();
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  const match = trimmed.match(/(3way-[a-z0-9-]+|mgmt-[a-z0-9-]+)$/i);
   if (match) return `/meeting/${match[1]}`;
-  return raw;
+  return trimmed;
 }
 
 export async function markManagementPortalRoomCompleted(roomCode: string): Promise<void> {

@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getClientSession } from "@/lib/auth";
 import { dispatchEmail } from "@/lib/email";
+import { formatInstantInTimezone, isValidIanaTimezone, localSlotToUtcIso } from "@/lib/timezone";
 
 export async function POST(req: NextRequest) {
   const session = await getClientSession();
@@ -32,13 +33,15 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const safeTz = isValidIanaTimezone(String(timezone || "")) ? String(timezone).trim() : "UTC";
+  const slotIso = localSlotToUtcIso(String(scheduledSlot), safeTz);
   const token = `ai-${crypto.randomBytes(8).toString("hex")}`;
   const interview = await prisma.aiInterviewSession.create({
     data: {
       pipelineRequestId: pipe.id,
       token,
-      scheduledSlot: new Date(scheduledSlot),
-      timezone: String(timezone || "UTC"),
+      scheduledSlot: new Date(slotIso),
+      timezone: safeTz,
       candidateInviteSentAt: new Date(),
       questionsJson: JSON.stringify(questions.map((q: string) => String(q).trim()).filter(Boolean)),
       status: "SCHEDULED",
@@ -66,7 +69,7 @@ export async function POST(req: NextRequest) {
     toEmail: engineerEmail || process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
     ccEmail: [process.env.ADMIN_NOTIFY_EMAIL, session.email].filter(Boolean).join(", "),
     subject: `New Client Interview Scheduled: ${pipe.talent.profileCode} with ${session.companyName}`,
-    bodyText: `${session.companyName} scheduled an AI & Live Interview for ${scheduledSlot} (${timezone || "UTC"}).\nOpen your Employer / Engineer Portal (/engineer) → AI & Live Interviews tab or join directly at:\n/interview/${token}`,
+    bodyText: `${session.companyName} scheduled an AI & Live Interview for ${formatInstantInTimezone(slotIso, safeTz)} (${safeTz} · UTC: ${formatInstantInTimezone(slotIso, "UTC")}).\nOpen your Employer / Engineer Portal (/engineer) → AI & Live Interviews tab or join directly at:\n/interview/${token}`,
     relatedEntity: `AiInterviewSession:${interview.id}`,
   });
 

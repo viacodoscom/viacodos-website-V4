@@ -26,6 +26,11 @@ import {
   Lock,
 } from "lucide-react";
 import { PortalManagementConnectPanel } from "@/components/PortalManagementConnectPanel";
+import {
+  MeetingTimeWithAllTimezones,
+  TimezoneSlotPicker,
+} from "@/components/TimezoneSchedulingTools";
+import { localSlotToUtcIso } from "@/lib/timezone";
 import { useE2eePortalChannel } from "@/lib/use-e2ee-chat";
 import type { DecryptedTextResult } from "@/lib/e2ee-client";
 
@@ -186,18 +191,15 @@ export function ClientPortalDashboard() {
 
   // Modal state for AI Interview Scheduling
   const [interviewModalPipe, setInterviewModalPipe] = useState<PipelineItem | null>(null);
-  const [interviewSlot, setInterviewSlot] = useState(
-    new Date(Date.now() + 86400000).toISOString().slice(0, 16)
-  );
+  const [interviewSlot, setInterviewSlot] = useState("");
   const [interviewTz, setInterviewTz] = useState("UTC");
   const [questions, setQuestions] = useState<string[]>(DEFAULT_AI_QUESTIONS);
   const [newQuestion, setNewQuestion] = useState("");
 
   // Modal state for 3-way Management Meeting
   const [meetingModalPipe, setMeetingModalPipe] = useState<PipelineItem | null>(null);
-  const [meetingSlot, setMeetingSlot] = useState(
-    new Date(Date.now() + 172800000).toISOString().slice(0, 16)
-  );
+  const [meetingSlot, setMeetingSlot] = useState("");
+  const [meetingTz, setMeetingTz] = useState("UTC");
   const [meetingNotes, setMeetingNotes] = useState("");
   const [editingNoteMap, setEditingNoteMap] = useState<Record<string, string>>({});
 
@@ -514,8 +516,8 @@ export function ClientPortalDashboard() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         pipelineRequestId: interviewModalPipe.id,
-        scheduledSlot: interviewSlot,
-        timezone: interviewTz,
+        scheduledSlot: localSlotToUtcIso(interviewSlot, interviewTz),
+        timezone: interviewTz || "UTC",
         questions,
       }),
     });
@@ -539,8 +541,8 @@ export function ClientPortalDashboard() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         pipelineRequestId: meetingModalPipe.id,
-        scheduledSlot: meetingSlot,
-        timezone: "UTC",
+        scheduledSlot: localSlotToUtcIso(meetingSlot, meetingTz),
+        timezone: meetingTz || "UTC",
         notes: meetingNotes,
       }),
     });
@@ -1050,9 +1052,10 @@ export function ClientPortalDashboard() {
                                     </span>
                                   )}
                                 </div>
-                                <div className="text-slate-500">
-                                  Slot: {new Date(latestInterview.scheduledSlot).toLocaleString()}
-                                </div>
+                                <MeetingTimeWithAllTimezones
+                                  scheduledSlot={latestInterview.scheduledSlot}
+                                  timezone={latestInterview.timezone}
+                                />
                                 <div className="flex flex-col gap-1.5 pt-0.5">
                                   <a
                                     href={`/interview/${latestInterview.token}?mode=client`}
@@ -1123,9 +1126,10 @@ export function ClientPortalDashboard() {
                                     </span>
                                   )}
                                 </div>
-                                <div className="text-slate-500">
-                                  Slot: <strong>{new Date(latestMeeting.scheduledSlot).toLocaleString()}</strong>
-                                </div>
+                                <MeetingTimeWithAllTimezones
+                                  scheduledSlot={latestMeeting.scheduledSlot}
+                                  timezone={latestMeeting.timezone}
+                                />
                                 {latestMeeting.meetingLink && (() => {
                                   const match = latestMeeting.meetingLink.match(
                                     /(3way-[a-z0-9-]+|mgmt-[a-z0-9-]+)$/i
@@ -2145,35 +2149,22 @@ export function ClientPortalDashboard() {
 
       {/* Modal: Schedule AI Interview */}
       {interviewModalPipe && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto">
           <form
             onSubmit={handleScheduleInterview}
-            className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl space-y-4"
+            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl space-y-4"
           >
             <h3 className="font-heading text-lg font-bold text-[#0A0F1A]">
               Schedule AI Interview — {interviewModalPipe.talent.profileCode}
             </h3>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold mb-1">Pick Slot</label>
-                <input
-                  required
-                  type="datetime-local"
-                  value={interviewSlot}
-                  onChange={(e) => setInterviewSlot(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Timezone</label>
-                <input
-                  type="text"
-                  value={interviewTz}
-                  onChange={(e) => setInterviewTz(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                />
-              </div>
-            </div>
+            <TimezoneSlotPicker
+              slot={interviewSlot}
+              onSlotChange={setInterviewSlot}
+              timezone={interviewTz}
+              onTimezoneChange={setInterviewTz}
+              slotLabel="Pick Slot"
+              required
+            />
 
             <div className="space-y-2">
               <label className="block text-xs font-semibold">
@@ -2244,10 +2235,10 @@ export function ClientPortalDashboard() {
 
       {/* Modal: Meet via Codos Management */}
       {meetingModalPipe && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto">
           <form
             onSubmit={handleBookMeeting}
-            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl space-y-4"
+            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl space-y-4"
           >
             <h3 className="font-heading text-lg font-bold text-[#0A0F1A]">
               Meet via Codos Management (3-Way Call)
@@ -2256,16 +2247,14 @@ export function ClientPortalDashboard() {
               Schedule a joint session with Client, Via Codos Delivery Management, and Candidate{" "}
               <strong>{meetingModalPipe.talent.profileCode}</strong>.
             </p>
-            <div>
-              <label className="block text-xs font-semibold mb-1">Calendar Date &amp; Time</label>
-              <input
-                required
-                type="datetime-local"
-                value={meetingSlot}
-                onChange={(e) => setMeetingSlot(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-              />
-            </div>
+            <TimezoneSlotPicker
+              slot={meetingSlot}
+              onSlotChange={setMeetingSlot}
+              timezone={meetingTz}
+              onTimezoneChange={setMeetingTz}
+              slotLabel="Calendar Date & Time"
+              required
+            />
             <div>
               <label className="block text-xs font-semibold mb-1">Agenda / Meeting Notes</label>
               <textarea

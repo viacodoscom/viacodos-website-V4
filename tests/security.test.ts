@@ -48,6 +48,12 @@ import {
   wrapAesKeyForPeer,
 } from "../src/lib/e2ee-client";
 import { evaluateInterviewTranscript } from "../src/lib/interview-scoring";
+import {
+  getAllTimezoneConversions,
+  getAllTimezoneOptions,
+  getExternalMeetingPlatformLabel,
+  localSlotToUtcIso,
+} from "../src/lib/timezone";
 
 test("Authentication: scrypt password hashing uses random salt and rejects bad passwords", () => {
   const pw = `Test-${crypto.randomBytes(12).toString("hex")}!`;
@@ -409,5 +415,29 @@ test("Interview Scoring: evaluates answered and unanswered questions determinist
   assert.ok(result.enriched[0].questionScore >= 84);
   assert.equal(result.enriched[1].questionScore, 0);
   assert.ok(result.overallScore > 0 && result.overallScore < 100);
+});
+
+test("Timezone & External Meeting Helpers: converts any IANA timezone accurately and detects third-party platforms", () => {
+  // 2026-11-21 15:30 in Asia/Colombo (+05:30) == 2026-11-21T10:00:00.000Z
+  const colomboIso = localSlotToUtcIso("2026-11-21T15:30", "Asia/Colombo");
+  assert.equal(colomboIso, "2026-11-21T10:00:00.000Z");
+
+  // 2026-11-21 10:00 in America/New_York (EST, -05:00 in Nov) == 2026-11-21T15:00:00.000Z
+  const nyIso = localSlotToUtcIso("2026-11-21T10:00", "America/New_York");
+  assert.equal(nyIso, "2026-11-21T15:00:00.000Z");
+
+  const options = getAllTimezoneOptions(new Date(colomboIso));
+  assert.ok(options.length > 300, "All world IANA timezones must be available");
+  assert.ok(options.some((o) => o.id === "UTC"));
+  assert.ok(options.some((o) => o.id === "Asia/Colombo"));
+
+  const conversions = getAllTimezoneConversions(colomboIso);
+  assert.equal(conversions.length, options.length);
+
+  assert.equal(getExternalMeetingPlatformLabel("https://meet.google.com/abc-defg-hij"), "Google Meet");
+  assert.equal(getExternalMeetingPlatformLabel("https://us06web.zoom.us/j/123456"), "Zoom");
+  assert.equal(getExternalMeetingPlatformLabel("https://teams.microsoft.com/l/meetup-join/1"), "Microsoft Teams");
+  assert.equal(getExternalMeetingPlatformLabel("/meeting/mgmt-1234abcd"), null);
+  assert.equal(validateOptionalHttpUrl("javascript:alert(1)").valid, false);
 });
 
