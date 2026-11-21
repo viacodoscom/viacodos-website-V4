@@ -37,6 +37,17 @@ import {
 } from "../src/lib/sanitize";
 import { createPayHereCheckoutPayload, verifyPayHereNotifySignature } from "../src/lib/payments";
 import { parseAllowedClientIds } from "../src/lib/management-store";
+import {
+  decryptCompactPayloadWithAesKey,
+  decryptTextMessageForDevice,
+  encryptCompactPayloadWithAesKey,
+  encryptTextMessageForRecipients,
+  generateE2eeIdentityKeyPair,
+  generateRoomMediaAesKey,
+  unwrapAesKeyFromPeer,
+  wrapAesKeyForPeer,
+} from "../src/lib/e2ee-client";
+import { evaluateInterviewTranscript } from "../src/lib/interview-scoring";
 
 test("Authentication: scrypt password hashing uses random salt and rejects bad passwords", () => {
   const pw = `Test-${crypto.randomBytes(12).toString("hex")}!`;
@@ -312,5 +323,91 @@ test("Meeting Access Control: parseAllowedClientIds strictly isolates invited cl
     ["cli_1", "cli_2"]
   );
   assert.deepEqual(parseAllowedClientIds({ clientId: "", allowedClientIdsJson: null }), []);
+});
+
+test("End-to-End Encryption (E2EE): ECDH P-256 + AES-256-GCM protects video frames, audio, and text messages", async () => {
+  const manager = await generateE2eeIdentityKeyPair();
+  const client = await generateE2eeIdentityKeyPair();
+  const eavesdropper = await generateE2eeIdentityKeyPair();
+
+  // 1. Live Video / Audio room media key exchange & AES-GCM encryption
+  const roomKey = await generateRoomMediaAesKey();
+  const wrappedForClient = await wrapAesKeyForPeer(
+    roomKey,
+    manager.privateKeyJwk,
+    client.publicKeyJwk,
+    "room:mgmt-demo"
+  );
+  const clientUnwrappedKey = await unwrapAesKeyFromPeer(
+    wrappedForClient,
+    client.privateKeyJwk,
+    manager.publicKeyJwk,
+    "room:mgmt-demo"
+  );
+
+  const sampleVideoFrame = "data:image/webp;base64,UklGRh4AAABXRUJQVlA4";
+  const encryptedFrame = await encryptCompactPayloadWithAesKey(sampleVideoFrame, roomKey);
+  assert.ok(encryptedFrame.startsWith("VCE2EE1:"));
+  assert.ok(!encryptedFrame.includes("UklGRh4"));
+  assert.equal(await decryptCompactPayloadWithAesKey(encryptedFrame, clientUnwrappedKey), sampleVideoFrame);
+
+  // Wrong room key or attacker cannot unwrap or decrypt
+  await assert.rejects(() =>
+    unwrapAesKeyFromPeer(wrappedForClient, eavesdropper.privateKeyJwk, manager.publicKeyJwk, "room:mgmt-demo")
+  );
+
+  // 2. End-to-End Encrypted multi-recipient text messaging
+  const secretMessage = "Confidential sprint API key rotation & SOW update";
+  const encryptedText = await encryptTextMessageForRecipients({
+    plaintext: secretMessage,
+    senderIdentity: manager,
+    recipients: [{ keyId: client.keyId, publicKeyJwk: client.publicKeyJwk }],
+    contextSalt: "mgmt-thread",
+  });
+  assert.ok(encryptedText.startsWith("VCE2EE1:"));
+  assert.ok(!encryptedText.includes("Confidential sprint"));
+
+  const clientDecrypted = await decryptTextMessageForDevice({
+    body: encryptedText,
+    deviceIdentity: client,
+    contextSalt: "mgmt-thread",
+  });
+  assert.equal(clientDecrypted.decrypted, true);
+  assert.equal(clientDecrypted.text, secretMessage);
+
+  const senderDecrypted = await decryptTextMessageForDevice({
+    body: encryptedText,
+    deviceIdentity: manager,
+    contextSalt: "mgmt-thread",
+  });
+  assert.equal(senderDecrypted.decrypted, true);
+  assert.equal(senderDecrypted.text, secretMessage);
+
+  const attackerAttempt = await decryptTextMessageForDevice({
+    body: encryptedText,
+    deviceIdentity: eavesdropper,
+    contextSalt: "mgmt-thread",
+  });
+  assert.equal(attackerAttempt.decrypted, false);
+});
+
+test("Interview Scoring: evaluates answered and unanswered questions deterministically", () => {
+  const result = evaluateInterviewTranscript([
+    {
+      question: "Q1",
+      answer: "We migrated multi-region EKS clusters using Terraform modules and ArgoCD blue-green rollouts across production namespaces, cutting deployment times from two hours to eight minutes with zero downtime.",
+      timestamp: "2026-11-20T00:00:00.000Z",
+    },
+    {
+      question: "Q2",
+      answer: "(No answer provided)",
+      timestamp: "2026-11-20T00:01:00.000Z",
+    },
+  ]);
+
+  assert.equal(result.enriched.length, 2);
+  assert.ok(result.enriched[0].questionScore >= 84);
+  assert.equal(result.enriched[1].questionScore, 0);
+  assert.ok(result.overallScore > 0 && result.overallScore < 100);
 });
 

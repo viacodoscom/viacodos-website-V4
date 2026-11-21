@@ -1,9 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getAdminSession, getClientSession } from "@/lib/auth";
+import { getClientSession, getEngineerSession } from "@/lib/auth";
+import {
+  evaluateInterviewTranscript,
+  type InterviewTranscriptEntry,
+} from "@/lib/interview-scoring";
 import { safeJsonParse } from "@/lib/sanitize";
 import {
+  areInterviewQuestionsStarted,
+  getOrCreateLiveRoom,
   getRoomClientId,
+  getRoomTalentId,
+  markInterviewQuestionsStarted,
   pushLiveAudioChunk,
   pushLiveSignal,
   readLiveSnapshot,
@@ -14,12 +22,14 @@ import {
 } from "@/lib/live-interview";
 
 async function authorizeClientWatcher(clientId: string) {
-  const [adminSession, clientSession] = await Promise.all([
-    getAdminSession(),
-    getClientSession(),
-  ]);
-  if (adminSession) return { ok: true as const };
+  const clientSession = await getClientSession();
   if (clientSession && clientSession.clientId === clientId) return { ok: true as const };
+  return { ok: false as const };
+}
+
+async function authorizeAssignedEngineer(talentId: string) {
+  const engineerSession = await getEngineerSession();
+  if (engineerSession && engineerSession.talentId === talentId) return { ok: true as const };
   return { ok: false as const };
 }
 
@@ -37,7 +47,7 @@ export async function GET(
     where: { token },
     include: {
       pipelineRequest: {
-        select: { clientId: true },
+        select: { clientId: true, talentId: true },
       },
     },
   });
@@ -45,7 +55,7 @@ export async function GET(
   if (!session) {
     return NextResponse.json({ error: "Interview room not found." }, { status: 404 });
   }
-  setRoomClientId(token, session.pipelineRequest.clientId);
+  setRoomClientId(token, session.pipelineRequest.clientId, session.pipelineRequest.talentId);
 
   if (viewer === "client") {
     const auth = await authorizeClientWatcher(session.pipelineRequest.clientId);
@@ -55,17 +65,25 @@ export async function GET(
     const coHost = searchParams.get("coHost") === "1";
     touchClientPresence(token, coHost);
   } else {
+    const auth = await authorizeAssignedEngineer(session.pipelineRequest.talentId);
+    if (!auth.ok) {
+      return NextResponse.json({ error: "Assigned engineer authorization required." }, { status: 401 });
+    }
     touchEngineerPresence(token);
   }
 
   const snapshot = readLiveSnapshot(token, viewer, since, sinceAudio);
+  const allQuestions = safeJsonParse<string[]>(session.questionsJson, []);
+  const questionsStarted =
+    areInterviewQuestionsStarted(token) ||
+    session.status === "IN_PROGRESS" ||
+    session.status === "COMPLETED";
   return NextResponse.json({
     status: session.status,
-    questions: safeJsonParse<string[]>(session.questionsJson, []),
-    transcript: safeJsonParse<Array<{ question: string; answer: string; timestamp: string }>>(
-      session.transcriptJson,
-      []
-    ),
+    questionsStarted,
+    questionCount: viewer === "client" ? allQuestions.length : undefined,
+    questions: viewer === "candidate" && !questionsStarted ? [] : allQuestions,
+    transcript: safeJsonParse<InterviewTranscriptEntry[]>(session.transcriptJson, []),
     aiSummary: session.aiSummary,
     overallScore: session.overallScore,
     recordingUrl: session.recordingUrl,
@@ -83,19 +101,21 @@ export async function POST(
     const role = body.role === "client" ? "client" : "candidate";
     const action = String(body.action || "");
 
-    // Fast path for high-frequency audio chunks once the room's clientId is cached
+    // Fast path for high-frequency audio chunks once the room's clientId/talentId are cached
     if (action === "AUDIO_CHUNK") {
       let clientId = getRoomClientId(token);
-      if (!clientId) {
+      let talentId = getRoomTalentId(token);
+      if (!clientId || !talentId) {
         const s = await prisma.aiInterviewSession.findUnique({
           where: { token },
-          include: { pipelineRequest: { select: { clientId: true } } },
+          include: { pipelineRequest: { select: { clientId: true, talentId: true } } },
         });
         if (!s) {
           return NextResponse.json({ error: "Interview room not found." }, { status: 404 });
         }
         clientId = s.pipelineRequest.clientId;
-        setRoomClientId(token, clientId);
+        talentId = s.pipelineRequest.talentId;
+        setRoomClientId(token, clientId, talentId);
       }
       if (role === "client") {
         const auth = await authorizeClientWatcher(clientId);
@@ -104,6 +124,10 @@ export async function POST(
         }
         touchClientPresence(token);
       } else {
+        const auth = await authorizeAssignedEngineer(talentId);
+        if (!auth.ok) {
+          return NextResponse.json({ error: "Assigned engineer authorization required." }, { status: 403 });
+        }
         touchEngineerPresence(token);
       }
       pushLiveAudioChunk(token, role, String(body.audioDataUrl || ""));
@@ -114,14 +138,14 @@ export async function POST(
       where: { token },
       include: {
         pipelineRequest: {
-          select: { clientId: true },
+          select: { clientId: true, talentId: true },
         },
       },
     });
     if (!session) {
       return NextResponse.json({ error: "Interview room not found." }, { status: 404 });
     }
-    setRoomClientId(token, session.pipelineRequest.clientId);
+    setRoomClientId(token, session.pipelineRequest.clientId, session.pipelineRequest.talentId);
 
     if (role === "client") {
       const auth = await authorizeClientWatcher(session.pipelineRequest.clientId);
@@ -147,6 +171,18 @@ export async function POST(
         return NextResponse.json({ ok: true });
       }
 
+      if (action === "START_QUESTIONS") {
+        markInterviewQuestionsStarted(token);
+        if (session.status === "SCHEDULED") {
+          await prisma.aiInterviewSession.update({
+            where: { id: session.id },
+            data: { status: "IN_PROGRESS" },
+          });
+        }
+        const questions = safeJsonParse<string[]>(session.questionsJson, []);
+        return NextResponse.json({ ok: true, questionsStarted: true, questions });
+      }
+
       if (action === "ASK_LIVE_QUESTION") {
         const question = String(body.question || "").trim();
         if (!question || question.length > 500) {
@@ -162,6 +198,56 @@ export async function POST(
           data: { questionsJson: JSON.stringify(nextQuestions) },
         });
         return NextResponse.json({ ok: true, questions: nextQuestions });
+      }
+
+      if (action === "CLIENT_END_CALL") {
+        const questions = safeJsonParse<string[]>(session.questionsJson, []);
+        const existingTranscript = safeJsonParse<InterviewTranscriptEntry[]>(
+          session.transcriptJson,
+          []
+        );
+        const liveRoom = getOrCreateLiveRoom(token);
+        const nowIso = new Date().toISOString();
+
+        const entries: InterviewTranscriptEntry[] = questions.map((q, idx) => {
+          const saved = existingTranscript[idx];
+          if (saved && saved.answer) {
+            return {
+              question: saved.question || q,
+              answer: saved.answer,
+              timestamp: saved.timestamp || nowIso,
+            };
+          }
+          if (idx === liveRoom.activeQuestionIndex && liveRoom.liveDraftAnswer?.trim()) {
+            return {
+              question: q,
+              answer: liveRoom.liveDraftAnswer.trim(),
+              timestamp: nowIso,
+            };
+          }
+          return {
+            question: q,
+            answer: "(No answer provided)",
+            timestamp: nowIso,
+          };
+        });
+
+        for (let i = questions.length; i < existingTranscript.length; i += 1) {
+          entries.push(existingTranscript[i]);
+        }
+
+        const { enriched, overallScore, aiSummary } = evaluateInterviewTranscript(entries);
+        const updated = await prisma.aiInterviewSession.update({
+          where: { id: session.id },
+          data: {
+            status: "COMPLETED",
+            transcriptJson: JSON.stringify(enriched),
+            aiSummary,
+            overallScore,
+            completedAt: new Date(),
+          },
+        });
+        return NextResponse.json({ ok: true, interview: updated, transcript: enriched });
       }
 
       if (action === "WEBRTC_SIGNAL") {
@@ -181,14 +267,15 @@ export async function POST(
       return NextResponse.json({ ok: true });
     }
 
-    // Candidate actions (scoped by secret interview room token)
+    // Candidate actions (strictly limited to assigned engineer)
+    const engAuth = await authorizeAssignedEngineer(session.pipelineRequest.talentId);
+    if (!engAuth.ok) {
+      return NextResponse.json(
+        { error: "Assigned engineer authorization required." },
+        { status: 403 }
+      );
+    }
     if (action === "ENGINEER_START") {
-      if (session.status === "SCHEDULED") {
-        await prisma.aiInterviewSession.update({
-          where: { id: session.id },
-          data: { status: "IN_PROGRESS" },
-        });
-      }
       touchEngineerPresence(token, {
         activeQuestionIndex: typeof body.activeQuestionIndex === "number" ? body.activeQuestionIndex : 0,
         liveDraftAnswer: typeof body.liveDraftAnswer === "string" ? body.liveDraftAnswer : "",

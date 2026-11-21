@@ -19,6 +19,8 @@ export interface LiveAudioChunk {
 export interface LiveInterviewState {
   token: string;
   clientId?: string;
+  talentId?: string;
+  questionsStarted: boolean;
   engineerJoinedAt: number | null;
   lastEngineerSeen: number;
   lastClientSeen: number;
@@ -52,6 +54,7 @@ export function getOrCreateLiveRoom(token: string): LiveInterviewState {
   if (!room) {
     room = {
       token,
+      questionsStarted: false,
       engineerJoinedAt: null,
       lastEngineerSeen: 0,
       lastClientSeen: 0,
@@ -73,6 +76,7 @@ export function getOrCreateLiveRoom(token: string): LiveInterviewState {
     roomMap.set(token, room);
   }
   // Backfill properties for rooms created before HMR updates in dev mode
+  if (typeof room.questionsStarted !== "boolean") room.questionsStarted = false;
   if (typeof room.clientCoHostActive !== "boolean") room.clientCoHostActive = false;
   if (typeof room.isEngineerVideoActive !== "boolean") room.isEngineerVideoActive = false;
   if (typeof room.isEngineerScreenSharing !== "boolean") room.isEngineerScreenSharing = false;
@@ -94,13 +98,27 @@ export function getOrCreateLiveRoom(token: string): LiveInterviewState {
   return room;
 }
 
-export function setRoomClientId(token: string, clientId: string): void {
+export function setRoomClientId(token: string, clientId: string, talentId?: string): void {
   const room = getOrCreateLiveRoom(token);
   room.clientId = clientId;
+  if (talentId) room.talentId = talentId;
 }
 
 export function getRoomClientId(token: string): string | undefined {
   return getOrCreateLiveRoom(token).clientId;
+}
+
+export function getRoomTalentId(token: string): string | undefined {
+  return getOrCreateLiveRoom(token).talentId;
+}
+
+export function markInterviewQuestionsStarted(token: string): void {
+  const room = getOrCreateLiveRoom(token);
+  room.questionsStarted = true;
+}
+
+export function areInterviewQuestionsStarted(token: string): boolean {
+  return getOrCreateLiveRoom(token).questionsStarted;
 }
 
 export function touchEngineerPresence(

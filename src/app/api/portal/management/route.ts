@@ -75,7 +75,8 @@ export async function POST(req: NextRequest) {
 
     if (action === "SEND_MESSAGE") {
       const messageBody = String(body.body || "").trim();
-      if (!messageBody || messageBody.length > 2000) {
+      const maxLen = messageBody.startsWith("VCE2EE1:") ? 16000 : 2000;
+      if (!messageBody || messageBody.length > maxLen) {
         return NextResponse.json(
           { error: "Message text (1-2000 chars) is required." },
           { status: 400 }
@@ -90,10 +91,14 @@ export async function POST(req: NextRequest) {
         body: messageBody,
       });
 
+      const emailPreview = messageBody.startsWith("VCE2EE1:")
+        ? "[End-to-End Encrypted message — sign in to /admin?tab=MANAGEMENT to decrypt]"
+        : `"${messageBody}"`;
+
       await dispatchEmail({
         toEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
         subject: `Client Portal Message — ${session.companyName}`,
-        bodyText: `${senderName} sent a message to Via Codos Management:\n\n"${messageBody}"\n\nReply from the Via Codos Management Portal (/management).`,
+        bodyText: `${senderName} sent a message to Via Codos Management:\n\n${emailPreview}\n\nReply from the Via Codos Management Portal (/admin?tab=MANAGEMENT).`,
         relatedEntity: `ManagementThread:${session.clientId}`,
       });
 

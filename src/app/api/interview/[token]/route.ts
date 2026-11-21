@@ -2,6 +2,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { getClientSession, getEngineerSession } from "@/lib/auth";
+import { evaluateInterviewTranscript } from "@/lib/interview-scoring";
 import { resolveUploadStorageDir, validateAndScanUploadBuffer } from "@/lib/security";
 
 export async function GET(
@@ -9,6 +11,11 @@ export async function GET(
   { params }: { params: Promise<{ token: string }> }
 ) {
   const { token } = await params;
+  const [clientSession, engineerSession] = await Promise.all([
+    getClientSession(),
+    getEngineerSession(),
+  ]);
+
   const session = await prisma.aiInterviewSession.findUnique({
     where: { token },
     include: {
@@ -16,6 +23,7 @@ export async function GET(
         include: {
           talent: {
             select: {
+              id: true,
               profileCode: true,
               roleTitle: true,
               domainName: true,
@@ -23,6 +31,7 @@ export async function GET(
           },
           client: {
             select: {
+              id: true,
               companyName: true,
             },
           },
@@ -33,6 +42,23 @@ export async function GET(
   if (!session) {
     return NextResponse.json({ error: "Interview room not found." }, { status: 404 });
   }
+  const authorized =
+    (clientSession && clientSession.clientId === session.pipelineRequest.clientId) ||
+    (engineerSession && engineerSession.talentId === session.pipelineRequest.talentId);
+  if (!authorized) {
+    return NextResponse.json(
+      { error: "Restricted to the hiring client and assigned engineer." },
+      { status: 403 }
+    );
+  }
+  const isOwningClient = Boolean(
+    clientSession && clientSession.clientId === session.pipelineRequest.clientId
+  );
+  if (!isOwningClient && session.status === "SCHEDULED") {
+    return NextResponse.json({
+      interview: { ...session, questionsJson: "[]" },
+    });
+  }
   return NextResponse.json({ interview: session });
 }
 
@@ -42,12 +68,45 @@ export async function POST(
 ) {
   try {
     const { token } = await params;
-    const session = await prisma.aiInterviewSession.findUnique({ where: { token } });
+    const [clientSession, engineerSession] = await Promise.all([
+      getClientSession(),
+      getEngineerSession(),
+    ]);
+
+    const session = await prisma.aiInterviewSession.findUnique({
+      where: { token },
+      include: {
+        pipelineRequest: {
+          select: { clientId: true, talentId: true },
+        },
+      },
+    });
     if (!session) {
       return NextResponse.json({ error: "Interview room not found." }, { status: 404 });
     }
 
+    const isOwningClient = Boolean(
+      clientSession && clientSession.clientId === session.pipelineRequest.clientId
+    );
+    const isAssignedEngineer = Boolean(
+      engineerSession && engineerSession.talentId === session.pipelineRequest.talentId
+    );
+    if (!isOwningClient && !isAssignedEngineer) {
+      return NextResponse.json(
+        { error: "Restricted to the hiring client and assigned engineer." },
+        { status: 403 }
+      );
+    }
+
     const formData = await req.formData();
+    const recordingOnly = String(formData.get("recordingOnly") || "") === "1";
+    if (!recordingOnly && !isOwningClient) {
+      return NextResponse.json(
+        { error: "Only the hiring client can end and complete the interview call." },
+        { status: 403 }
+      );
+    }
+
     const transcriptStr = String(formData.get("transcriptJson") || "[]");
     const recordingFile = formData.get("recording") as File | null;
 
@@ -71,64 +130,21 @@ export async function POST(
       recordingUrl = `/api/interview/recording/${fileName}`;
     }
 
+    if (recordingOnly) {
+      const updated = await prisma.aiInterviewSession.update({
+        where: { id: session.id },
+        data: { recordingUrl },
+      });
+      return NextResponse.json({ interview: updated });
+    }
+
     const entries = JSON.parse(transcriptStr) as Array<{
       question: string;
       answer: string;
       timestamp: string;
     }>;
 
-    const isUnanswered = (ans: string) => {
-      const trimmed = (ans || "").trim();
-      if (!trimmed || trimmed.length < 2) return true;
-      return (
-        trimmed === "(No answer provided)" ||
-        trimmed === "(Candidate provided verbal/recorded response)"
-      );
-    };
-
-    const enriched = entries.map((e) => {
-      if (isUnanswered(e.answer)) {
-        return {
-          ...e,
-          questionScore: 0,
-          aiEvaluation: "No answer submitted (0/100 marks for this question).",
-        };
-      }
-      const wordCount = (e.answer || "").trim().split(/\s+/).filter(Boolean).length;
-      const questionScore =
-        wordCount >= 25
-          ? Math.min(98, 84 + Math.round((Math.min(wordCount - 25, 35) / 35) * 14))
-          : wordCount >= 12
-            ? 62 + Math.round(((wordCount - 12) / 12) * 20)
-            : wordCount >= 4
-              ? 35 + Math.round(((wordCount - 4) / 7) * 25)
-              : Math.min(30, wordCount * 8);
-
-      const aiEvaluation =
-        wordCount >= 25
-          ? `Detailed technical articulation (${questionScore}/100).`
-          : wordCount >= 12
-            ? `Clear technical response (${questionScore}/100).`
-            : `Brief response recorded (${questionScore}/100).`;
-      return { ...e, questionScore, aiEvaluation };
-    });
-
-    const answeredCount = enriched.filter((e) => e.questionScore > 0).length;
-    const overallScore =
-      answeredCount === 0
-        ? 0
-        : Math.round(
-            enriched.reduce((acc, e) => acc + e.questionScore, 0) / Math.max(enriched.length, 1)
-          );
-
-    const aiSummary =
-      answeredCount === 0
-        ? `No answers were submitted across ${enriched.length} prompt(s) (Score: 0/100).`
-        : overallScore < 50
-          ? `Partial interview completion: ${answeredCount} of ${enriched.length} prompt(s) answered (Score: ${overallScore}/100). Full recording and Q&A transcript archived for Client Portal review.`
-          : overallScore < 75
-            ? `Interview completed across ${answeredCount} of ${enriched.length} prompt(s) with moderate technical detail (Score: ${overallScore}/100). Transcript archived for Client Portal review.`
-            : `AI Interview completed across ${answeredCount} of ${enriched.length} prompt(s). Candidate demonstrated strong domain alignment (Score: ${overallScore}/100). Full recording and Q&A transcript archived for Client Portal review.`;
+    const { enriched, overallScore, aiSummary } = evaluateInterviewTranscript(entries);
 
     const updated = await prisma.aiInterviewSession.update({
       where: { id: session.id },

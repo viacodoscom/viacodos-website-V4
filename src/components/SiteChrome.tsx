@@ -6,19 +6,47 @@ import { SiteHeader } from "./SiteHeader";
 import { SiteFooter } from "./SiteFooter";
 import { BackToTopButton } from "./ScrollAnimator";
 
-export async function getSiteChromeData() {
-  const [menus, brandSetting, clientSession, adminSession, engineerSession] = await Promise.all([
+const CHROME_CACHE_TTL_MS = 10_000;
+const globalForChrome = globalThis as unknown as {
+  __vcChromeMenuCache?: {
+    expiresAt: number;
+    menus: Awaited<ReturnType<typeof prisma.menuItem.findMany>>;
+    brandJson: string | undefined;
+  };
+};
+
+async function getCachedChromeCms() {
+  const now = Date.now();
+  const cached = globalForChrome.__vcChromeMenuCache;
+  if (cached && cached.expiresAt > now) {
+    return cached;
+  }
+  const [menus, brandSetting] = await Promise.all([
     prisma.menuItem.findMany({
       where: { isVisible: true },
       orderBy: { sortOrder: "asc" },
     }),
     prisma.siteSetting.findUnique({ where: { key: "brand" } }),
+  ]);
+  const entry = {
+    expiresAt: now + CHROME_CACHE_TTL_MS,
+    menus,
+    brandJson: brandSetting?.valueJson,
+  };
+  globalForChrome.__vcChromeMenuCache = entry;
+  return entry;
+}
+
+export async function getSiteChromeData() {
+  const [cms, clientSession, adminSession, engineerSession] = await Promise.all([
+    getCachedChromeCms(),
     getClientSession(),
     getAdminSession(),
     getEngineerSession(),
   ]);
 
-  const brand = safeJsonParse<Record<string, string>>(brandSetting?.valueJson, {});
+  const menus = cms.menus;
+  const brand = safeJsonParse<Record<string, string>>(cms.brandJson, {});
   const loggedInUser = clientSession
     ? { name: clientSession.name, href: "/portal", kind: "client" as const }
     : engineerSession

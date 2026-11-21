@@ -156,18 +156,24 @@ export default async function HomePage() {
                           <img
                             src="/assets/skybeak-logo.png"
                             alt="Skybeak logo"
+                            loading="lazy"
+                            decoding="async"
                             className="h-11 w-auto object-contain"
                           />
                         ) : product.slug === "thumbs-up-apis" ? (
                           <img
                             src="/assets/thumbs-up-api-logo.png"
                             alt="Thumbs Up APIs logo"
+                            loading="lazy"
+                            decoding="async"
                             className="h-11 w-auto object-contain"
                           />
                         ) : product.slug === "call-colleague" ? (
                           <img
                             src="/assets/call-colleague-logo.png"
                             alt="Call Colleague logo"
+                            loading="lazy"
+                            decoding="async"
                             className="h-12 w-auto object-contain"
                           />
                         ) : (

@@ -8,6 +8,7 @@ import {
   markManagementPortalRoomCompleted,
   pushMeetingAudioChunk,
   readMeetingHubSnapshot,
+  relayMeetingWrappedKey,
   touchMeetingParticipant,
 } from "@/lib/management-store";
 
@@ -61,6 +62,7 @@ export async function GET(
     },
     peers: snapshot.peers,
     audioChunks: snapshot.audioChunks,
+    wrappedKeys: snapshot.wrappedKeys,
     chatMessages,
   });
 }
@@ -97,6 +99,41 @@ export async function POST(
       return NextResponse.json({ ok: true });
     }
 
+    if (action === "E2EE_KEY_EXCHANGE") {
+      touchMeetingParticipant(code, auth.sessionKey, auth.role, auth.name, {
+        e2eePublicKey:
+          body.e2eePublicKey && typeof body.e2eePublicKey === "object"
+            ? (body.e2eePublicKey as Record<string, unknown>)
+            : undefined,
+        e2eeKeyId: typeof body.e2eeKeyId === "string" ? body.e2eeKeyId : undefined,
+      });
+
+      if (
+        Array.isArray(body.wrappedKeys) &&
+        body.e2eePublicKey &&
+        typeof body.e2eeKeyId === "string"
+      ) {
+        for (const item of body.wrappedKeys as Array<{
+          targetSessionKey?: string;
+          iv?: string;
+          wk?: string;
+        }>) {
+          if (item?.targetSessionKey && item.iv && item.wk) {
+            relayMeetingWrappedKey(
+              code,
+              auth.sessionKey,
+              body.e2eeKeyId,
+              body.e2eePublicKey as Record<string, unknown>,
+              item.targetSessionKey,
+              item.iv,
+              item.wk
+            );
+          }
+        }
+      }
+      return NextResponse.json({ ok: true });
+    }
+
     if (action === "SYNC_MEDIA") {
       touchMeetingParticipant(code, auth.sessionKey, auth.role, auth.name, {
         isVideoActive:
@@ -105,13 +142,19 @@ export async function POST(
           typeof body.isScreenSharing === "boolean" ? body.isScreenSharing : undefined,
         frameDataUrl: typeof body.frameDataUrl === "string" ? body.frameDataUrl : undefined,
         screenDataUrl: typeof body.screenDataUrl === "string" ? body.screenDataUrl : undefined,
+        e2eePublicKey:
+          body.e2eePublicKey && typeof body.e2eePublicKey === "object"
+            ? (body.e2eePublicKey as Record<string, unknown>)
+            : undefined,
+        e2eeKeyId: typeof body.e2eeKeyId === "string" ? body.e2eeKeyId : undefined,
       });
       return NextResponse.json({ ok: true });
     }
 
     if (action === "SEND_CHAT") {
       const text = String(body.body || "").trim();
-      if (!text || text.length > 2000) {
+      const maxLen = text.startsWith("VCE2EE1:") ? 8000 : 2000;
+      if (!text || text.length > maxLen) {
         return NextResponse.json(
           { error: "Message text (1-2000 characters) is required." },
           { status: 400 }

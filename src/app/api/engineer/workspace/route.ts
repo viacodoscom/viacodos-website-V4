@@ -77,19 +77,23 @@ export async function GET() {
       stage: e.stage,
       requestNotes: e.requestNotes,
       client: e.client,
-      interviews: e.interviews.map((iv) => ({
-        id: iv.id,
-        token: iv.token,
-        scheduledSlot: iv.scheduledSlot,
-        timezone: iv.timezone,
-        status: iv.status,
-        questions: safeJsonParse<string[]>(iv.questionsJson, []),
-        transcript: safeJsonParse<
-          Array<{ question: string; answer: string; timestamp: string; aiEvaluation?: string }>
-        >(iv.transcriptJson, []),
-        aiSummary: iv.aiSummary,
-        overallScore: iv.overallScore,
-      })),
+      interviews: e.interviews.map((iv) => {
+        const parsedQuestions = safeJsonParse<string[]>(iv.questionsJson, []);
+        return {
+          id: iv.id,
+          token: iv.token,
+          scheduledSlot: iv.scheduledSlot,
+          timezone: iv.timezone,
+          status: iv.status,
+          // Hide interview questions and count from the portal until the interview is completed
+          questions: iv.status === "COMPLETED" ? parsedQuestions : [],
+          transcript: safeJsonParse<
+            Array<{ question: string; answer: string; timestamp: string; aiEvaluation?: string }>
+          >(iv.transcriptJson, []),
+          aiSummary: iv.aiSummary,
+          overallScore: iv.overallScore,
+        };
+      }),
       meetings: e.meetings,
       updatedAt: e.updatedAt,
     })),

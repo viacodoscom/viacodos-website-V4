@@ -24,7 +24,8 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const pipelineRequestId = String(body.pipelineRequestId || "").trim();
     const messageBody = String(body.body || "").trim();
-    if (!pipelineRequestId || !messageBody || messageBody.length > 2000) {
+    const maxLen = messageBody.startsWith("VCE2EE1:") ? 16000 : 2000;
+    if (!pipelineRequestId || !messageBody || messageBody.length > maxLen) {
       return NextResponse.json(
         { error: "Valid engagement ID and message (1–2000 chars) are required." },
         { status: 400 }

@@ -11,20 +11,44 @@ interface RevealProps {
   className?: string;
 }
 
+type RevealCallback = () => void;
+const revealCallbacks = new WeakMap<Element, RevealCallback>();
+let sharedRevealObserver: IntersectionObserver | null = null;
+
+function getSharedRevealObserver(): IntersectionObserver | null {
+  if (typeof window === "undefined" || !("IntersectionObserver" in window)) return null;
+  if (!sharedRevealObserver) {
+    sharedRevealObserver = new IntersectionObserver(
+      (entries, obs) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            const cb = revealCallbacks.get(entry.target);
+            if (cb) {
+              cb();
+              revealCallbacks.delete(entry.target);
+            }
+            obs.unobserve(entry.target);
+          }
+        }
+      },
+      { threshold: 0.04, rootMargin: "40px 0px -10px 0px" }
+    );
+  }
+  return sharedRevealObserver;
+}
+
 /**
- * Bidirectional IntersectionObserver scroll-reveal wrapper.
- * Animates smoothly when scrolling DOWN into view and also re-animates cleanly when scrolling UP!
+ * Shared single-observer scroll-reveal wrapper for smooth GPU-light section reveals.
  */
 export function Reveal({
   children,
   delay = 0,
   direction = "up",
-  duration = 620,
+  duration = 420,
   className = "",
 }: RevealProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
-  const [exitSide, setExitSide] = useState<"above" | "below">("below");
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -36,38 +60,31 @@ export function Reveal({
     const el = ref.current;
     if (!el) return;
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            setVisible(true);
-          } else {
-            // Track whether element exited above (will re-enter on scroll UP) or below (scroll DOWN)
-            setExitSide(entry.boundingClientRect.top < 0 ? "above" : "below");
-            setVisible(false);
-          }
-        }
-      },
-      { threshold: 0.05, rootMargin: "0px 0px -12px 0px" }
-    );
+    const obs = getSharedRevealObserver();
+    if (!obs) {
+      setVisible(true);
+      return;
+    }
 
-    observer.observe(el);
-    return () => observer.disconnect();
+    revealCallbacks.set(el, () => setVisible(true));
+    obs.observe(el);
+    return () => {
+      revealCallbacks.delete(el);
+      obs.unobserve(el);
+    };
   }, []);
 
   let hiddenTransform = "none";
   if (direction === "up") {
-    hiddenTransform =
-      exitSide === "above" ? "translate3d(0, -24px, 0)" : "translate3d(0, 24px, 0)";
+    hiddenTransform = "translate3d(0, 16px, 0)";
   } else if (direction === "down") {
-    hiddenTransform =
-      exitSide === "above" ? "translate3d(0, -24px, 0)" : "translate3d(0, 24px, 0)";
+    hiddenTransform = "translate3d(0, -16px, 0)";
   } else if (direction === "left") {
-    hiddenTransform = "translate3d(28px, 0, 0)";
+    hiddenTransform = "translate3d(20px, 0, 0)";
   } else if (direction === "right") {
-    hiddenTransform = "translate3d(-28px, 0, 0)";
+    hiddenTransform = "translate3d(-20px, 0, 0)";
   } else if (direction === "scale") {
-    hiddenTransform = "scale(0.95)";
+    hiddenTransform = "scale(0.97)";
   }
 
   return (
@@ -79,9 +96,8 @@ export function Reveal({
         transform: visible ? "translate3d(0, 0, 0) scale(1)" : hiddenTransform,
         transitionProperty: "opacity, transform",
         transitionDuration: `${duration}ms`,
-        transitionDelay: visible ? `${delay}ms` : "0ms",
+        transitionDelay: visible ? `${Math.min(delay, 180)}ms` : "0ms",
         transitionTimingFunction: "cubic-bezier(0.22, 1, 0.36, 1)",
-        willChange: "opacity, transform",
       }}
     >
       {children}

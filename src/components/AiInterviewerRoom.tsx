@@ -40,6 +40,8 @@ interface InterviewRoomProps {
   roleTitle: string;
   companyName: string;
   questions: string[];
+  initialQuestionCount?: number;
+  initialQuestionsStarted?: boolean;
   existingStatus: string;
   existingSummary?: string | null;
   existingScore?: number | null;
@@ -157,6 +159,8 @@ export function AiInterviewerRoom({
   roleTitle,
   companyName,
   questions: initialQuestions,
+  initialQuestionCount,
+  initialQuestionsStarted = false,
   existingStatus,
   existingSummary,
   existingScore,
@@ -164,8 +168,15 @@ export function AiInterviewerRoom({
   existingTranscript = [],
   viewerRole = "candidate",
 }: InterviewRoomProps) {
+  const initialStartedQ =
+    initialQuestionsStarted || existingStatus === "IN_PROGRESS" || existingStatus === "COMPLETED";
   const [status, setStatus] = useState(existingStatus);
   const [questions, setQuestions] = useState<string[]>(initialQuestions);
+  const [questionCount, setQuestionCount] = useState<number>(
+    initialQuestionCount ?? initialQuestions.length
+  );
+  const [questionsStarted, setQuestionsStarted] = useState<boolean>(initialStartedQ);
+  const [startingQuestions, setStartingQuestions] = useState(false);
   const [started, setStarted] = useState(existingStatus === "IN_PROGRESS");
   const [currentIdx, setCurrentIdx] = useState(existingTranscript.length);
   const [questionSecondsLeft, setQuestionSecondsLeft] = useState(QUESTION_TIME_LIMIT_SEC);
@@ -211,6 +222,7 @@ export function AiInterviewerRoom({
   // Hiring Client & local media controls
   const [liveQuestionInput, setLiveQuestionInput] = useState("");
   const [sendingQuestion, setSendingQuestion] = useState(false);
+  const [endingCall, setEndingCall] = useState(false);
   const [clientQuestionFeedback, setClientQuestionFeedback] = useState<string | null>(null);
   const [camEnabled, setCamEnabled] = useState(false);
   const [micEnabled, setMicEnabled] = useState(false);
@@ -247,6 +259,8 @@ export function AiInterviewerRoom({
   const autoAdvancedIdxRef = useRef<number | null>(null);
   const handleNextOrFinishRef = useRef<() => Promise<void> | void>(() => {});
   const questionsCountRef = useRef<number>(initialQuestions.length);
+  const prevQuestionsStartedRef = useRef<boolean>(initialStartedQ);
+  const startedRef = useRef<boolean>(existingStatus === "IN_PROGRESS");
   const localScreenSharingRef = useRef<boolean>(false);
   const camEnabledRef = useRef<boolean>(false);
   const speechRecRef = useRef<SpeechRecLike | null>(null);
@@ -264,6 +278,10 @@ export function AiInterviewerRoom({
   useEffect(() => {
     questionsCountRef.current = questions.length;
   }, [questions.length]);
+
+  useEffect(() => {
+    startedRef.current = started;
+  }, [started]);
 
   useEffect(() => {
     localScreenSharingRef.current = isLocalScreenSharing;
@@ -637,9 +655,65 @@ export function AiInterviewerRoom({
 
         if (data.status && data.status !== status) {
           setStatus(data.status);
-          if (data.status === "COMPLETED" && data.aiSummary) {
+          if (data.status === "COMPLETED") {
+            if (Array.isArray(data.transcript)) {
+              setTranscript(data.transcript);
+            }
+            if (typeof window !== "undefined" && "speechSynthesis" in window) {
+              window.speechSynthesis.cancel();
+            }
+            try {
+              speechRecRef.current?.stop();
+            } catch {
+              // Ignore
+            }
+            setDictating(false);
+
+            const stopLiveStreams = () => {
+              localStreamRef.current?.getTracks().forEach((t) => t.stop());
+              localStreamRef.current = null;
+              screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+              screenStreamRef.current = null;
+              pcRef.current?.close();
+              pcRef.current = null;
+              setMediaActive(false);
+              setCamEnabled(false);
+              camEnabledRef.current = false;
+              setMicEnabled(false);
+              setIsLocalScreenSharing(false);
+              localScreenSharingRef.current = false;
+            };
+
+            if (viewerRole === "candidate" && recorderRef.current && recorderRef.current.state !== "inactive") {
+              const rec = recorderRef.current;
+              void new Promise<void>((resolve) => {
+                rec.onstop = () => resolve();
+                rec.stop();
+              }).then(async () => {
+                const recordedChunks = [...chunksRef.current];
+                stopLiveStreams();
+                if (recordedChunks.length > 0 && !data.recordingUrl) {
+                  const blob = new Blob(recordedChunks, { type: "video/webm" });
+                  const fd = new FormData();
+                  fd.append("recordingOnly", "1");
+                  fd.append("recording", blob, `interview-${token}.webm`);
+                  const upRes = await fetch(`/api/interview/${token}`, { method: "POST", body: fd });
+                  if (upRes.ok) {
+                    const upData = await upRes.json();
+                    if (upData.interview?.recordingUrl) {
+                      setCompletedInfo((prev) =>
+                        prev ? { ...prev, recordingUrl: upData.interview.recordingUrl } : prev
+                      );
+                    }
+                  }
+                }
+              });
+            } else {
+              stopLiveStreams();
+            }
+
             setCompletedInfo({
-              summary: data.aiSummary,
+              summary: data.aiSummary || "Interview completed by the hiring client.",
               score: data.overallScore ?? 0,
               recordingUrl: data.recordingUrl ?? null,
             });
@@ -647,11 +721,40 @@ export function AiInterviewerRoom({
           }
         }
 
+        if (typeof data.questionCount === "number") {
+          setQuestionCount(data.questionCount);
+        }
+
+        const wasQuestionsStarted = prevQuestionsStartedRef.current;
+        if (typeof data.questionsStarted === "boolean") {
+          setQuestionsStarted(data.questionsStarted);
+          if (!wasQuestionsStarted && data.questionsStarted) {
+            prevQuestionsStartedRef.current = true;
+            if (
+              viewerRole === "candidate" &&
+              startedRef.current &&
+              Array.isArray(data.questions) &&
+              data.questions[0]
+            ) {
+              setNewQuestionToast(`${companyName} started the timed interview questions.`);
+              setTimeout(() => setNewQuestionToast(null), 6000);
+              speakQuestion(`Question 1: ${data.questions[0]}`);
+            }
+          }
+        }
+
         if (Array.isArray(data.questions)) {
-          if (viewerRole === "candidate" && data.questions.length > questionsCountRef.current) {
+          if (
+            viewerRole === "candidate" &&
+            wasQuestionsStarted &&
+            data.questions.length > questionsCountRef.current
+          ) {
             const addedQ = data.questions[data.questions.length - 1];
             setNewQuestionToast(`Live question added by ${companyName}: "${addedQ}"`);
             setTimeout(() => setNewQuestionToast(null), 6000);
+            if (startedRef.current && currentIdxRef.current >= questionsCountRef.current) {
+              speakQuestion(`Live follow-up question from ${companyName}: ${addedQ}`);
+            }
           }
           setQuestions(data.questions);
         }
@@ -736,6 +839,7 @@ export function AiInterviewerRoom({
     playRelayedWavChunk,
     postLive,
     processSignals,
+    speakQuestion,
     started,
     status,
     token,
@@ -957,7 +1061,7 @@ export function AiInterviewerRoom({
   const startSession = async () => {
     unlockRemoteAudioPlayback();
     setStarted(true);
-    setStatus("IN_PROGRESS");
+    startedRef.current = true;
 
     if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
       let stream: MediaStream | null = null;
@@ -1022,7 +1126,7 @@ export function AiInterviewerRoom({
       await createAndSendOffer();
     }
 
-    if (questions[0]) {
+    if (questionsStarted && questions[0]) {
       speakQuestion(`Question 1: ${questions[0]}`);
     }
   };
@@ -1053,61 +1157,26 @@ export function AiInterviewerRoom({
       return;
     }
 
-    setSubmitting(true);
-    try {
-      try {
-        speechRecRef.current?.stop();
-      } catch {
-        // Ignore
-      }
-      setDictating(false);
-
-      let recordingBlob: Blob | null = null;
-      if (recorderRef.current && recorderRef.current.state !== "inactive") {
-        await new Promise<void>((resolve) => {
-          recorderRef.current!.onstop = () => resolve();
-          recorderRef.current!.stop();
-        });
-        if (chunksRef.current.length > 0) {
-          recordingBlob = new Blob(chunksRef.current, { type: "video/webm" });
-        }
-      }
-      localStreamRef.current?.getTracks().forEach((t) => t.stop());
-      pcRef.current?.close();
-
-      const fd = new FormData();
-      fd.append("transcriptJson", JSON.stringify(updatedTranscript));
-      if (recordingBlob) {
-        fd.append("recording", recordingBlob, `interview-${token}.webm`);
-      }
-
-      const res = await fetch(`/api/interview/${token}`, { method: "POST", body: fd });
-      const data = await res.json();
-      if (res.ok) {
-        if (typeof data.interview?.transcriptJson === "string") {
-          try {
-            setTranscript(JSON.parse(data.interview.transcriptJson));
-          } catch {
-            // Keep existing transcript
-          }
-        }
-        setStatus("COMPLETED");
-        setCompletedInfo({
-          summary: data.interview.aiSummary,
-          score: data.interview.overallScore ?? 0,
-          recordingUrl: data.interview.recordingUrl,
-        });
-      }
-    } finally {
-      setSubmitting(false);
-    }
+    // All scheduled AI prompts completed — keep the live Client & Engineer call open until Client clicks Done
+    const doneIdx = questions.length;
+    setCurrentIdx(doneIdx);
+    setQuestionSecondsLeft(0);
+    await postLive({
+      action: "SYNC_STATE",
+      activeQuestionIndex: doneIdx,
+      liveDraftAnswer: "",
+      completedTranscript: updatedTranscript,
+    });
+    setMediaNotice(
+      "All scheduled AI questions saved. Live video/voice call remains active until the Hiring Client clicks Done."
+    );
   };
 
   handleNextOrFinishRef.current = handleNextOrFinish;
 
-  // 1-minute per-question countdown timer on engineer view; auto-advances when time reaches 0
+  // 1-minute per-question countdown timer on engineer view (only after Client clicks Start Interview)
   useEffect(() => {
-    if (viewerRole !== "candidate" || !started || status === "COMPLETED") {
+    if (viewerRole !== "candidate" || !started || !questionsStarted || status === "COMPLETED") {
       return;
     }
     if (currentIdx >= questions.length) return;
@@ -1131,7 +1200,7 @@ export function AiInterviewerRoom({
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [currentIdx, questions.length, started, status, viewerRole]);
+  }, [currentIdx, questions.length, questionsStarted, started, status, viewerRole]);
 
   // Shared Screen Share Controller for both Hiring Client and Engineer
   const stopLocalScreenShare = useCallback(async () => {
@@ -1201,6 +1270,8 @@ export function AiInterviewerRoom({
       unlockRemoteAudioPlayback();
 
       if (viewerRole === "candidate") {
+        setStarted(true);
+        startedRef.current = true;
         if (localVideoRef.current) {
           localVideoRef.current.srcObject = screenStream;
           void localVideoRef.current.play().catch(() => {});
@@ -1333,6 +1404,8 @@ export function AiInterviewerRoom({
       camEnabledRef.current = true;
       setCamEnabled(true);
       if (viewerRole === "candidate") {
+        setStarted(true);
+        startedRef.current = true;
         setMediaActive(true);
         await postLive({
           action: "SYNC_STATE",
@@ -1421,6 +1494,8 @@ export function AiInterviewerRoom({
 
       setMicEnabled(true);
       if (viewerRole === "candidate") {
+        setStarted(true);
+        startedRef.current = true;
         setMediaActive(true);
       } else {
         await postLive({
@@ -1459,6 +1534,62 @@ export function AiInterviewerRoom({
       }
     } finally {
       setSendingQuestion(false);
+    }
+  };
+
+  // Hiring Client: Reveal timed AI questions to the engineer & start the interview Q&A phase
+  const handleClientStartQuestions = async () => {
+    if (startingQuestions || questionsStarted) return;
+    setStartingQuestions(true);
+    try {
+      const res = await postLive({ action: "START_QUESTIONS" });
+      if (res && res.ok) {
+        setQuestionsStarted(true);
+        prevQuestionsStartedRef.current = true;
+        setStatus("IN_PROGRESS");
+        setMediaNotice(null);
+      } else {
+        setMediaNotice("Unable to start interview questions. Please retry.");
+      }
+    } finally {
+      setStartingQuestions(false);
+    }
+  };
+
+  // Hiring Client: End & complete the live interview call
+  const handleClientEndCall = async () => {
+    if (endingCall) return;
+    setEndingCall(true);
+    try {
+      const res = await postLive({ action: "CLIENT_END_CALL" });
+      if (res && res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.transcript)) {
+          setTranscript(data.transcript);
+        }
+        localStreamRef.current?.getTracks().forEach((t) => t.stop());
+        localStreamRef.current = null;
+        screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+        screenStreamRef.current = null;
+        pcRef.current?.close();
+        pcRef.current = null;
+        setCamEnabled(false);
+        camEnabledRef.current = false;
+        setMicEnabled(false);
+        setIsLocalScreenSharing(false);
+        localScreenSharingRef.current = false;
+
+        setStatus("COMPLETED");
+        setCompletedInfo({
+          summary: data.interview?.aiSummary || "Interview completed and archived.",
+          score: data.interview?.overallScore ?? 0,
+          recordingUrl: data.interview?.recordingUrl ?? null,
+        });
+      } else {
+        setMediaNotice("Unable to complete interview call. Please try again.");
+      }
+    } finally {
+      setEndingCall(false);
     }
   };
 
@@ -1732,6 +1863,26 @@ export function AiInterviewerRoom({
                     </>
                   )}
                 </button>
+                {!questionsStarted && (
+                  <button
+                    type="button"
+                    disabled={startingQuestions}
+                    onClick={() => void handleClientStartQuestions()}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 transition"
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    {startingQuestions ? "Starting..." : "Start Interview"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={endingCall}
+                  onClick={() => void handleClientEndCall()}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50 transition"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  {endingCall ? "Ending Call..." : "Done — End Call"}
+                </button>
               </div>
             </div>
           </div>
@@ -1785,12 +1936,39 @@ export function AiInterviewerRoom({
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
             <div className="flex items-center justify-between text-xs">
               <span className="font-bold uppercase tracking-wider text-[#1D4ED8]">
-                Active Question ({Math.min(liveQuestionIndex + 1, questions.length)} of {questions.length})
+                {!questionsStarted
+                  ? `Pre-Interview Call Active (${questions.length} Queued Question(s))`
+                  : liveQuestionIndex >= questions.length && questions.length > 0
+                    ? `All ${questions.length} AI Questions Answered · Live Call Active`
+                    : `Active Question (${Math.min(liveQuestionIndex + 1, questions.length)} of ${questions.length})`}
               </span>
               <span className="text-slate-500">
-                {isEngineerOnline ? "Live typing & speech synced" : "Awaiting engineer answer"}
+                {!questionsStarted
+                  ? "Engineer cannot see questions yet"
+                  : liveQuestionIndex >= questions.length && questions.length > 0
+                    ? "Click Done — End Call when finished"
+                    : isEngineerOnline
+                      ? "Live typing & speech synced"
+                      : "Awaiting engineer answer"}
               </span>
             </div>
+
+            {!questionsStarted && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-950">
+                <span>
+                  Talk with the engineer using Camera &amp; Mic first. Click <strong>Start Interview</strong> when you are ready for the timed questions to appear on the engineer&apos;s screen.
+                </span>
+                <button
+                  type="button"
+                  disabled={startingQuestions}
+                  onClick={() => void handleClientStartQuestions()}
+                  className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  {startingQuestions ? "Starting..." : "Start Interview"}
+                </button>
+              </div>
+            )}
 
             <div className="rounded-xl bg-[#0A192F] p-4 text-white text-sm font-semibold leading-snug">
               {activeQuestionText}
@@ -2013,7 +2191,7 @@ export function AiInterviewerRoom({
                     : "Hiring Client watching live"}
                 </span>
               )}
-              {started && (
+              {status !== "COMPLETED" && (
                 <>
                   <button
                     type="button"
@@ -2100,20 +2278,13 @@ export function AiInterviewerRoom({
         {!started ? (
           <div className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm space-y-5">
             <h2 className="font-heading text-2xl font-bold text-[#0A0F1A]">
-              Ready for Your AI &amp; Live Client Interview?
+              Join Your Live Client &amp; AI Interview Room
             </h2>
             <p className="text-sm text-slate-600 leading-relaxed">
-              The hiring client has prepared <strong>{questions.length}</strong> question(s) and can observe live or ask follow-up questions in real time. Your video/audio and Q&amp;A transcript will be securely shared with the client.
+              Click below to join with Camera and Microphone so you can speak directly with <strong>{companyName}</strong>. Your video/audio and Q&amp;A transcript will be securely shared with the client, and interview questions will appear only after the hiring client clicks <strong>Start Interview</strong>.
             </p>
-            <div className="rounded-xl bg-[#F8FAFC] border border-slate-200 p-4 space-y-2">
-              <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Initial Interview Topics
-              </div>
-              <ul className="space-y-1.5 text-xs text-slate-700 list-disc list-inside">
-                {questions.map((q, i) => (
-                  <li key={i}>{q}</li>
-                ))}
-              </ul>
+            <div className="rounded-xl bg-[#F8FAFC] border border-slate-200 p-4 text-xs text-slate-600">
+              <strong>Confidential Prompts:</strong> Prepared and follow-up questions remain hidden until the hiring client starts the Q&amp;A phase inside the live room.
             </div>
             <button
               type="button"
@@ -2121,15 +2292,76 @@ export function AiInterviewerRoom({
               className="inline-flex items-center gap-2 rounded-full bg-[#0A192F] px-6 py-3 text-sm font-bold text-white hover:bg-[#1E3A8A]"
             >
               <Play className="h-4 w-4" />
-              Start Live Interview Session
+              Join Live Call (Camera &amp; Mic)
             </button>
+          </div>
+        ) : !questionsStarted ? (
+          <div className="rounded-2xl border border-sky-200 bg-white p-7 shadow-sm space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-100 px-3 py-1 text-xs font-bold text-[#1D4ED8]">
+                <Radio className="h-3.5 w-3.5 animate-pulse" />
+                Live Camera &amp; Mic Call Connected
+              </span>
+              <span className="text-xs text-slate-500">
+                Waiting for client to start Q&amp;A
+              </span>
+            </div>
+
+            <div className="rounded-xl bg-[#0A192F] p-5 text-white space-y-1.5">
+              <h3 className="font-heading text-lg font-bold">
+                Communicate Live with {companyName}
+              </h3>
+              <p className="text-xs text-slate-200 leading-relaxed">
+                Your microphone and camera are ready — you can speak directly with the hiring client now using the camera, voice, and screen-share controls on the left. Timed AI interview questions will appear here as soon as the client clicks <strong>Start Interview</strong>.
+              </p>
+            </div>
+          </div>
+        ) : currentIdx >= questions.length ? (
+          <div className="rounded-2xl border border-emerald-200 bg-white p-7 shadow-sm space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
+                <Radio className="h-3.5 w-3.5 animate-pulse" />
+                Live Client &amp; Engineer Call Active
+              </span>
+              <span className="text-xs text-slate-500">
+                {transcript.length} question(s) answered
+              </span>
+            </div>
+
+            <div className="rounded-xl bg-[#0A192F] p-5 text-white space-y-1.5">
+              <h3 className="font-heading text-lg font-bold">
+                All Initial AI Questions Completed
+              </h3>
+              <p className="text-xs text-slate-200 leading-relaxed">
+                Your Q&amp;A responses are saved. Keep your camera, voice, or screen share active to continue speaking with <strong>{companyName}</strong> — only the Hiring Client can end this call by clicking <strong>Done — End Call</strong>. Any live follow-up question sent by the client will appear here automatically.
+              </p>
+            </div>
+
+            {transcript.length > 0 && (
+              <div className="space-y-2.5 max-h-[320px] overflow-y-auto pr-1">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Saved Responses ({transcript.length})
+                </div>
+                {transcript.map((item, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3 text-xs space-y-1"
+                  >
+                    <div className="font-bold text-[#0A192F]">
+                      Q{idx + 1}: {item.question}
+                    </div>
+                    <div className="text-slate-700">{item.answer}</div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         ) : (
           <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-[#1D4ED8]">
               <div className="flex items-center gap-2.5">
                 <span>
-                  Question {currentIdx + 1} of {questions.length}
+                  Question {currentIdx + 1}
                 </span>
                 <span
                   className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold tabular-nums transition ${

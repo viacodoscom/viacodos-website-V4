@@ -52,11 +52,21 @@ export async function POST(req: NextRequest) {
     });
   }
 
+  let engineerEmail: string | null = null;
+  try {
+    const accRows = await prisma.$queryRaw<Array<{ email: string }>>`
+      SELECT "email" FROM "EngineerAccount" WHERE "talentId" = ${pipe.talentId} LIMIT 1
+    `;
+    engineerEmail = accRows[0]?.email ?? null;
+  } catch {
+    // Ignore if EngineerAccount table uninitialized
+  }
+
   await dispatchEmail({
-    toEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
-    ccEmail: session.email,
-    subject: `AI Interview Scheduled for ${pipe.talent.profileCode} (${session.companyName})`,
-    bodyText: `AI Interview scheduled for ${scheduledSlot} (${timezone || "UTC"}).\nCandidate Room Link: /interview/${token}\nCustomized Questions: ${questions.length}`,
+    toEmail: engineerEmail || process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
+    ccEmail: [process.env.ADMIN_NOTIFY_EMAIL, session.email].filter(Boolean).join(", "),
+    subject: `New Client Interview Scheduled: ${pipe.talent.profileCode} with ${session.companyName}`,
+    bodyText: `${session.companyName} scheduled an AI & Live Interview for ${scheduledSlot} (${timezone || "UTC"}).\nOpen your Employer / Engineer Portal (/engineer) → AI & Live Interviews tab or join directly at:\n/interview/${token}`,
     relatedEntity: `AiInterviewSession:${interview.id}`,
   });
 

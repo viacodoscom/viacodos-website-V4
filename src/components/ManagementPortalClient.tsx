@@ -9,6 +9,7 @@ import {
   Building2,
   Calendar,
   ExternalLink,
+  Lock,
   MessageSquare,
   Plus,
   Send,
@@ -16,6 +17,8 @@ import {
   Users,
   Video,
 } from "lucide-react";
+import { useE2eePortalChannel } from "@/lib/use-e2ee-chat";
+import type { DecryptedTextResult } from "@/lib/e2ee-client";
 
 interface ClientOrgItem {
   id: string;
@@ -63,7 +66,9 @@ interface UnifiedMeetingItem {
 
 export function ManagementPortalClient({ embedded = false }: { embedded?: boolean }) {
   const router = useRouter();
+  const e2ee = useE2eePortalChannel("manager");
   const [loading, setLoading] = useState(true);
+  const [decryptedMap, setDecryptedMap] = useState<Record<string, DecryptedTextResult>>({});
   const [viewer, setViewer] = useState<{
     role: "manager";
     name: string;
@@ -92,6 +97,7 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
   const [notice, setNotice] = useState<string | null>(null);
 
   const loadWorkspace = useCallback(async () => {
+    if (typeof document !== "undefined" && document.hidden) return;
     try {
       const res = await fetch("/api/management", { cache: "no-store" });
       if (res.status === 401) {
@@ -121,7 +127,7 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
 
   useEffect(() => {
     void loadWorkspace();
-    const timer = setInterval(() => void loadWorkspace(), 3500);
+    const timer = setInterval(() => void loadWorkspace(), 5000);
     return () => clearInterval(timer);
   }, [loadWorkspace]);
 
@@ -132,6 +138,45 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
     targetType === "CLIENT"
       ? clientMessages.filter((m) => m.clientId === selectedClientId)
       : engineerMessages.filter((m) => m.talentId === selectedTalentId);
+
+  const activeTargetAccountKey =
+    targetType === "CLIENT"
+      ? selectedClientId
+        ? `client:${selectedClientId}`
+        : ""
+      : selectedTalentId
+      ? `engineer:${selectedTalentId}`
+      : "";
+  const e2eePeerReady = activeTargetAccountKey
+    ? e2ee.getRecipientsForTarget(activeTargetAccountKey).length > 0
+    : false;
+
+  const { decryptMessages: decryptMgmtMessages } = e2ee;
+
+  useEffect(() => {
+    let cancelled = false;
+    const list =
+      targetType === "CLIENT"
+        ? clientMessages.filter((m) => m.clientId === selectedClientId)
+        : engineerMessages.filter((m) => m.talentId === selectedTalentId);
+    if (list.length === 0) {
+      setDecryptedMap({});
+      return;
+    }
+    void decryptMgmtMessages(list, "mgmt-thread").then((map) => {
+      if (!cancelled) setDecryptedMap(map);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    clientMessages,
+    decryptMgmtMessages,
+    engineerMessages,
+    selectedClientId,
+    selectedTalentId,
+    targetType,
+  ]);
 
   const selectedClient = clients.find((c) => c.id === selectedClientId);
   const selectedEngineer = engineers.find((e) => e.talentId === selectedTalentId);
@@ -148,6 +193,9 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
     if (!text || !activeTargetReady) return;
     setSendingMsg(true);
     try {
+      const { body: payloadBody } = activeTargetAccountKey
+        ? await e2ee.encryptOutgoing(text, activeTargetAccountKey, "mgmt-thread")
+        : { body: text };
       const res = await fetch("/api/management", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -156,7 +204,7 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
           targetType,
           clientId: targetType === "CLIENT" ? selectedClientId : undefined,
           talentId: targetType === "ENGINEER" ? selectedTalentId : undefined,
-          body: text,
+          body: payloadBody,
         }),
       });
       if (res.ok) {
@@ -216,7 +264,7 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
       if (res.ok && data.roomUrl) {
         setNewMeetingTitle("");
         if (instantJoin) {
-          router.push(data.roomUrl);
+          window.location.assign(data.roomUrl);
           return;
         }
         setNotice(
@@ -352,7 +400,7 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left: Direct Text Messaging with Selected Client or Employer */}
         <div className="lg:col-span-6 rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden flex flex-col min-h-[540px]">
-          <div className="bg-[#0A192F] text-white px-5 py-4 flex items-center justify-between">
+          <div className="bg-[#0A192F] text-white px-5 py-4 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <MessageSquare className="h-4 w-4 text-sky-300" />
               <div>
@@ -362,10 +410,22 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
                     : `Employer Text Thread — ${activeCounterpartyName}`}
                 </div>
                 <div className="text-[11px] text-slate-300">
-                  Real-time text messages synced directly with their portal
+                  {e2eePeerReady
+                    ? `E2EE Verified (ECDH P-256 + AES-256-GCM · Key ${e2ee.safetyCode})`
+                    : `Manager Key ${e2ee.safetyCode} · Waiting for peer portal visit for E2EE`}
                 </div>
               </div>
             </div>
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                e2eePeerReady
+                  ? "bg-emerald-500/20 text-emerald-300"
+                  : "bg-amber-500/20 text-amber-200"
+              }`}
+            >
+              <Lock className="h-3 w-3" />
+              {e2eePeerReady ? "E2EE Active" : "TLS Ready"}
+            </span>
           </div>
 
           <div className="p-3 bg-[#F8FAFC] border-b border-slate-200 flex flex-wrap gap-2 max-h-28 overflow-y-auto">
@@ -422,6 +482,7 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
             ) : (
               visibleMessages.map((m) => {
                 const isSelf = m.senderRole === "manager";
+                const dec = decryptedMap[m.id];
                 return (
                   <div
                     key={m.id}
@@ -431,10 +492,15 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
                         : "mr-auto bg-white border border-slate-200 text-[#0A0F1A]"
                     }`}
                   >
-                    <div className="text-[10px] opacity-75 font-semibold mb-0.5">
-                      {m.senderName} · {new Date(m.createdAt).toLocaleTimeString()}
+                    <div className="text-[10px] opacity-75 font-semibold mb-0.5 flex items-center justify-between gap-2">
+                      <span>
+                        {m.senderName} · {new Date(m.createdAt).toLocaleTimeString()}
+                      </span>
+                      {dec?.isEncrypted && <Lock className="h-2.5 w-2.5 shrink-0 opacity-80" />}
                     </div>
-                    <div className="whitespace-pre-wrap leading-relaxed">{m.body}</div>
+                    <div className="whitespace-pre-wrap leading-relaxed">
+                      {dec ? dec.text : m.body}
+                    </div>
                   </div>
                 );
               })
@@ -628,13 +694,13 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
                       </div>
                     </div>
 
-                    <Link
+                    <a
                       href={m.roomUrl}
                       className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
                     >
                       Join Meeting Room
                       <ExternalLink className="h-3.5 w-3.5" />
-                    </Link>
+                    </a>
                   </div>
                 ))}
               </div>

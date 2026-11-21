@@ -62,25 +62,66 @@ export function ParallaxLogoHero({
   ],
 }: HeroProps) {
   const stageRef = useRef<HTMLDivElement>(null);
-  const [tilt, setTilt] = useState({ rx: 0, ry: 0, tx: 0, ty: 0 });
-  const [scrollOffset, setScrollOffset] = useState(0);
+  const ringOuterRef = useRef<HTMLDivElement>(null);
+  const ringMidRef = useRef<HTMLDivElement>(null);
+  const ringInnerRef = useRef<HTMLDivElement>(null);
+  const heroBodyRef = useRef<HTMLDivElement>(null);
+  const pin1Ref = useRef<HTMLAnchorElement>(null);
+  const pin2Ref = useRef<HTMLAnchorElement>(null);
+  const pin3Ref = useRef<HTMLAnchorElement>(null);
+  const logo3dRef = useRef<HTMLDivElement>(null);
+  const tiltRef = useRef({ rx: 0, ry: 0, tx: 0, ty: 0 });
+  const scrollRef = useRef(0);
+  const animRafRef = useRef<number>(0);
+
   const [activePillar, setActivePillar] = useState(0);
   const [isPillarPaused, setIsPillarPaused] = useState(false);
 
+  const scheduleTransformUpdate = useRef(() => {
+    cancelAnimationFrame(animRafRef.current);
+    animRafRef.current = requestAnimationFrame(() => {
+      const sy = scrollRef.current;
+      const { rx, ry, tx, ty } = tiltRef.current;
+
+      if (ringOuterRef.current) {
+        ringOuterRef.current.style.transform = `translate3d(0, ${sy * 0.14}px, 0) scale(${1 + sy * 0.0003})`;
+      }
+      if (ringMidRef.current) {
+        ringMidRef.current.style.transform = `translate3d(0, ${sy * 0.09}px, 0) scale(${1 + sy * 0.0002})`;
+      }
+      if (ringInnerRef.current) {
+        ringInnerRef.current.style.transform = `translate3d(0, ${sy * 0.05}px, 0)`;
+      }
+      if (heroBodyRef.current) {
+        heroBodyRef.current.style.opacity = sy > 0 ? String(Math.max(0.25, 1 - sy / 650)) : "1";
+        heroBodyRef.current.style.transform = sy > 0 ? `translate3d(0, ${sy * -0.05}px, 0)` : "translate3d(0, 0, 0)";
+      }
+      if (pin1Ref.current) {
+        pin1Ref.current.style.transform = `translate3d(${tx * -0.45 - sy * 0.05}px, ${ty * -0.45 - sy * 0.08}px, 30px)`;
+      }
+      if (pin2Ref.current) {
+        pin2Ref.current.style.transform = `translate3d(${tx * 0.5 + sy * 0.05}px, ${ty * -0.4 - sy * 0.08}px, 30px)`;
+      }
+      if (pin3Ref.current) {
+        pin3Ref.current.style.transform = `translate3d(${tx * 0.55 + sy * 0.04}px, ${ty * 0.45 + sy * 0.06}px, 30px)`;
+      }
+      if (logo3dRef.current) {
+        logo3dRef.current.style.transform = `rotateX(${rx + sy * 0.03}deg) rotateY(${ry - sy * 0.02}deg) translate3d(0, ${-sy * 0.12}px, 0) scale(${Math.max(0.92, 1 - sy * 0.00018)})`;
+      }
+    });
+  }).current;
+
   useEffect(() => {
-    let raf = 0;
     const onScroll = () => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => {
-        setScrollOffset(Math.min(window.scrollY, 600));
-      });
+      scrollRef.current = Math.min(window.scrollY, 600);
+      scheduleTransformUpdate();
     };
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => {
-      cancelAnimationFrame(raf);
+      cancelAnimationFrame(animRafRef.current);
       window.removeEventListener("scroll", onScroll);
     };
-  }, []);
+  }, [scheduleTransformUpdate]);
 
   useEffect(() => {
     if (isPillarPaused || typeof window === "undefined") return;
@@ -97,16 +138,18 @@ export function ParallaxLogoHero({
     const rect = e.currentTarget.getBoundingClientRect();
     const nx = (e.clientX - rect.left) / rect.width - 0.5;
     const ny = (e.clientY - rect.top) / rect.height - 0.5;
-    setTilt({
+    tiltRef.current = {
       rx: -ny * 18,
       ry: nx * 22,
       tx: nx * 16,
       ty: ny * 12,
-    });
+    };
+    scheduleTransformUpdate();
   };
 
   const handleMouseLeave = () => {
-    setTilt({ rx: 0, ry: 0, tx: 0, ty: 0 });
+    tiltRef.current = { rx: 0, ry: 0, tx: 0, ty: 0 };
+    scheduleTransformUpdate();
   };
 
   const c1 = callouts[0] || { label: "Top 1% Vetted Bench", detail: "IT & Management" };
@@ -122,16 +165,16 @@ export function ParallaxLogoHero({
       {/* Architectural Concentric Rings Background (White + subtle Navy blueprint grid) */}
       <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
         <div
+          ref={ringOuterRef}
           className="h-[460px] w-[460px] md:h-[660px] md:w-[660px] rounded-full border border-slate-200/80 transition-transform duration-150 ease-out"
-          style={{ transform: `translateY(${scrollOffset * 0.14}px) scale(${1 + scrollOffset * 0.0003})` }}
         />
         <div
+          ref={ringMidRef}
           className="absolute h-[330px] w-[330px] md:h-[490px] md:w-[490px] rounded-full border border-slate-200/90 transition-transform duration-150 ease-out"
-          style={{ transform: `translateY(${scrollOffset * 0.09}px) scale(${1 + scrollOffset * 0.0002})` }}
         />
         <div
+          ref={ringInnerRef}
           className="absolute h-[210px] w-[210px] md:h-[320px] md:w-[320px] rounded-full border border-[#0A192F]/10 bg-[radial-gradient(circle_at_center,rgba(29,78,216,0.05),transparent_70%)] transition-transform duration-150 ease-out"
-          style={{ transform: `translateY(${scrollOffset * 0.05}px)` }}
         />
         <div
           className="absolute inset-0 opacity-[0.3]"
@@ -165,11 +208,8 @@ export function ParallaxLogoHero({
       </div>
 
       <div
+        ref={heroBodyRef}
         className="relative z-10 mx-auto max-w-7xl w-full px-4 sm:px-6 lg:px-8"
-        style={{
-          opacity: scrollOffset > 0 ? Math.max(0.25, 1 - scrollOffset / 650) : 1,
-          transform: scrollOffset > 0 ? `translateY(${scrollOffset * -0.05}px)` : "translateY(0)",
-        }}
       >
         {/* Compact Centered Enterprise Headline Block */}
         <div className="mx-auto max-w-3xl text-center">
@@ -224,11 +264,10 @@ export function ParallaxLogoHero({
         >
           {/* Floating Callout Pin 1 (Left-Top) */}
           <Link
+            ref={pin1Ref}
             href="/talent"
             className="hidden md:flex items-center gap-2 absolute left-4 lg:left-10 top-4 z-20 rounded-full border border-slate-200 bg-white/95 backdrop-blur px-3.5 py-1.5 shadow-md shadow-slate-900/5 transition hover:-translate-y-0.5 hover:border-[#1D4ED8]"
-            style={{
-              transform: `translate3d(${tilt.tx * -0.45 - scrollOffset * 0.05}px, ${tilt.ty * -0.45 - scrollOffset * 0.08}px, 30px)`,
-            }}
+            style={{ transform: "translate3d(0px, 0px, 30px)" }}
           >
             <span className="h-2 w-2 rounded-full bg-[#1D4ED8]" />
             <span className="text-left">
@@ -242,11 +281,10 @@ export function ParallaxLogoHero({
 
           {/* Floating Callout Pin 2 (Right-Top) */}
           <Link
+            ref={pin2Ref}
             href="/codos-console"
             className="hidden md:flex items-center gap-2 absolute right-4 lg:right-10 top-3 z-20 rounded-full border border-slate-200 bg-white/95 backdrop-blur px-3.5 py-1.5 shadow-md shadow-slate-900/5 transition hover:-translate-y-0.5 hover:border-[#1D4ED8]"
-            style={{
-              transform: `translate3d(${tilt.tx * 0.5 + scrollOffset * 0.05}px, ${tilt.ty * -0.4 - scrollOffset * 0.08}px, 30px)`,
-            }}
+            style={{ transform: "translate3d(0px, 0px, 30px)" }}
           >
             <span className="h-2 w-2 rounded-full bg-[#0A192F]" />
             <span className="text-left">
@@ -260,11 +298,10 @@ export function ParallaxLogoHero({
 
           {/* Floating Callout Pin 3 (Right-Bottom) */}
           <Link
+            ref={pin3Ref}
             href="/legal"
             className="hidden md:flex items-center gap-2 absolute right-6 lg:right-14 bottom-12 z-20 rounded-full border border-slate-200 bg-white/95 backdrop-blur px-3.5 py-1.5 shadow-md shadow-slate-900/5 transition hover:-translate-y-0.5 hover:border-[#1D4ED8]"
-            style={{
-              transform: `translate3d(${tilt.tx * 0.55 + scrollOffset * 0.04}px, ${tilt.ty * 0.45 + scrollOffset * 0.06}px, 30px)`,
-            }}
+            style={{ transform: "translate3d(0px, 0px, 30px)" }}
           >
             <span className="h-2 w-2 rounded-full bg-[#0284C7]" />
             <span className="text-left">
@@ -278,11 +315,9 @@ export function ParallaxLogoHero({
 
           {/* 3D Interactive Parallax Floating Via Codos Logo + Wordmark (No Box) */}
           <div
+            ref={logo3dRef}
             className="relative transition-transform duration-200 ease-out py-3 px-6"
-            style={{
-              transformStyle: "preserve-3d",
-              transform: `rotateX(${tilt.rx + scrollOffset * 0.03}deg) rotateY(${tilt.ry - scrollOffset * 0.02}deg) translateY(${-scrollOffset * 0.12}px) scale(${Math.max(0.92, 1 - scrollOffset * 0.00018)})`,
-            }}
+            style={{ transformStyle: "preserve-3d" }}
           >
             {/* Subtle soft floor shadow */}
             <div

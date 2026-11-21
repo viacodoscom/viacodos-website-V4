@@ -164,12 +164,17 @@ export async function POST(req: NextRequest) {
 
     if (action === "SEND_MESSAGE") {
       const messageBody = String(body.body || "").trim();
-      if (!messageBody || messageBody.length > 2000) {
+      const maxLen = messageBody.startsWith("VCE2EE1:") ? 16000 : 2000;
+      if (!messageBody || messageBody.length > maxLen) {
         return NextResponse.json(
           { error: "Message text (1-2000 chars) is required." },
           { status: 400 }
         );
       }
+
+      const emailPreview = messageBody.startsWith("VCE2EE1:")
+        ? "[End-to-End Encrypted message — open your Via Codos Portal to decrypt and reply]"
+        : `"${messageBody}"`;
 
       if (targetType === "ENGINEER") {
         const talentId = String(body.talentId || "").trim();
@@ -194,7 +199,7 @@ export async function POST(req: NextRequest) {
         await dispatchEmail({
           toEmail: eng.email,
           subject: `New Message from Via Codos Management — ${eng.profileCode}`,
-          bodyText: `${managerName} sent you a message:\n\n"${messageBody}"\n\nReply directly inside the Via Codos Management tab in your Employer Portal (/engineer).`,
+          bodyText: `${managerName} sent you a message:\n\n${emailPreview}\n\nReply directly inside the Via Codos Management tab in your Employer Portal (/engineer).`,
           relatedEntity: `EngineerManagementThread:${eng.talentId}`,
         });
 
@@ -221,7 +226,7 @@ export async function POST(req: NextRequest) {
       await dispatchEmail({
         toEmail: client.email,
         subject: `New Message from Via Codos Management — ${client.companyName}`,
-        bodyText: `${managerName} sent a message in your Client Portal Management Hub:\n\n"${messageBody}"\n\nReply directly inside your Client Portal (/portal).`,
+        bodyText: `${managerName} sent a message in your Client Portal Management Hub:\n\n${emailPreview}\n\nReply directly inside your Client Portal (/portal).`,
         relatedEntity: `ManagementThread:${client.id}`,
       });
 

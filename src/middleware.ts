@@ -70,7 +70,7 @@ export function middleware(req: NextRequest) {
   res.headers.set("X-Frame-Options", isAdminUi || isAdminApi ? "DENY" : "SAMEORIGIN");
   res.headers.set("Referrer-Policy", isAdminUi || isAdminApi ? "no-referrer" : "strict-origin-when-cross-origin");
   res.headers.set("X-DNS-Prefetch-Control", "off");
-  res.headers.set("Permissions-Policy", "camera=(self), microphone=(self), geolocation=()");
+  res.headers.set("Permissions-Policy", "camera=(self), microphone=(self), display-capture=(self), geolocation=()");
 
   if (isAdminUi || isAdminApi) {
     res.headers.set("X-Robots-Tag", "noindex, nofollow");

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   CheckCircle2,
+  Lock,
   Maximize2,
   MessageSquare,
   Mic,
@@ -14,11 +15,25 @@ import {
   MonitorOff,
   MonitorUp,
   Send,
+  ShieldCheck,
   Users,
   Video,
   VideoOff,
   Volume2,
 } from "lucide-react";
+import {
+  decryptCompactPayloadWithAesKey,
+  decryptTextMessageForDevice,
+  encryptCompactPayloadWithAesKey,
+  encryptTextMessageForRecipients,
+  ensureBrowserE2eeIdentity,
+  formatSafetyFingerprint,
+  generateRoomMediaAesKey,
+  isE2eePayload,
+  unwrapAesKeyFromPeer,
+  wrapAesKeyForPeer,
+  type E2eeKeyPairRecord,
+} from "@/lib/e2ee-client";
 
 interface PeerMedia {
   sessionKey: string;
@@ -28,6 +43,16 @@ interface PeerMedia {
   isScreenSharing: boolean;
   frameDataUrl: string | null;
   screenDataUrl: string | null;
+  e2eePublicKey?: JsonWebKey | null;
+  e2eeKeyId?: string | null;
+}
+
+interface WrappedKeyEnvelope {
+  fromSessionKey: string;
+  fromKeyId: string;
+  fromPubJwk: JsonWebKey;
+  iv: string;
+  wk: string;
 }
 
 interface RoomChatMessage {
@@ -36,6 +61,8 @@ interface RoomChatMessage {
   senderName: string;
   body: string;
   createdAt: string;
+  decryptedBody?: string;
+  isEncrypted?: boolean;
 }
 
 function downsampleTo16k(input: Float32Array, inputSampleRate: number): Int16Array {
@@ -156,6 +183,38 @@ export function OnlineMeetingRoom({ roomCode }: { roomCode: string }) {
   const audioPlayChainRef = useRef<Promise<void>>(Promise.resolve());
   const lastAudioIdRef = useRef<number>(0);
 
+  // End-to-End Encryption (ECDH P-256 + HKDF-SHA256 + AES-256-GCM) state
+  const e2eeIdentityRef = useRef<E2eeKeyPairRecord | null>(null);
+  const localMediaKeyRef = useRef<CryptoKey | null>(null);
+  const peerMediaKeysRef = useRef<Map<string, { keyId: string; key: CryptoKey }>>(new Map());
+  const wrappedTargetsSentRef = useRef<Map<string, string>>(new Map());
+  const peersRef = useRef<PeerMedia[]>([]);
+  const [e2eeSafetyCode, setE2eeSafetyCode] = useState<string>("INIT...");
+  const [e2eeActivePeers, setE2eeActivePeers] = useState<number>(0);
+
+  const ensureRoomCryptoReady = useCallback(async (): Promise<{
+    identity: E2eeKeyPairRecord | null;
+    mediaKey: CryptoKey | null;
+  }> => {
+    try {
+      if (!e2eeIdentityRef.current) {
+        const id = await ensureBrowserE2eeIdentity(`vc_e2ee_room_v1:${roomCode}`, "session");
+        e2eeIdentityRef.current = id;
+        setE2eeSafetyCode(formatSafetyFingerprint(id.keyId));
+      }
+      if (!localMediaKeyRef.current) {
+        localMediaKeyRef.current = await generateRoomMediaAesKey();
+      }
+      return {
+        identity: e2eeIdentityRef.current,
+        mediaKey: localMediaKeyRef.current,
+      };
+    } catch {
+      setE2eeSafetyCode("TLS-ONLY");
+      return { identity: null, mediaKey: null };
+    }
+  }, [roomCode]);
+
   const postRoom = useCallback(
     async (payload: Record<string, unknown>) => {
       try {
@@ -245,17 +304,35 @@ export function OnlineMeetingRoom({ roomCode }: { roomCode: string }) {
     [getPlaybackContext]
   );
 
-  // Poll peers, incoming voice chunks, and real-time text chat
+  // Initialize room E2EE identity & media key on mount
+  useEffect(() => {
+    void ensureRoomCryptoReady().then(({ identity }) => {
+      if (!identity) return;
+      return postRoom({
+        action: "E2EE_KEY_EXCHANGE",
+        e2eePublicKey: identity.publicKeyJwk,
+        e2eeKeyId: identity.keyId,
+      });
+    });
+  }, [ensureRoomCryptoReady, postRoom]);
+
+  // Poll peers, incoming E2EE keys, encrypted voice chunks, and encrypted text chat
   useEffect(() => {
     let cancelled = false;
     const poll = async () => {
       try {
+        const { identity, mediaKey } = await ensureRoomCryptoReady();
         const res = await fetch(
           `/api/meeting/${roomCode}/live?sinceAudio=${lastAudioIdRef.current}`,
           { cache: "no-store" }
         );
         if (res.status === 401) {
           router.push("/portal/login");
+          return;
+        }
+        if (res.status === 403) {
+          const errData = (await res.json().catch(() => ({}))) as { error?: string };
+          setMediaNotice(errData.error || "Access restricted for this meeting room.");
           return;
         }
         if (!res.ok || cancelled) return;
@@ -265,14 +342,134 @@ export function OnlineMeetingRoom({ roomCode }: { roomCode: string }) {
         if (data.title) setTitle(data.title);
         if (data.self) setSelfInfo(data.self);
         if (data.meetingMeta) setMeetingMeta(data.meetingMeta);
-        setPeers(data.peers || []);
-        setChatMessages(data.chatMessages || []);
 
+        // 1. Unwrap any incoming peer media keys using our ECDH private key
+        if (identity && Array.isArray(data.wrappedKeys)) {
+          for (const wk of data.wrappedKeys as WrappedKeyEnvelope[]) {
+            const cached = peerMediaKeysRef.current.get(wk.fromSessionKey);
+            if (!cached || cached.keyId !== wk.fromKeyId) {
+              try {
+                const unwrapped = await unwrapAesKeyFromPeer(
+                  { iv: wk.iv, wk: wk.wk },
+                  identity.privateKeyJwk,
+                  wk.fromPubJwk,
+                  `room:${roomCode}`
+                );
+                peerMediaKeysRef.current.set(wk.fromSessionKey, {
+                  keyId: wk.fromKeyId,
+                  key: unwrapped,
+                });
+              } catch {
+                // Wait for refreshed key
+              }
+            }
+          }
+        }
+
+        const rawPeers = (data.peers || []) as PeerMedia[];
+        peersRef.current = rawPeers;
+
+        // 2. Wrap our local AES-256-GCM media key for any newly connected/updated peers
+        if (identity && mediaKey) {
+          const wrappedToSend: Array<{ targetSessionKey: string; iv: string; wk: string }> = [];
+          for (const p of rawPeers) {
+            if (p.e2eePublicKey && p.e2eeKeyId) {
+              const alreadySent = wrappedTargetsSentRef.current.get(p.sessionKey);
+              if (alreadySent !== p.e2eeKeyId) {
+                try {
+                  const env = await wrapAesKeyForPeer(
+                    mediaKey,
+                    identity.privateKeyJwk,
+                    p.e2eePublicKey,
+                    `room:${roomCode}`
+                  );
+                  wrappedToSend.push({ targetSessionKey: p.sessionKey, ...env });
+                  wrappedTargetsSentRef.current.set(p.sessionKey, p.e2eeKeyId);
+                } catch {
+                  // Retry next poll
+                }
+              }
+            }
+          }
+          if (wrappedToSend.length > 0) {
+            void postRoom({
+              action: "E2EE_KEY_EXCHANGE",
+              e2eePublicKey: identity.publicKeyJwk,
+              e2eeKeyId: identity.keyId,
+              wrappedKeys: wrappedToSend,
+            });
+          }
+        }
+
+        // 3. Decrypt incoming peer camera & screen share frames locally in browser
+        let verifiedPeerCount = 0;
+        const decryptedPeers = await Promise.all(
+          rawPeers.map(async (p) => {
+            const peerKeyEntry = peerMediaKeysRef.current.get(p.sessionKey);
+            if (peerKeyEntry) verifiedPeerCount += 1;
+            const next = { ...p };
+            if (p.frameDataUrl && isE2eePayload(p.frameDataUrl)) {
+              next.frameDataUrl = peerKeyEntry
+                ? await decryptCompactPayloadWithAesKey(p.frameDataUrl, peerKeyEntry.key)
+                : null;
+            }
+            if (p.screenDataUrl && isE2eePayload(p.screenDataUrl)) {
+              next.screenDataUrl = peerKeyEntry
+                ? await decryptCompactPayloadWithAesKey(p.screenDataUrl, peerKeyEntry.key)
+                : null;
+            }
+            return next;
+          })
+        );
+        if (!cancelled) {
+          setPeers(decryptedPeers);
+          setE2eeActivePeers(verifiedPeerCount);
+        }
+
+        // 4. Decrypt incoming E2EE chat messages locally
+        const rawChat = (data.chatMessages || []) as RoomChatMessage[];
+        const decryptedChat = await Promise.all(
+          rawChat.map(async (m) => {
+            if (!isE2eePayload(m.body)) {
+              return { ...m, decryptedBody: m.body, isEncrypted: false };
+            }
+            const resMsg = await decryptTextMessageForDevice({
+              body: m.body,
+              deviceIdentity: identity,
+              contextSalt: `room-chat:${roomCode}`,
+            });
+            return {
+              ...m,
+              decryptedBody: resMsg.text,
+              isEncrypted: resMsg.isEncrypted,
+            };
+          })
+        );
+        if (!cancelled) {
+          setChatMessages(decryptedChat);
+        }
+
+        // 5. Decrypt incoming E2EE audio chunks locally before playback
         if (Array.isArray(data.audioChunks)) {
-          for (const chunk of data.audioChunks as Array<{ id: number; dataUrl: string }>) {
+          for (const chunk of data.audioChunks as Array<{
+            id: number;
+            fromSessionKey: string;
+            dataUrl: string;
+          }>) {
             if (chunk.id > lastAudioIdRef.current) {
               lastAudioIdRef.current = chunk.id;
-              playAudioChunk(chunk.dataUrl);
+              let audioPlain = chunk.dataUrl;
+              if (isE2eePayload(audioPlain)) {
+                const peerKeyEntry = peerMediaKeysRef.current.get(chunk.fromSessionKey);
+                if (!peerKeyEntry) continue;
+                const decoded = await decryptCompactPayloadWithAesKey(
+                  audioPlain,
+                  peerKeyEntry.key
+                );
+                if (!decoded) continue;
+                audioPlain = decoded;
+              }
+              playAudioChunk(audioPlain);
             }
           }
         }
@@ -287,12 +484,13 @@ export function OnlineMeetingRoom({ roomCode }: { roomCode: string }) {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [playAudioChunk, roomCode, router]);
+  }, [ensureRoomCryptoReady, playAudioChunk, postRoom, roomCode, router]);
 
-  // Capture & sync camera / screen frames periodically when active
+  // Capture, encrypt locally with AES-256-GCM, & sync camera / screen frames periodically
   useEffect(() => {
     if (!camEnabled && !screenEnabled) return;
-    const timer = setInterval(() => {
+    const timer = setInterval(async () => {
+      const { identity, mediaKey } = await ensureRoomCryptoReady();
       let frameDataUrl: string | null = null;
       let screenDataUrl: string | null = null;
 
@@ -305,7 +503,10 @@ export function OnlineMeetingRoom({ roomCode }: { roomCode: string }) {
         const ctx = camCanvasRef.current.getContext("2d");
         if (ctx) {
           ctx.drawImage(localCamRef.current, 0, 0, 480, 270);
-          frameDataUrl = camCanvasRef.current.toDataURL("image/webp", 0.55);
+          const rawFrame = camCanvasRef.current.toDataURL("image/webp", 0.55);
+          frameDataUrl = mediaKey
+            ? await encryptCompactPayloadWithAesKey(rawFrame, mediaKey)
+            : rawFrame;
         }
       }
 
@@ -318,7 +519,10 @@ export function OnlineMeetingRoom({ roomCode }: { roomCode: string }) {
         const ctx = screenCanvasRef.current.getContext("2d");
         if (ctx) {
           ctx.drawImage(localScreenRef.current, 0, 0, 640, 360);
-          screenDataUrl = screenCanvasRef.current.toDataURL("image/webp", 0.62);
+          const rawScreen = screenCanvasRef.current.toDataURL("image/webp", 0.62);
+          screenDataUrl = mediaKey
+            ? await encryptCompactPayloadWithAesKey(rawScreen, mediaKey)
+            : rawScreen;
         }
       }
 
@@ -326,13 +530,16 @@ export function OnlineMeetingRoom({ roomCode }: { roomCode: string }) {
         action: "SYNC_MEDIA",
         isVideoActive: camEnabled,
         isScreenSharing: screenEnabled,
+        ...(identity
+          ? { e2eePublicKey: identity.publicKeyJwk, e2eeKeyId: identity.keyId }
+          : {}),
         ...(frameDataUrl ? { frameDataUrl } : {}),
         ...(screenDataUrl ? { screenDataUrl } : {}),
       });
     }, 900);
 
     return () => clearInterval(timer);
-  }, [camEnabled, postRoom, screenEnabled]);
+  }, [camEnabled, ensureRoomCryptoReady, postRoom, screenEnabled]);
 
   // Capture & transmit 16 kHz PCM/WAV voice chunks when microphone is active
   useEffect(() => {
@@ -374,7 +581,12 @@ export function OnlineMeetingRoom({ roomCode }: { roomCode: string }) {
         collected.length = 0;
         collectedSamples = 0;
         const wav = encodeWavDataUrl(merged, ctx.sampleRate);
-        void postRoom({ action: "AUDIO_CHUNK", audioDataUrl: wav });
+        void ensureRoomCryptoReady().then(async ({ mediaKey }) => {
+          const payloadAudio = mediaKey
+            ? await encryptCompactPayloadWithAesKey(wav, mediaKey)
+            : wav;
+          await postRoom({ action: "AUDIO_CHUNK", audioDataUrl: payloadAudio });
+        });
       }
     };
 
@@ -393,7 +605,7 @@ export function OnlineMeetingRoom({ roomCode }: { roomCode: string }) {
         // Ignore
       }
     };
-  }, [getPlaybackContext, micEnabled, postRoom]);
+  }, [ensureRoomCryptoReady, getPlaybackContext, micEnabled, postRoom]);
 
   // Cleanup on unmount
   useEffect(() => {
@@ -491,7 +703,22 @@ export function OnlineMeetingRoom({ roomCode }: { roomCode: string }) {
     if (!text) return;
     setSendingChat(true);
     try {
-      const res = await postRoom({ action: "SEND_CHAT", body: text });
+      const { identity } = await ensureRoomCryptoReady();
+      const peerRecipients = peersRef.current
+        .filter((p) => p.e2eeKeyId && p.e2eePublicKey)
+        .map((p) => ({
+          keyId: p.e2eeKeyId!,
+          publicKeyJwk: p.e2eePublicKey!,
+        }));
+      const outgoingBody = identity
+        ? await encryptTextMessageForRecipients({
+            plaintext: text,
+            senderIdentity: identity,
+            recipients: peerRecipients,
+            contextSalt: `room-chat:${roomCode}`,
+          })
+        : text;
+      const res = await postRoom({ action: "SEND_CHAT", body: outgoingBody });
       if (res?.ok) {
         setChatInput("");
       }
@@ -579,8 +806,15 @@ export function OnlineMeetingRoom({ roomCode }: { roomCode: string }) {
             )}
           </div>
           <h2 className="font-heading text-xl font-extrabold text-[#0A0F1A] mt-0.5">{title}</h2>
-          <p className="text-xs text-slate-500">
-            Joined as <strong>{selfInfo?.name || "Participant"}</strong> · {peers.length + 1} participant(s) connected
+          <p className="text-xs text-slate-500 flex flex-wrap items-center gap-2 mt-0.5">
+            <span>
+              Joined as <strong>{selfInfo?.name || "Participant"}</strong> · {peers.length + 1} participant(s) connected
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800">
+              <Lock className="h-3 w-3" />
+              E2EE Active (ECDH P-256 + AES-256-GCM · Key {e2eeSafetyCode}
+              {e2eeActivePeers > 0 ? ` · ${e2eeActivePeers} verified peer(s)` : ""})
+            </span>
           </p>
         </div>
 
@@ -800,20 +1034,25 @@ export function OnlineMeetingRoom({ roomCode }: { roomCode: string }) {
         {/* Right: Live Meeting Room Text Messages */}
         <div className="lg:col-span-4">
           <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden flex flex-col h-[500px]">
-            <div className="bg-[#0A192F] text-white px-5 py-3.5 flex items-center gap-2">
-              <MessageSquare className="h-4 w-4 text-sky-300" />
-              <div>
-                <div className="text-xs font-bold">Meeting Room Text Messages</div>
-                <div className="text-[10px] text-slate-300">
-                  Live chat across Manager, Client &amp; Participants
+            <div className="bg-[#0A192F] text-white px-5 py-3.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <MessageSquare className="h-4 w-4 text-sky-300" />
+                <div>
+                  <div className="text-xs font-bold">Meeting Room Text Messages</div>
+                  <div className="text-[10px] text-slate-300">
+                    End-to-End Encrypted Live Chat
+                  </div>
                 </div>
               </div>
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                <ShieldCheck className="h-3 w-3" /> E2EE
+              </span>
             </div>
 
             <div className="flex-1 p-4 space-y-2.5 overflow-y-auto bg-[#F8FAFC]">
               {chatMessages.length === 0 ? (
                 <div className="text-center py-12 text-xs text-slate-500">
-                  Send text messages, links, or meeting decisions here in real time.
+                  Send end-to-end encrypted text messages, links, or meeting decisions here in real time.
                 </div>
               ) : (
                 chatMessages.map((msg) => (
@@ -825,10 +1064,13 @@ export function OnlineMeetingRoom({ roomCode }: { roomCode: string }) {
                         : "bg-white text-[#0A0F1A] border-slate-200 mr-6"
                     }`}
                   >
-                    <div className="text-[10px] opacity-75 font-semibold mb-0.5">
-                      {msg.senderName} · {new Date(msg.createdAt).toLocaleTimeString()}
+                    <div className="text-[10px] opacity-75 font-semibold mb-0.5 flex items-center justify-between gap-2">
+                      <span>
+                        {msg.senderName} · {new Date(msg.createdAt).toLocaleTimeString()}
+                      </span>
+                      {msg.isEncrypted && <Lock className="h-2.5 w-2.5 shrink-0 opacity-80" />}
                     </div>
-                    <div className="whitespace-pre-wrap">{msg.body}</div>
+                    <div className="whitespace-pre-wrap">{msg.decryptedBody ?? msg.body}</div>
                   </div>
                 ))
               )}

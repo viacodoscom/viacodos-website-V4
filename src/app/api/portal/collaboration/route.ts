@@ -63,16 +63,20 @@ export async function POST(req: NextRequest) {
     if (!pipe || pipe.clientId !== session.clientId) {
       return NextResponse.json({ error: "Pipeline request not found." }, { status: 404 });
     }
-    if (pipe.stage === "REQUESTED" || pipe.stage === "REJECTED") {
+    if (pipe.stage !== "HIRED") {
       return NextResponse.json(
-        { error: "Admin must approve the profile before collaborating with the engineer." },
+        {
+          error:
+            "Complete the full hiring pipeline (including Step 6 Payment) before assigning tasks or messaging the engineer directly.",
+        },
         { status: 403 }
       );
     }
 
     if (type === "MESSAGE") {
       const messageBody = String(body.body || "").trim();
-      if (!messageBody || messageBody.length > 2000) {
+      const maxLen = messageBody.startsWith("VCE2EE1:") ? 16000 : 2000;
+      if (!messageBody || messageBody.length > maxLen) {
         return NextResponse.json(
           { error: "Message must be between 1 and 2000 characters." },
           { status: 400 }

@@ -102,32 +102,51 @@ export async function POST(req: NextRequest) {
   }
 
   const talent = await prisma.talentProfile.findUnique({ where: { id: String(talentId) } });
-  if (!talent || talent.placementStatus === "PLACED") {
+  if (!talent || talent.status !== "PUBLISHED") {
     return NextResponse.json(
       { error: "This talent profile is not available." },
       { status: 400 }
     );
   }
 
-  const existing = await prisma.profileRequest.findFirst({
+  const existingList = await prisma.profileRequest.findMany({
     where: {
       clientId: session.clientId,
       talentId: talent.id,
       stage: { notIn: ["REJECTED"] },
     },
+    include: { interviews: true },
+    orderBy: { createdAt: "desc" },
   });
-  if (existing) {
+
+  const openPendingRound = existingList.find(
+    (r) =>
+      r.stage === "REQUESTED" ||
+      (r.stage === "APPROVED" && r.interviews.length === 0) ||
+      r.interviews.some((iv) => iv.status === "SCHEDULED" || iv.status === "IN_PROGRESS")
+  );
+  if (openPendingRound) {
     return NextResponse.json(
-      { error: "You already have an active pipeline request for this profile." },
+      { error: "You already have an active interview/profile request open for this specialist in your Client Portal." },
       { status: 409 }
     );
   }
+
+  // If this client already had an approved dossier for this specialist (e.g. re-requesting an assigned engineer),
+  // start the new round at APPROVED so they can schedule the new client interview right away.
+  const priorApproved = existingList.find((r) => Boolean(r.releasedDossierJson));
 
   const created = await prisma.profileRequest.create({
     data: {
       clientId: session.clientId,
       talentId: talent.id,
-      stage: "REQUESTED",
+      stage: priorApproved ? "APPROVED" : "REQUESTED",
+      approvedAt: priorApproved ? new Date() : null,
+      approvedBy: priorApproved ? priorApproved.approvedBy : null,
+      releasedDossierJson: priorApproved ? priorApproved.releasedDossierJson : null,
+      adminApprovalNotes: priorApproved
+        ? "Re-engagement / follow-up client interview round opened."
+        : null,
       requestNotes: requestNotes ? String(requestNotes) : null,
     },
   });
@@ -135,10 +154,13 @@ export async function POST(req: NextRequest) {
   await dispatchEmail({
     toEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
     subject: `Profile Request [${talent.profileCode}] from ${session.companyName}`,
-    bodyText: `Client ${session.name} (${session.companyName}) requested full profile for ${talent.profileCode} (${talent.roleTitle}). Review & approve in /admin/pipeline.`,
+    bodyText: `Client ${session.name} (${session.companyName}) ${priorApproved ? "requested a new interview round" : "requested full profile"} for ${talent.profileCode} (${talent.roleTitle}). Review & manage in /admin.`,
     relatedEntity: `ProfileRequest:${created.id}`,
   });
 
-  return NextResponse.json({ request: created });
+  return NextResponse.json({
+    request: created,
+    isReRequest: Boolean(priorApproved),
+  });
 }
 

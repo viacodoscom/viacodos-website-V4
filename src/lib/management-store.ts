@@ -45,6 +45,17 @@ export interface LiveMeetingParticipantMedia {
   isScreenSharing: boolean;
   frameDataUrl: string | null;
   screenDataUrl: string | null;
+  e2eePublicKey: Record<string, unknown> | null;
+  e2eeKeyId: string | null;
+}
+
+export interface LiveMeetingWrappedKeyEntry {
+  fromSessionKey: string;
+  fromKeyId: string;
+  fromPubJwk: Record<string, unknown>;
+  iv: string;
+  wk: string;
+  updatedAt: number;
 }
 
 export interface LiveMeetingAudioChunk {
@@ -58,6 +69,7 @@ export interface LiveMeetingAudioChunk {
 export interface LiveMeetingRoomState {
   roomCode: string;
   participants: Record<string, LiveMeetingParticipantMedia>;
+  wrappedKeys: Record<string, Record<string, LiveMeetingWrappedKeyEntry>>;
   nextAudioId: number;
   audioChunks: LiveMeetingAudioChunk[];
 }
@@ -358,16 +370,46 @@ export async function markManagementPortalRoomCompleted(roomCode: string): Promi
 const roomHub = (globalForMgmt.__vcLiveMeetingRooms ??= new Map<string, LiveMeetingRoomState>());
 const PARTICIPANT_TTL_MS = 9_000;
 
+const E2EE_COMPACT_MEDIA_RE = /^VCE2EE1:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+$/;
+
+function isValidRelayImageOrCipher(val: string | null | undefined): val is string {
+  if (typeof val !== "string") return false;
+  if (E2EE_COMPACT_MEDIA_RE.test(val) && val.length <= 420_000) return true;
+  return /^data:image\/(webp|jpeg|png);base64,/i.test(val) && val.length <= 260_000;
+}
+
+function isValidRelayAudioOrCipher(val: string | null | undefined): val is string {
+  if (typeof val !== "string") return false;
+  if (E2EE_COMPACT_MEDIA_RE.test(val) && val.length <= 300_000) return true;
+  return /^data:audio\/[a-z0-9.+-]+(?:;[^,]*)?;base64,/i.test(val) && val.length <= 180_000;
+}
+
+function isValidEcPublicJwk(jwk: unknown): jwk is Record<string, unknown> {
+  if (!jwk || typeof jwk !== "object") return false;
+  const rec = jwk as Record<string, unknown>;
+  return (
+    rec.kty === "EC" &&
+    rec.crv === "P-256" &&
+    typeof rec.x === "string" &&
+    typeof rec.y === "string" &&
+    !("d" in rec)
+  );
+}
+
 export function getOrCreateMeetingHub(roomCode: string): LiveMeetingRoomState {
   let room = roomHub.get(roomCode);
   if (!room) {
     room = {
       roomCode,
       participants: {},
+      wrappedKeys: {},
       nextAudioId: 1,
       audioChunks: [],
     };
     roomHub.set(roomCode, room);
+  }
+  if (!room.wrappedKeys) {
+    room.wrappedKeys = {};
   }
   const now = Date.now();
   for (const key of Object.keys(room.participants)) {
@@ -389,6 +431,8 @@ export function touchMeetingParticipant(
     isScreenSharing?: boolean;
     frameDataUrl?: string | null;
     screenDataUrl?: string | null;
+    e2eePublicKey?: Record<string, unknown> | null;
+    e2eeKeyId?: string | null;
   }
 ): LiveMeetingRoomState {
   const room = getOrCreateMeetingHub(roomCode);
@@ -407,6 +451,13 @@ export function touchMeetingParticipant(
         : (existing?.isScreenSharing ?? false),
     frameDataUrl: existing?.frameDataUrl ?? null,
     screenDataUrl: existing?.screenDataUrl ?? null,
+    e2eePublicKey: isValidEcPublicJwk(opts?.e2eePublicKey)
+      ? opts!.e2eePublicKey
+      : (existing?.e2eePublicKey ?? null),
+    e2eeKeyId:
+      typeof opts?.e2eeKeyId === "string" && opts.e2eeKeyId.length <= 64
+        ? opts.e2eeKeyId
+        : (existing?.e2eeKeyId ?? null),
   };
 
   if (typeof opts?.isVideoActive === "boolean" && !opts.isVideoActive) {
@@ -415,23 +466,49 @@ export function touchMeetingParticipant(
   if (typeof opts?.isScreenSharing === "boolean" && !opts.isScreenSharing) {
     next.screenDataUrl = null;
   }
-  if (
-    opts?.frameDataUrl &&
-    /^data:image\/(webp|jpeg|png);base64,/i.test(opts.frameDataUrl) &&
-    opts.frameDataUrl.length <= 260_000
-  ) {
-    next.frameDataUrl = opts.frameDataUrl;
+  if (isValidRelayImageOrCipher(opts?.frameDataUrl)) {
+    next.frameDataUrl = opts!.frameDataUrl!;
   }
-  if (
-    opts?.screenDataUrl &&
-    /^data:image\/(webp|jpeg|png);base64,/i.test(opts.screenDataUrl) &&
-    opts.screenDataUrl.length <= 260_000
-  ) {
-    next.screenDataUrl = opts.screenDataUrl;
+  if (isValidRelayImageOrCipher(opts?.screenDataUrl)) {
+    next.screenDataUrl = opts!.screenDataUrl!;
   }
 
   room.participants[sessionKey] = next;
   return room;
+}
+
+export function relayMeetingWrappedKey(
+  roomCode: string,
+  fromSessionKey: string,
+  fromKeyId: string,
+  fromPubJwk: Record<string, unknown>,
+  targetSessionKey: string,
+  iv: string,
+  wk: string
+): boolean {
+  if (
+    !targetSessionKey ||
+    !fromKeyId ||
+    !iv ||
+    !wk ||
+    wk.length > 512 ||
+    !isValidEcPublicJwk(fromPubJwk)
+  ) {
+    return false;
+  }
+  const room = getOrCreateMeetingHub(roomCode);
+  if (!room.wrappedKeys[targetSessionKey]) {
+    room.wrappedKeys[targetSessionKey] = {};
+  }
+  room.wrappedKeys[targetSessionKey][fromSessionKey] = {
+    fromSessionKey,
+    fromKeyId,
+    fromPubJwk,
+    iv,
+    wk,
+    updatedAt: Date.now(),
+  };
+  return true;
 }
 
 export function pushMeetingAudioChunk(
@@ -440,11 +517,7 @@ export function pushMeetingAudioChunk(
   fromSessionKey: string,
   dataUrl: string
 ): LiveMeetingAudioChunk | null {
-  if (
-    typeof dataUrl !== "string" ||
-    !/^data:audio\/[a-z0-9.+-]+(?:;[^,]*)?;base64,/i.test(dataUrl) ||
-    dataUrl.length > 180_000
-  ) {
+  if (!isValidRelayAudioOrCipher(dataUrl)) {
     return null;
   }
   const room = getOrCreateMeetingHub(roomCode);
@@ -477,9 +550,12 @@ export function readMeetingHubSnapshot(
     (a) => a.id > sinceAudioId && a.fromSessionKey !== viewerSessionKey
   );
 
+  const wrappedKeys = Object.values(room.wrappedKeys[viewerSessionKey] ?? {});
+
   return {
     peers,
     audioChunks,
+    wrappedKeys,
   };
 }
 

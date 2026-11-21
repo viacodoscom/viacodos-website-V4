@@ -1,11 +1,10 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   Calendar,
   ExternalLink,
+  Lock,
   MessageSquare,
   Plus,
   Send,
@@ -13,6 +12,8 @@ import {
   Users,
   Video,
 } from "lucide-react";
+import { useE2eePortalChannel } from "@/lib/use-e2ee-chat";
+import type { DecryptedTextResult } from "@/lib/e2ee-client";
 
 interface ManagementMsgItem {
   id: string;
@@ -43,9 +44,10 @@ export function PortalManagementConnectPanel({
   viewerRole: "client" | "engineer";
   portalLabel: string;
 }) {
-  const router = useRouter();
+  const e2ee = useE2eePortalChannel(viewerRole);
   const [loading, setLoading] = useState(true);
   const [messages, setMessages] = useState<ManagementMsgItem[]>([]);
+  const [decryptedMap, setDecryptedMap] = useState<Record<string, DecryptedTextResult>>({});
   const [meetings, setMeetings] = useState<ManagementMeetingItem[]>([]);
   const [draftMsg, setDraftMsg] = useState("");
   const [sendingMsg, setSendingMsg] = useState(false);
@@ -58,6 +60,7 @@ export function PortalManagementConnectPanel({
   const [notice, setNotice] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
+    if (typeof document !== "undefined" && document.hidden) return;
     try {
       const res = await fetch(apiEndpoint, { cache: "no-store" });
       if (!res.ok) return;
@@ -71,9 +74,27 @@ export function PortalManagementConnectPanel({
 
   useEffect(() => {
     void loadData();
-    const timer = setInterval(() => void loadData(), 3500);
+    const timer = setInterval(() => void loadData(), 5000);
     return () => clearInterval(timer);
   }, [loadData]);
+
+  const { decryptMessages, encryptOutgoing, getRecipientsForTarget, safetyCode } = e2ee;
+
+  useEffect(() => {
+    let cancelled = false;
+    if (messages.length === 0) {
+      setDecryptedMap({});
+      return;
+    }
+    void decryptMessages(messages, "mgmt-thread").then((map) => {
+      if (!cancelled) setDecryptedMap(map);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [decryptMessages, messages]);
+
+  const e2eePeerReady = e2ee.getRecipientsForTarget("MANAGER").length > 0;
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -81,10 +102,11 @@ export function PortalManagementConnectPanel({
     if (!text) return;
     setSendingMsg(true);
     try {
+      const { body: payloadBody } = await e2ee.encryptOutgoing(text, "MANAGER", "mgmt-thread");
       const res = await fetch(apiEndpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "SEND_MESSAGE", body: text }),
+        body: JSON.stringify({ action: "SEND_MESSAGE", body: payloadBody }),
       });
       if (res.ok) {
         setDraftMsg("");
@@ -116,7 +138,7 @@ export function PortalManagementConnectPanel({
       if (res.ok && data.roomUrl) {
         setNewMeetingTitle("");
         if (instantJoin) {
-          router.push(data.roomUrl);
+          window.location.assign(data.roomUrl);
           return;
         }
         setNotice(`Online meeting room ready: ${data.roomUrl}`);
@@ -169,26 +191,39 @@ export function PortalManagementConnectPanel({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left: Direct Text Messaging with Via Codos Managers */}
         <div className="lg:col-span-6 rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden flex flex-col min-h-[500px]">
-          <div className="bg-[#0A192F] text-white px-5 py-4 flex items-center justify-between">
+          <div className="bg-[#0A192F] text-white px-5 py-4 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <MessageSquare className="h-4 w-4 text-sky-300" />
               <div>
                 <div className="text-sm font-bold">Text Chat with Via Codos Management</div>
                 <div className="text-[11px] text-slate-300">
-                  Real-time text messages with Via Codos Managers
+                  {e2eePeerReady
+                    ? `E2EE Active (ECDH P-256 + AES-256-GCM · Device Key ${e2ee.safetyCode})`
+                    : `Device Key ${e2ee.safetyCode} · Waiting for Manager E2EE key sync`}
                 </div>
               </div>
             </div>
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                e2eePeerReady
+                  ? "bg-emerald-500/20 text-emerald-300"
+                  : "bg-amber-500/20 text-amber-200"
+              }`}
+            >
+              <Lock className="h-3 w-3" />
+              {e2eePeerReady ? "E2EE Verified" : "TLS Ready"}
+            </span>
           </div>
 
           <div className="flex-1 p-5 space-y-2.5 overflow-y-auto max-h-[360px] bg-[#F8FAFC]">
             {messages.length === 0 ? (
               <div className="text-center py-12 text-xs text-slate-500">
-                No messages yet. Start a direct text conversation with Via Codos Management below.
+                No messages yet. Start an end-to-end encrypted text conversation with Via Codos Management below.
               </div>
             ) : (
               messages.map((m) => {
                 const isSelf = m.senderRole === viewerRole;
+                const dec = decryptedMap[m.id];
                 return (
                   <div
                     key={m.id}
@@ -198,10 +233,15 @@ export function PortalManagementConnectPanel({
                         : "mr-auto bg-white border border-slate-200 text-[#0A0F1A]"
                     }`}
                   >
-                    <div className="text-[10px] opacity-75 font-semibold mb-0.5">
-                      {m.senderName} · {new Date(m.createdAt).toLocaleTimeString()}
+                    <div className="text-[10px] opacity-75 font-semibold mb-0.5 flex items-center justify-between gap-2">
+                      <span>
+                        {m.senderName} · {new Date(m.createdAt).toLocaleTimeString()}
+                      </span>
+                      {dec?.isEncrypted && <Lock className="h-2.5 w-2.5 shrink-0 opacity-80" />}
                     </div>
-                    <div className="whitespace-pre-wrap leading-relaxed">{m.body}</div>
+                    <div className="whitespace-pre-wrap leading-relaxed">
+                      {dec ? dec.text : m.body}
+                    </div>
                   </div>
                 );
               })
@@ -326,13 +366,13 @@ export function PortalManagementConnectPanel({
                       </div>
                     </div>
 
-                    <Link
+                    <a
                       href={m.roomUrl}
                       className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
                     >
                       Join Meeting Room
                       <ExternalLink className="h-3.5 w-3.5" />
-                    </Link>
+                    </a>
                   </div>
                 ))}
               </div>

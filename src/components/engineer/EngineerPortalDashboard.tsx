@@ -10,6 +10,7 @@ import {
   ClipboardList,
   Clock,
   ExternalLink,
+  Lock,
   LogOut,
   MessageSquare,
   Plus,
@@ -20,6 +21,8 @@ import {
   Video,
 } from "lucide-react";
 import { PortalManagementConnectPanel } from "@/components/PortalManagementConnectPanel";
+import { useE2eePortalChannel } from "@/lib/use-e2ee-chat";
+import type { DecryptedTextResult } from "@/lib/e2ee-client";
 
 interface TaskItem {
   id: string;
@@ -43,6 +46,7 @@ interface InterviewItem {
   scheduledSlot: string;
   timezone: string;
   status: string;
+  questionCount?: number;
   questions: string[];
   transcript: Array<{
     question: string;
@@ -106,7 +110,11 @@ type PortalTab = "tasks" | "interviews" | "messages" | "meetings" | "management"
 
 export function EngineerPortalDashboard() {
   const router = useRouter();
+  const e2ee = useE2eePortalChannel("engineer");
   const [data, setData] = useState<WorkspacePayload | null>(null);
+  const [decryptedClientMsgs, setDecryptedClientMsgs] = useState<
+    Record<string, DecryptedTextResult>
+  >({});
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<PortalTab>("tasks");
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
@@ -130,6 +138,7 @@ export function EngineerPortalDashboard() {
   const [sendingMsg, setSendingMsg] = useState(false);
 
   const loadWorkspace = useCallback(async () => {
+    if (typeof document !== "undefined" && document.hidden) return;
     try {
       const res = await fetch("/api/engineer/workspace", { cache: "no-store" });
       if (res.status === 401) {
@@ -165,7 +174,7 @@ export function EngineerPortalDashboard() {
 
   useEffect(() => {
     void loadWorkspace();
-    const timer = setInterval(() => void loadWorkspace(), 4500);
+    const timer = setInterval(() => void loadWorkspace(), 6500);
     return () => clearInterval(timer);
   }, [loadWorkspace]);
 
@@ -249,17 +258,44 @@ export function EngineerPortalDashboard() {
     }
   };
 
+  const activeMessages = data ? data.messages.filter((m) => m.pipelineRequestId === selectedPipeId) : [];
+  const activeEngagement = data?.engagements.find((e) => e.id === selectedPipeId);
+  const e2eeClientReady = activeEngagement
+    ? e2ee.getRecipientsForTarget(`client:${activeEngagement.client.id}`).length > 0
+    : false;
+
+  const { decryptMessages: decryptEngMessages } = e2ee;
+
+  useEffect(() => {
+    let cancelled = false;
+    const msgs = data ? data.messages.filter((m) => m.pipelineRequestId === selectedPipeId) : [];
+    if (!selectedPipeId || msgs.length === 0) {
+      setDecryptedClientMsgs({});
+      return;
+    }
+    void decryptEngMessages(msgs, `pipe:${selectedPipeId}`).then((map) => {
+      if (!cancelled) setDecryptedClientMsgs(map);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [data, decryptEngMessages, selectedPipeId]);
+
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedPipeId || !chatText.trim()) return;
     setSendingMsg(true);
     try {
+      const targetKey = activeEngagement ? `client:${activeEngagement.client.id}` : "";
+      const { body: payloadBody } = targetKey
+        ? await e2ee.encryptOutgoing(chatText.trim(), targetKey, `pipe:${selectedPipeId}`)
+        : { body: chatText.trim() };
       const res = await fetch("/api/engineer/messages", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           pipelineRequestId: selectedPipeId,
-          body: chatText.trim(),
+          body: payloadBody,
         }),
       });
       if (res.ok) {
@@ -279,17 +315,29 @@ export function EngineerPortalDashboard() {
     );
   }
 
-  const allInterviews = data.engagements.flatMap((eng) =>
-    eng.interviews.map((iv) => ({ ...iv, engagement: eng }))
+  const statusRank: Record<string, number> = {
+    IN_PROGRESS: 0,
+    SCHEDULED: 1,
+    COMPLETED: 2,
+  };
+  const allInterviews = data.engagements
+    .flatMap((eng) => eng.interviews.map((iv) => ({ ...iv, engagement: eng })))
+    .sort((a, b) => {
+      const rankDiff = (statusRank[a.status] ?? 9) - (statusRank[b.status] ?? 9);
+      if (rankDiff !== 0) return rankDiff;
+      return new Date(b.scheduledSlot).getTime() - new Date(a.scheduledSlot).getTime();
+    });
+
+  const pendingClientRequests = data.engagements.filter(
+    (eng) =>
+      ["REQUESTED", "APPROVED"].includes(eng.stage) &&
+      !eng.interviews.some((iv) => iv.status === "SCHEDULED" || iv.status === "IN_PROGRESS")
   );
   const allMeetings = data.engagements.flatMap((eng) =>
     eng.meetings.map((m) => ({ ...m, engagement: eng }))
   );
   const filteredTasks = data.tasks.filter(
     (t) => taskFilter === "ALL" || t.status === taskFilter
-  );
-  const activeMessages = data.messages.filter(
-    (m) => m.pipelineRequestId === selectedPipeId
   );
 
   return (
@@ -361,8 +409,11 @@ export function EngineerPortalDashboard() {
             {
               id: "interviews" as const,
               label: "AI & Live Interviews",
-              count: allInterviews.length,
-              sub: `${allInterviews.filter((i) => i.status !== "COMPLETED").length} upcoming/live`,
+              count: allInterviews.length + pendingClientRequests.length,
+              sub: `${
+                allInterviews.filter((i) => i.status !== "COMPLETED").length +
+                pendingClientRequests.length
+              } pending/live`,
               icon: Video,
             },
             {
@@ -576,7 +627,40 @@ export function EngineerPortalDashboard() {
             <h2 className="font-heading text-lg font-bold text-[#0A0F1A]">
               Scheduled Live Interviews &amp; AI Questionnaires
             </h2>
-            {allInterviews.length === 0 ? (
+
+            {pendingClientRequests.length > 0 && (
+              <div className="space-y-2.5">
+                {pendingClientRequests.map((reqEng) => (
+                  <div
+                    key={reqEng.id}
+                    className="rounded-2xl border-2 border-amber-300 bg-amber-50/70 p-5 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-full bg-amber-200 px-2.5 py-0.5 text-[10px] font-bold uppercase text-amber-900">
+                          New Client Interview Request · {reqEng.stage}
+                        </span>
+                        <span className="text-xs font-bold text-[#0A192F]">
+                          {reqEng.client.companyName}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-700">
+                        {reqEng.stage === "REQUESTED"
+                          ? "This client requested your profile and is awaiting Admin dossier release before picking your interview slot."
+                          : "Admin approved this client engagement. The client can schedule your AI / Live interview slot anytime — it will appear right below as soon as scheduled."}
+                      </p>
+                      {reqEng.requestNotes && (
+                        <p className="text-[11px] text-slate-600">
+                          Notes: {reqEng.requestNotes}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {allInterviews.length === 0 && pendingClientRequests.length === 0 ? (
               <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
                 No AI or live interviews have been scheduled yet.
               </div>
@@ -606,9 +690,11 @@ export function EngineerPortalDashboard() {
                           <span className="text-xs font-bold text-[#0A192F]">
                             {iv.engagement.client.companyName}
                           </span>
-                          <span className="text-xs text-slate-500">
-                            · {iv.questions.length} Question(s)
-                          </span>
+                          {iv.status === "COMPLETED" && (
+                            <span className="text-xs text-slate-500">
+                              · {iv.questions.length} Question(s)
+                            </span>
+                          )}
                         </div>
                         <div className="text-xs text-slate-600">
                           Scheduled Slot: <strong>{new Date(iv.scheduledSlot).toLocaleString()}</strong> ({iv.timezone})
@@ -616,24 +702,14 @@ export function EngineerPortalDashboard() {
                       </div>
 
                       <div className="flex flex-wrap gap-2.5">
-                        <Link
+                        <a
                           href={`/interview/${iv.token}`}
                           className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
                         >
                           <Video className="h-3.5 w-3.5" />
                           Join Live AI Video Room
                           <ExternalLink className="h-3 w-3" />
-                        </Link>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedInterviewId(isExpanded ? null : iv.id)
-                          }
-                          className="inline-flex items-center gap-1.5 rounded-full border border-[#0A192F] px-4 py-2 text-xs font-semibold text-[#0A192F] hover:bg-slate-50 transition"
-                        >
-                          <Bot className="h-3.5 w-3.5" />
-                          {isExpanded ? "Hide Written Q&A" : "Answer AI Questions Here"}
-                        </button>
+                        </a>
                       </div>
                     </div>
 
@@ -648,59 +724,40 @@ export function EngineerPortalDashboard() {
                       </div>
                     )}
 
-                    {/* Expanded Inline AI Question Answering Section */}
-                    {(isExpanded || iv.status !== "COMPLETED") && (
-                      <div className="space-y-3 pt-1">
-                        <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                          AI Interview Prompts ({iv.questions.length})
-                        </div>
-                        {iv.questions.map((q, qIdx) => (
-                          <div
-                            key={qIdx}
-                            className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4 space-y-2"
-                          >
-                            <div className="text-xs font-bold text-[#0A192F]">
-                              Question {qIdx + 1}: {q}
-                            </div>
-                            <textarea
-                              rows={3}
-                              value={drafts[String(qIdx)] ?? ""}
-                              onChange={(e) =>
-                                setAnswerDrafts({
-                                  ...answerDrafts,
-                                  [iv.id]: {
-                                    ...(answerDrafts[iv.id] || {}),
-                                    [String(qIdx)]: e.target.value,
-                                  },
-                                })
-                              }
-                              placeholder="Write your technical answer for this AI interview question..."
-                              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs focus:border-[#0A192F] focus:outline-none"
-                            />
-                          </div>
-                        ))}
+                    {iv.status !== "COMPLETED" && (
+                      <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] px-4 py-3 text-xs text-slate-600">
+                        Questions are confidential until you enter the live video room and the hiring client clicks <strong>Start Interview</strong>. You can talk live via camera and microphone inside the room first.
+                      </div>
+                    )}
 
-                        <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
-                          <button
-                            type="button"
-                            disabled={savingInterviewId === iv.id}
-                            onClick={() => void handleSaveInterviewAnswers(iv.id, false)}
-                            className="rounded-full border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-                          >
-                            Save Draft Answers
-                          </button>
-                          <button
-                            type="button"
-                            disabled={savingInterviewId === iv.id}
-                            onClick={() => void handleSaveInterviewAnswers(iv.id, true)}
-                            className="inline-flex items-center gap-1.5 rounded-full bg-[#0A192F] px-5 py-2 text-xs font-bold text-white hover:bg-[#1E3A8A] disabled:opacity-50"
-                          >
-                            <Sparkles className="h-3.5 w-3.5" />
-                            {savingInterviewId === iv.id
-                              ? "Submitting..."
-                              : "Submit All AI Answers"}
-                          </button>
-                        </div>
+                    {/* Completed Transcript Review Only (after Hiring Client finishes the interview) */}
+                    {iv.status === "COMPLETED" && iv.transcript.length > 0 && (
+                      <div className="space-y-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedInterviewId(isExpanded ? null : iv.id)
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-full border border-[#0A192F] px-3.5 py-1.5 text-[11px] font-semibold text-[#0A192F] hover:bg-slate-50 transition"
+                        >
+                          <Bot className="h-3.5 w-3.5" />
+                          {isExpanded ? "Hide Completed Q&A Transcript" : "View Completed Q&A Transcript"}
+                        </button>
+                        {isExpanded && (
+                          <div className="space-y-2 pt-2">
+                            {iv.transcript.map((item, qIdx) => (
+                              <div
+                                key={qIdx}
+                                className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5 text-xs space-y-1"
+                              >
+                                <div className="font-bold text-[#0A192F]">
+                                  Q{qIdx + 1}: {item.question}
+                                </div>
+                                <div className="text-slate-700">{item.answer}</div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -748,11 +805,19 @@ export function EngineerPortalDashboard() {
                     Direct Client Thread
                   </div>
                   <div className="text-[11px] text-slate-500">
-                    Share technical clarifications, schedules, or deliverable updates with the hiring client.
+                    {e2eeClientReady
+                      ? `End-to-End Encrypted · Key ${e2ee.safetyCode}`
+                      : `Share deliverables & updates (Key ${e2ee.safetyCode})`}
                   </div>
                 </div>
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700">
-                  <CheckCircle2 className="h-3 w-3" /> Synced Live
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                    e2eeClientReady
+                      ? "bg-emerald-100 text-emerald-700"
+                      : "bg-slate-100 text-slate-600"
+                  }`}
+                >
+                  <Lock className="h-3 w-3" /> {e2eeClientReady ? "E2EE Verified" : "Synced Live"}
                 </span>
               </div>
 
@@ -764,13 +829,17 @@ export function EngineerPortalDashboard() {
                 ) : (
                   activeMessages.map((msg) => {
                     const isMe = msg.senderRole === "engineer";
+                    const dec = decryptedClientMsgs[msg.id];
                     return (
                       <div
                         key={msg.id}
                         className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}
                       >
-                        <div className="text-[10px] text-slate-400 mb-1">
-                          {msg.senderName} · {new Date(msg.createdAt).toLocaleString()}
+                        <div className="text-[10px] text-slate-400 mb-1 flex items-center gap-1.5">
+                          <span>
+                            {msg.senderName} · {new Date(msg.createdAt).toLocaleString()}
+                          </span>
+                          {dec?.isEncrypted && <Lock className="h-2.5 w-2.5 text-emerald-600" />}
                         </div>
                         <div
                           className={`max-w-[82%] rounded-2xl px-4 py-2.5 text-xs leading-relaxed ${
@@ -779,7 +848,7 @@ export function EngineerPortalDashboard() {
                               : "bg-slate-100 text-[#0A0F1A] border border-slate-200"
                           }`}
                         >
-                          {msg.body}
+                          {dec ? dec.text : msg.body}
                         </div>
                       </div>
                     );
@@ -843,13 +912,13 @@ export function EngineerPortalDashboard() {
                       const match = m.meetingLink.match(/(3way-[a-z0-9-]+|mgmt-[a-z0-9-]+)$/i);
                       const roomHref = match ? `/meeting/${match[1]}` : m.meetingLink;
                       return (
-                        <Link
+                        <a
                           href={roomHref}
                           className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
                         >
                           <Video className="h-3.5 w-3.5" />
                           Join Online Meeting Room →
-                        </Link>
+                        </a>
                       );
                     })()}
                     {m.notes && (

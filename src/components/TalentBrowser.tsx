@@ -373,19 +373,20 @@ export function TalentBrowser({
               </span>
               <button
                 type="button"
-                disabled={p.placementStatus === "PLACED"}
                 onClick={() => {
                   setSelectedProfile(p);
                   setRequestStatusMsg(null);
                 }}
                 className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition ${
                   p.placementStatus === "PLACED"
-                    ? "bg-slate-100 text-slate-400 cursor-not-allowed"
+                    ? "border border-[#0A192F] bg-white text-[#0A192F] hover:bg-[#0A192F] hover:text-white"
                     : "bg-[#0A192F] text-white hover:bg-[#1E3A8A]"
                 }`}
               >
-                {p.placementStatus === "PLACED" ? "Placed" : "Request Full Profile"}
-                {p.placementStatus !== "PLACED" && <ArrowRight className="h-3.5 w-3.5" />}
+                {p.placementStatus === "PLACED"
+                  ? "Request Client Interview"
+                  : "Request Full Profile"}
+                <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </div>
           </div>

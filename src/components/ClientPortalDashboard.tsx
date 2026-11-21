@@ -23,8 +23,11 @@ import {
   ArrowRight,
   Bell,
   Download,
+  Lock,
 } from "lucide-react";
 import { PortalManagementConnectPanel } from "@/components/PortalManagementConnectPanel";
+import { useE2eePortalChannel } from "@/lib/use-e2ee-chat";
+import type { DecryptedTextResult } from "@/lib/e2ee-client";
 
 interface BillingPlanItem {
   id: string;
@@ -198,12 +201,16 @@ export function ClientPortalDashboard() {
   const [meetingNotes, setMeetingNotes] = useState("");
   const [editingNoteMap, setEditingNoteMap] = useState<Record<string, string>>({});
 
+  const e2ee = useE2eePortalChannel("client");
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const [messagesByPipe, setMessagesByPipe] = useState<
     Record<
       string,
       Array<{ id: string; senderRole: string; senderName: string; body: string; createdAt: string }>
     >
+  >({});
+  const [decryptedPipeMsgs, setDecryptedPipeMsgs] = useState<
+    Record<string, Record<string, DecryptedTextResult>>
   >({});
   const [tasksByPipe, setTasksByPipe] = useState<
     Record<
@@ -277,6 +284,7 @@ export function ClientPortalDashboard() {
   };
 
   const loadCollaboration = async () => {
+    if (typeof document !== "undefined" && document.hidden) return;
     try {
       const res = await fetch("/api/portal/collaboration", { cache: "no-store" });
       if (res.ok) {
@@ -428,17 +436,43 @@ export function ClientPortalDashboard() {
       void loadData();
     }
 
-    const timer = setInterval(() => void loadCollaboration(), 5000);
+    const timer = setInterval(() => void loadCollaboration(), 8000);
     return () => clearInterval(timer);
   }, []);
+
+  const { decryptMessages: decryptClientPipeMessages } = e2ee;
+
+  useEffect(() => {
+    let cancelled = false;
+    const pipeEntries = Object.entries(messagesByPipe);
+    if (pipeEntries.length === 0) {
+      setDecryptedPipeMsgs({});
+      return;
+    }
+    void Promise.all(
+      pipeEntries.map(async ([pid, msgs]) => {
+        const map = await decryptClientPipeMessages(msgs, `pipe:${pid}`);
+        return [pid, map] as const;
+      })
+    ).then((pairs) => {
+      if (!cancelled) setDecryptedPipeMsgs(Object.fromEntries(pairs));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [decryptClientPipeMessages, messagesByPipe]);
 
   const handleSendClientMessage = async (pipeId: string) => {
     const text = (msgDraftMap[pipeId] || "").trim();
     if (!text) return;
+    const targetPipe = requests.find((r) => r.id === pipeId);
+    const { body: payloadBody } = targetPipe
+      ? await e2ee.encryptOutgoing(text, `engineer:${targetPipe.talent.id}`, `pipe:${pipeId}`)
+      : { body: text };
     const res = await fetch("/api/portal/collaboration", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pipelineRequestId: pipeId, type: "MESSAGE", body: text }),
+      body: JSON.stringify({ pipelineRequestId: pipeId, type: "MESSAGE", body: payloadBody }),
     });
     if (res.ok) {
       setMsgDraftMap({ ...msgDraftMap, [pipeId]: "" });
@@ -518,7 +552,7 @@ export function ClientPortalDashboard() {
       setMeetingModalPipe(null);
       setMeetingNotes("");
       if (instantJoin && roomHref) {
-        router.push(roomHref);
+        window.location.assign(roomHref);
         return;
       }
       setActionMsg(
@@ -1020,19 +1054,19 @@ export function ClientPortalDashboard() {
                                   Slot: {new Date(latestInterview.scheduledSlot).toLocaleString()}
                                 </div>
                                 <div className="flex flex-col gap-1.5 pt-0.5">
-                                  <Link
+                                  <a
                                     href={`/interview/${latestInterview.token}?mode=client`}
                                     className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#1D4ED8] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#0A192F] transition"
                                   >
                                     <Video className="h-3.5 w-3.5" />
                                     Watch Live &amp; Interview Engineer
-                                  </Link>
-                                  <Link
+                                  </a>
+                                  <a
                                     href={`/interview/${latestInterview.token}`}
                                     className="inline-flex items-center gap-1 text-[11px] text-slate-500 font-medium hover:text-[#1D4ED8] hover:underline"
                                   >
                                     Engineer Invite Room Link <ExternalLink className="h-3 w-3" />
-                                  </Link>
+                                  </a>
                                 </div>
                               </div>
                             ) : (
@@ -1100,7 +1134,7 @@ export function ClientPortalDashboard() {
                                     ? `/meeting/${match[1]}`
                                     : latestMeeting.meetingLink;
                                   return (
-                                    <Link
+                                    <a
                                       href={roomHref}
                                       className="w-full inline-flex items-center justify-center gap-1.5 rounded-full bg-[#1D4ED8] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#0A192F] transition"
                                     >
@@ -1108,7 +1142,7 @@ export function ClientPortalDashboard() {
                                       {step4Done
                                         ? "Open Platform Meeting Room →"
                                         : "Enter Platform 3-Way Room →"}
-                                    </Link>
+                                    </a>
                                   );
                                 })()}
                                 {!step4Done && (
@@ -1361,8 +1395,19 @@ export function ClientPortalDashboard() {
                     </div>
                   )}
 
-                  {/* Engineer Tasks & Live Client-Engineer Messaging */}
-                  {isApprovedOrLater && (
+                  {/* Locked notice before full pipeline completion; Task Assignment & Direct Chat unlock at HIRED */}
+                  {isApprovedOrLater && pipe.stage !== "HIRED" && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50/75 px-4 py-3.5 text-xs text-amber-950 flex items-start gap-2.5">
+                      <Lock className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+                      <div>
+                        <strong>Complete the Pipeline to Assign Tasks &amp; Message Directly:</strong>{" "}
+                        Finish the remaining steps above (AI Interview → 3-Way Management Meeting → Signed Agreements → Step 6 Payment) — once your pipeline is complete (<strong>HIRED</strong>), you can assign tasks and message <strong>{pipe.talent.profileCode}</strong> right here.
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Engineer Tasks & Live Client-Engineer Messaging (Only after Pipeline Complete / HIRED) */}
+                  {pipe.stage === "HIRED" && (
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-1">
                       {/* Tasks Assigned to Engineer */}
                       <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4 space-y-3">
@@ -1428,28 +1473,44 @@ export function ClientPortalDashboard() {
                             <MessageSquare className="h-4 w-4 text-[#1D4ED8]" />
                             Communicate with {pipe.talent.profileCode}
                           </span>
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              e2ee.getRecipientsForTarget(`engineer:${pipe.talent.id}`).length > 0
+                                ? "bg-emerald-100 text-emerald-700"
+                                : "bg-slate-200 text-slate-600"
+                            }`}
+                          >
+                            <Lock className="h-2.5 w-2.5" />
+                            {e2ee.getRecipientsForTarget(`engineer:${pipe.talent.id}`).length > 0
+                              ? "E2EE Verified"
+                              : `Key ${e2ee.safetyCode}`}
+                          </span>
                         </div>
                         <div className="space-y-1.5 max-h-40 overflow-y-auto">
                           {(messagesByPipe[pipe.id] || []).length === 0 ? (
                             <div className="text-[11px] text-slate-500">
-                              Start a direct message thread with {pipe.talent.profileCode}.
+                              Start an end-to-end encrypted direct message thread with {pipe.talent.profileCode}.
                             </div>
                           ) : (
-                            (messagesByPipe[pipe.id] || []).map((m) => (
-                              <div
-                                key={m.id}
-                                className={`rounded-lg px-3 py-2 text-xs ${
-                                  m.senderRole === "client"
-                                    ? "bg-[#0A192F] text-white ml-6"
-                                    : "bg-white border border-slate-200 text-[#0A0F1A] mr-6"
-                                }`}
-                              >
-                                <div className="text-[10px] opacity-75 mb-0.5">
-                                  {m.senderName}
+                            (messagesByPipe[pipe.id] || []).map((m) => {
+                              const dec = decryptedPipeMsgs[pipe.id]?.[m.id];
+                              return (
+                                <div
+                                  key={m.id}
+                                  className={`rounded-lg px-3 py-2 text-xs ${
+                                    m.senderRole === "client"
+                                      ? "bg-[#0A192F] text-white ml-6"
+                                      : "bg-white border border-slate-200 text-[#0A0F1A] mr-6"
+                                  }`}
+                                >
+                                  <div className="text-[10px] opacity-75 mb-0.5 flex items-center justify-between gap-2">
+                                    <span>{m.senderName}</span>
+                                    {dec?.isEncrypted && <Lock className="h-2.5 w-2.5 opacity-80" />}
+                                  </div>
+                                  <div>{dec ? dec.text : m.body}</div>
                                 </div>
-                                <div>{m.body}</div>
-                              </div>
-                            ))
+                              );
+                            })
                           )}
                         </div>
                         <div className="flex gap-2">
@@ -1497,6 +1558,14 @@ export function ClientPortalDashboard() {
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
                         <button
                           type="button"
+                          onClick={() => setInterviewModalPipe(pipe)}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-[#0A192F] bg-white px-4 py-2 text-xs font-bold text-[#0A192F] hover:bg-[#0A192F] hover:text-white transition"
+                        >
+                          <Bot className="h-3.5 w-3.5" />
+                          Schedule Follow-Up Interview
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => setPortalTab("payments")}
                           className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
                         >
@@ -1516,6 +1585,31 @@ export function ClientPortalDashboard() {
                       </div>
                     </div>
                   )}
+
+                  {pipe.stage === "HIRED" && (() => {
+                    const activeFollowUp = pipe.interviews.find((iv) => iv.status !== "COMPLETED");
+                    if (!activeFollowUp) return null;
+                    return (
+                      <div className="rounded-xl border border-sky-200 bg-sky-50/60 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+                        <div>
+                          <strong className="text-[#0A192F]">
+                            Scheduled Follow-Up Interview ({activeFollowUp.status})
+                          </strong>
+                          <div className="text-slate-600 mt-0.5">
+                            Slot: {new Date(activeFollowUp.scheduledSlot).toLocaleString()}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <a
+                            href={`/interview/${activeFollowUp.token}?mode=client`}
+                            className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-1.5 font-bold text-white hover:bg-[#0A192F]"
+                          >
+                            <Video className="h-3.5 w-3.5" /> Watch Live &amp; Interview Engineer
+                          </a>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             );
