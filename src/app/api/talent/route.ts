@@ -18,12 +18,25 @@ export async function GET(req: NextRequest) {
   if (availability && availability !== "ALL") where.availability = availability;
   if (minExp > 0) where.yearsExperience = { gte: minExp };
 
-  const raw = await prisma.talentProfile.findMany({
-    where,
-    orderBy: [{ visibilityFlag: "asc" }, { profileCode: "asc" }],
-  });
+  const [raw, activePipelineRows] = await Promise.all([
+    prisma.talentProfile.findMany({
+      where,
+      orderBy: [{ visibilityFlag: "asc" }, { profileCode: "asc" }],
+    }),
+    prisma.profileRequest.findMany({
+      where: { stage: { notIn: ["REJECTED", "RELEASED"] } },
+      select: { talentId: true },
+      distinct: ["talentId"],
+    }),
+  ]);
+  const busyTalentIds = new Set(activePipelineRows.map((r) => r.talentId));
 
-  const anonymized = raw.map(anonymizeTalentProfile).filter((p) => {
+  const anonymized = raw
+    .map((p) => ({
+      ...anonymizeTalentProfile(p),
+      inActivePipeline: busyTalentIds.has(p.id),
+    }))
+    .filter((p) => {
     if (skill && !p.skills.some((s) => s.toLowerCase().includes(skill))) {
       return false;
     }

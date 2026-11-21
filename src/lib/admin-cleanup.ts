@@ -107,6 +107,40 @@ export async function deleteClientCompletely(clientId: string): Promise<{
 }
 
 /**
+ * Releases an engineer from any active placement or in-progress pipeline requests
+ * back to the AVAILABLE bench so new clients can request them again.
+ */
+export async function releaseEngineerToAvailableBench(talentId: string) {
+  const releasedTalent = await prisma.talentProfile.update({
+    where: { id: talentId },
+    data: { placementStatus: "AVAILABLE", status: "PUBLISHED" },
+  });
+
+  await prisma.profileRequest.updateMany({
+    where: {
+      talentId,
+      stage: { notIn: ["REJECTED", "RELEASED"] },
+    },
+    data: {
+      stage: "RELEASED",
+    },
+  });
+
+  await safeExec(async () => {
+    const now = new Date().toISOString();
+    await prisma.$executeRaw`
+      UPDATE "MonthlyBillingPlan"
+      SET "status" = 'PAUSED',
+          "updatedAt" = ${now}
+      WHERE "talentId" = ${talentId}
+        AND "status" = 'ACTIVE'
+    `;
+  });
+
+  return releasedTalent;
+}
+
+/**
  * Permanently deletes an engineer's TalentProfile, portal account, linked job application,
  * tasks, messages, meetings, signatures, and pipeline requests.
  */

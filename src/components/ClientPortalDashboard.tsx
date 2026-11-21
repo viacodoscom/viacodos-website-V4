@@ -270,6 +270,7 @@ export function ClientPortalDashboard() {
       monthlyRateUsd: number;
       availability: string;
       placementStatus: string;
+      inActivePipeline?: boolean;
       skills: string[];
     }>
   >([]);
@@ -2902,9 +2903,12 @@ export function ClientPortalDashboard() {
                   })
                   .map((bp) => {
                     const checked = selectedRequestTalentIds.includes(bp.id);
-                    const isAlreadyAssigned = bp.placementStatus === "PLACED";
+                    const isAlreadyAssigned =
+                      bp.placementStatus === "PLACED" || Boolean(bp.inActivePipeline);
                     const hasOpenRequest = requests.some(
-                      (r) => r.talent.id === bp.id && r.stage === "REQUESTED"
+                      (r) =>
+                        r.talent.id === bp.id &&
+                        !["REJECTED", "RELEASED"].includes(r.stage)
                     );
                     return (
                       <label
@@ -2935,7 +2939,7 @@ export function ClientPortalDashboard() {
                             <span className="text-[11px] text-slate-500">({bp.domainName})</span>
                             {isAlreadyAssigned ? (
                               <span className="rounded-full bg-amber-100 text-amber-800 px-2 py-0.5 text-[10px] font-bold">
-                                Already Assigned · Blocked Until Released
+                                Already Assigned · Until Released
                               </span>
                             ) : hasOpenRequest ? (
                               <span className="rounded-full bg-amber-100 text-amber-800 px-2 py-0.5 text-[10px] font-bold">

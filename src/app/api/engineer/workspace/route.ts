@@ -36,7 +36,7 @@ export async function GET() {
     prisma.profileRequest.findMany({
       where: {
         talentId: session.talentId,
-        stage: { notIn: ["REJECTED"] },
+        stage: { notIn: ["REJECTED", "RELEASED"] },
       },
       include: {
         client: {

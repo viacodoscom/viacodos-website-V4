@@ -764,7 +764,8 @@ export function AdminTalentPipelinePanel({
                     <ExternalLink className="h-3 w-3" /> Engineer Sign Link
                   </a>
                 )}
-                {r.talent.placementStatus === "PLACED" && (
+                {(r.talent.placementStatus === "PLACED" ||
+                  !["REJECTED", "RELEASED"].includes(r.stage)) && (
                   <button
                     type="button"
                     onClick={() => void releaseEngineer(r.talentId, r.talent.profileCode)}

@@ -9,14 +9,20 @@ import { TalentBrowser } from "@/components/TalentBrowser";
 export const dynamic = "force-dynamic";
 
 export default async function TalentPage() {
-  const [rawProfiles, domains, session] = await Promise.all([
+  const [rawProfiles, domains, session, activePipelineRows] = await Promise.all([
     prisma.talentProfile.findMany({
       where: { status: "PUBLISHED" },
       orderBy: [{ visibilityFlag: "asc" }, { profileCode: "asc" }],
     }),
     prisma.talentDomain.findMany({ orderBy: { sortOrder: "asc" } }),
     getClientSession(),
+    prisma.profileRequest.findMany({
+      where: { stage: { notIn: ["REJECTED", "RELEASED"] } },
+      select: { talentId: true },
+      distinct: ["talentId"],
+    }),
   ]);
+  const busyTalentIds = new Set(activePipelineRows.map((r) => r.talentId));
 
   let verificationStatus: string | null = null;
   if (session) {
@@ -35,7 +41,10 @@ export default async function TalentPage() {
       <section className="py-12 bg-white">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <TalentBrowser
-            initialProfiles={rawProfiles.map(anonymizeTalentProfile)}
+            initialProfiles={rawProfiles.map((p) => ({
+              ...anonymizeTalentProfile(p),
+              inActivePipeline: busyTalentIds.has(p.id),
+            }))}
             domains={domains}
             isClientLoggedIn={Boolean(session)}
             clientVerificationStatus={verificationStatus}

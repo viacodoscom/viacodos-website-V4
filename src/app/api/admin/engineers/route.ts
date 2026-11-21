@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAdminSession, hasAdminRole } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
-import { deleteEngineerCompletely } from "@/lib/admin-cleanup";
+import {
+  deleteEngineerCompletely,
+  releaseEngineerToAvailableBench,
+} from "@/lib/admin-cleanup";
 import { safeJsonParse } from "@/lib/sanitize";
 import {
   ensureEngineerStore,
@@ -39,7 +42,7 @@ export async function GET() {
         orderBy: [{ placementStatus: "desc" }, { profileCode: "asc" }],
       }),
       prisma.profileRequest.findMany({
-        where: { stage: { notIn: ["REJECTED"] } },
+        where: { stage: { notIn: ["REJECTED", "RELEASED"] } },
         include: {
           client: {
             select: {
@@ -244,10 +247,7 @@ export async function POST(req: NextRequest) {
       if (!talentId) {
         return NextResponse.json({ error: "Engineer talentId is required." }, { status: 400 });
       }
-      const releasedTalent = await prisma.talentProfile.update({
-        where: { id: talentId },
-        data: { placementStatus: "AVAILABLE", status: "PUBLISHED" },
-      });
+      const releasedTalent = await releaseEngineerToAvailableBench(talentId);
       await pauseActiveBillingPlansForTalent(talentId);
       await recordAuditLog({
         actorId: session.userId,

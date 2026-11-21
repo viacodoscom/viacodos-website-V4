@@ -40,6 +40,7 @@ export interface PublicTalentProfile {
   monthlyRateUsd: number;
   visibilityFlag: string;
   placementStatus: string;
+  inActivePipeline?: boolean;
 }
 
 /**

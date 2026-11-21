@@ -24,7 +24,10 @@ import {
   updateProjectTaskUnitByAdmin,
 } from "@/lib/project-task-store";
 import { listEngineerPortalAccounts } from "@/lib/engineer-store";
-import { deleteClientCompletely } from "@/lib/admin-cleanup";
+import {
+  deleteClientCompletely,
+  releaseEngineerToAvailableBench,
+} from "@/lib/admin-cleanup";
 import { listInterviewMetaMap } from "@/lib/google-drive";
 import { releaseEngineerEmploymentContractForPipeline } from "@/lib/legal-templates";
 
@@ -498,10 +501,7 @@ export async function POST(req: NextRequest) {
       if (!targetTalentId) {
         return NextResponse.json({ error: "talentId or requestId is required." }, { status: 400 });
       }
-      const releasedTalent = await prisma.talentProfile.update({
-        where: { id: targetTalentId },
-        data: { placementStatus: "AVAILABLE", status: "PUBLISHED" },
-      });
+      const releasedTalent = await releaseEngineerToAvailableBench(targetTalentId);
       await pauseActiveBillingPlansForTalent(targetTalentId);
       const portalAccount = (await listEngineerPortalAccounts()).find(
         (a) => a.talentId === targetTalentId

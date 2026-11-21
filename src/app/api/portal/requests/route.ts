@@ -164,11 +164,20 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const activeAnywhere = await prisma.profileRequest.findMany({
+    where: {
+      talentId: { in: talents.map((t) => t.id) },
+      stage: { notIn: ["REJECTED", "RELEASED"] },
+    },
+    select: { talentId: true, clientId: true },
+  });
+  const activePipelineTalentIds = new Set(activeAnywhere.map((r) => r.talentId));
+
   const existingAll = await prisma.profileRequest.findMany({
     where: {
       clientId: session.clientId,
       talentId: { in: talents.map((t) => t.id) },
-      stage: { notIn: ["REJECTED"] },
+      stage: { notIn: ["REJECTED", "RELEASED"] },
     },
     include: { interviews: true },
     orderBy: { createdAt: "desc" },
@@ -180,7 +189,7 @@ export async function POST(req: NextRequest) {
   let anyReRequest = false;
 
   for (const talent of talents) {
-    if (talent.placementStatus === "PLACED") {
+    if (talent.placementStatus === "PLACED" || activePipelineTalentIds.has(talent.id)) {
       skippedAssignedCodes.push(talent.profileCode);
       continue;
     }
@@ -227,7 +236,7 @@ export async function POST(req: NextRequest) {
     if (skippedAssignedCodes.length > 0 && skippedProfileCodes.length === 0) {
       return NextResponse.json(
         {
-          error: `${skippedAssignedCodes.join(", ")} already assigned to a client. Request is temporarily blocked until that engineer is released.`,
+          error: `${skippedAssignedCodes.join(", ")} is already assigned or in an active client pipeline. Request is blocked until an administrator releases this engineer in Admin Panel.`,
         },
         { status: 409 }
       );

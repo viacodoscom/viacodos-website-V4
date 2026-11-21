@@ -215,6 +215,10 @@ export function AdminEmployeeManagementPanel({
             {filtered.map((eng) => {
               const app = eng.application;
               const isExpanded = expandedId === eng.talentId || filtered.length === 1;
+              const hasActivePipeline = (eng.assignments || []).some(
+                (a: any) => !["REJECTED", "RELEASED"].includes(a.stage)
+              );
+              const isBusyOrPlaced = eng.placementStatus === "PLACED" || hasActivePipeline;
               return (
                 <div
                   key={eng.talentId}
@@ -241,15 +245,18 @@ export function AdminEmployeeManagementPanel({
                         </span>
                         <span
                           className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
-                            eng.placementStatus === "PLACED"
+                            isBusyOrPlaced
                               ? "bg-amber-100 text-amber-800"
                               : "bg-slate-200 text-slate-700"
                           }`}
                         >
-                          {eng.placementStatus === "PLACED" ? "ALREADY ASSIGNED (PLACED)" : eng.placementStatus}
+                          {eng.placementStatus === "PLACED"
+                            ? "ALREADY ASSIGNED (PLACED)"
+                            : hasActivePipeline
+                              ? "IN ACTIVE PIPELINE"
+                              : eng.placementStatus}
                         </span>
-                        {(eng.placementStatus === "PLACED" ||
-                          eng.assignments?.some((a: any) => a.stage === "HIRED")) && (
+                        {isBusyOrPlaced && (
                           <button
                             type="button"
                             disabled={releasingTalentId === eng.talentId}
@@ -365,8 +372,7 @@ export function AdminEmployeeManagementPanel({
                       >
                         {isExpanded ? "Hide Details" : "View Full Details"}
                       </button>
-                      {(eng.placementStatus === "PLACED" ||
-                        eng.assignments?.some((a: any) => a.stage === "HIRED")) && (
+                      {isBusyOrPlaced && (
                         <button
                           type="button"
                           disabled={releasingTalentId === eng.talentId}
