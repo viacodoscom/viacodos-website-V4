@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getClientSession } from "@/lib/auth";
 import { anonymizeTalentProfile } from "@/lib/sanitize";
 import { dispatchEmail } from "@/lib/email";
+import { createPortalNotifications, lookupAdminNotifyEmail } from "@/lib/notifications";
 import {
   ensurePipelineSignatureSuiteForRequest,
   sortPipelineSignatureRequests,
@@ -253,8 +254,9 @@ export async function POST(req: NextRequest) {
     .map((r) => `${r.profileCode} (${r.roleTitle})`)
     .join(", ");
 
+  const adminEmail = await lookupAdminNotifyEmail();
   await dispatchEmail({
-    toEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
+    toEmail: adminEmail,
     subject:
       createdRequests.length === 1
         ? `Profile Request [${createdRequests[0].profileCode}] from ${session.companyName}`
@@ -262,6 +264,45 @@ export async function POST(req: NextRequest) {
     bodyText: `Client ${session.name} (${session.companyName}) requested ${createdRequests.length} specialist(s):\n${summaryList}\n\nNotes: ${requestNotes || "None"}\n\nReview & manage in /admin.`,
     relatedEntity: `ProfileRequest:${createdRequests[0].id}`,
   });
+
+  try {
+    await dispatchEmail({
+      toEmail: session.email,
+      subject:
+        createdRequests.length === 1
+          ? `Profile Request Submitted: ${createdRequests[0].profileCode}`
+          : `${createdRequests.length} Profile Requests Submitted`,
+      bodyText: `Hello ${session.name},\n\nYour profile request for ${summaryList} has been submitted to Via Codos Management. You will receive an update once the full specialist dossier is reviewed and released to your Client Portal (/portal).\n\nVia Codos Delivery Team`,
+      relatedEntity: `ProfileRequest:${createdRequests[0].id}`,
+    });
+  } catch (emailErr) {
+    console.error("Client profile request confirmation email warning:", emailErr);
+  }
+
+  await createPortalNotifications([
+    {
+      recipientRole: "ADMIN",
+      recipientId: "ALL_ADMINS",
+      category: "PIPELINE",
+      title:
+        createdRequests.length === 1
+          ? `New Profile Request: ${createdRequests[0].profileCode}`
+          : `New Multi-Profile Request (${createdRequests.length})`,
+      message: `${session.companyName} (${session.name}) requested ${summaryList}.`,
+      linkUrl: "/admin",
+    },
+    {
+      recipientRole: "CLIENT",
+      recipientId: session.clientId,
+      category: "PIPELINE",
+      title:
+        createdRequests.length === 1
+          ? `Profile Request Submitted (${createdRequests[0].profileCode})`
+          : `${createdRequests.length} Profile Requests Submitted`,
+      message: `Your request for ${summaryList} is in review by Via Codos Management.`,
+      linkUrl: "/portal",
+    },
+  ]);
 
   return NextResponse.json({
     request: createdRequests[0],

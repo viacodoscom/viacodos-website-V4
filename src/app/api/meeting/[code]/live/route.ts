@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { recordAuditLog } from "@/lib/audit";
+import { dispatchEmail } from "@/lib/email";
+import {
+  createPortalNotifications,
+  lookupAdminNotifyEmail,
+  lookupEngineerNotificationContact,
+} from "@/lib/notifications";
 import { authorizeMeetingRoomParticipant } from "@/lib/meeting-auth";
 import {
   createManagementMessage,
@@ -271,6 +277,124 @@ export async function POST(
         entityLabel: code,
         summary: `${auth.name} completed online meeting room ${code} on the platform.`,
       });
+
+      if (auth.meta.isThreeWay && auth.meta.pipelineRequestId) {
+        const pipe = await prisma.profileRequest.findUnique({
+          where: { id: auth.meta.pipelineRequestId },
+          include: { client: true, talent: true },
+        });
+        if (pipe) {
+          const [adminEmail, engContact] = await Promise.all([
+            lookupAdminNotifyEmail(),
+            lookupEngineerNotificationContact(pipe.talentId),
+          ]);
+          try {
+            await dispatchEmail({
+              toEmail: pipe.client.email,
+              ccEmail: adminEmail,
+              subject: `Step 4 Done Meeting Confirmed — Proceed to Contracts [${pipe.talent.profileCode}]`,
+              bodyText: `Dear ${pipe.client.name},\n\nVia Codos Management marked your 3-way session (${code}) as Done Meeting for ${pipe.talent.profileCode}.\n\nStep 5 (Legal Contracts & E-Sign) is now unlocked in your Client Portal (/portal).\n\nVia Codos Management`,
+              relatedEntity: `ProfileRequest:${pipe.id}`,
+            });
+            if (engContact?.email) {
+              await dispatchEmail({
+                toEmail: engContact.email,
+                subject: `3-Way Alignment Meeting Completed — ${pipe.client.companyName} (${pipe.talent.profileCode})`,
+                bodyText: `Hello ${engContact.name},\n\nYour 3-way alignment meeting (${code}) with ${pipe.client.companyName} is marked completed. Watch your Engineer Portal (/engineer) for contract steps.\n\nVia Codos Management`,
+                relatedEntity: `ProfileRequest:${pipe.id}`,
+              });
+            }
+          } catch (emailErr) {
+            console.error("Live room completion email warning:", emailErr);
+          }
+          await createPortalNotifications([
+            {
+              recipientRole: "CLIENT",
+              recipientId: pipe.clientId,
+              category: "MEETING",
+              title: `Step 4 Done — Contracts Unlocked (${pipe.talent.profileCode})`,
+              message: `Your 3-way meeting (${code}) is marked Done. Proceed to Step 5 Legal Contracts in Client Portal.`,
+              linkUrl: "/portal",
+            },
+            {
+              recipientRole: "ENGINEER",
+              recipientId: pipe.talentId,
+              category: "MEETING",
+              title: `3-Way Meeting Completed (${pipe.client.companyName})`,
+              message: `Session ${code} is complete. Watch /engineer for Employment Agreement release.`,
+              linkUrl: "/engineer",
+            },
+            {
+              recipientRole: "ADMIN",
+              recipientId: "ALL_ADMINS",
+              category: "MEETING",
+              title: `3-Way Room Completed (${pipe.talent.profileCode})`,
+              message: `${auth.name} completed 3-way room ${code} for ${pipe.client.companyName}.`,
+              linkUrl: "/admin",
+            },
+          ]);
+        }
+      } else {
+        const linkedInterviewMeta = await getInterviewMetaByMeetingCode(code);
+        if (linkedInterviewMeta) {
+          const ivSession = await prisma.aiInterviewSession.findUnique({
+            where: { id: linkedInterviewMeta.interviewId },
+            include: { pipelineRequest: { include: { client: true, talent: true } } },
+          });
+          if (ivSession) {
+            const p = ivSession.pipelineRequest;
+            const [adminEmail, engContact] = await Promise.all([
+              lookupAdminNotifyEmail(),
+              lookupEngineerNotificationContact(p.talentId),
+            ]);
+            try {
+              await dispatchEmail({
+                toEmail: p.client.email,
+                ccEmail: adminEmail,
+                subject: `Live Client Interview Completed: ${p.talent.profileCode}`,
+                bodyText: `Dear ${p.client.name},\n\nYour live video interview with ${p.talent.profileCode} (${p.talent.roleTitle}) has been marked completed. You can now proceed to Step 4 (Book 3-Way Call with Management) inside /portal.\n\nVia Codos Delivery Team`,
+                relatedEntity: `AiInterviewSession:${ivSession.id}`,
+              });
+              if (engContact?.email) {
+                await dispatchEmail({
+                  toEmail: engContact.email,
+                  subject: `Live Interview Completed (${p.talent.profileCode})`,
+                  bodyText: `Hello ${engContact.name},\n\nYour live interview with ${p.client.companyName} is marked completed. Watch your Engineer Portal (/engineer) for next steps.\n\nVia Codos Delivery Team`,
+                  relatedEntity: `AiInterviewSession:${ivSession.id}`,
+                });
+              }
+            } catch (emailErr) {
+              console.error("Live interview room completion email warning:", emailErr);
+            }
+            await createPortalNotifications([
+              {
+                recipientRole: "CLIENT",
+                recipientId: p.clientId,
+                category: "INTERVIEW",
+                title: `Live Interview Completed (${p.talent.profileCode})`,
+                message: `Your Step 3 Live Interview with ${p.talent.profileCode} is marked Done. Step 4 (3-Way Call) is now open.`,
+                linkUrl: "/portal",
+              },
+              {
+                recipientRole: "ENGINEER",
+                recipientId: p.talentId,
+                category: "INTERVIEW",
+                title: `Live Interview Completed (${p.client.companyName})`,
+                message: `Your Live Interview with ${p.client.companyName} is completed.`,
+                linkUrl: "/engineer",
+              },
+              {
+                recipientRole: "ADMIN",
+                recipientId: "ALL_ADMINS",
+                category: "INTERVIEW",
+                title: `Live Interview Completed (${p.talent.profileCode})`,
+                message: `${p.client.companyName} completed Step 3 Live Interview (${code}) with ${p.talent.profileCode}.`,
+                linkUrl: "/admin",
+              },
+            ]);
+          }
+        }
+      }
 
       return NextResponse.json({ ok: true, status: "COMPLETED" });
     }

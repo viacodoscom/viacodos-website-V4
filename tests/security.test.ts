@@ -38,6 +38,7 @@ import {
 } from "../src/lib/sanitize";
 import { createPayHereCheckoutPayload, verifyPayHereNotifySignature } from "../src/lib/payments";
 import { parseAllowedClientIds } from "../src/lib/management-store";
+import { isNotificationVisibleToActor } from "../src/lib/notifications";
 import {
   decryptCompactPayloadWithAesKey,
   decryptTextMessageForDevice,
@@ -577,6 +578,65 @@ test("Agreement PDF Authorization: admin accesses all; client & engineer isolate
   );
   assert.equal(
     canDownloadAgreementForActor(clientAgreement, { kind: "engineer", talentId: "tal_1", email: "eng1@viacodos.com" }),
+    false
+  );
+});
+
+test("Notification Visibility Isolation: strict per-role and per-tenant isolation (no broadcast leaks)", () => {
+  const adminNotif = { recipientRole: "ADMIN" as const, recipientId: "ALL_ADMINS" };
+  const client1PaymentNotif = { recipientRole: "CLIENT" as const, recipientId: "client_1" };
+  const client2Notif = { recipientRole: "CLIENT" as const, recipientId: "client_2" };
+  const eng1TaskNotif = { recipientRole: "ENGINEER" as const, recipientId: "tal_1" };
+  const eng2Notif = { recipientRole: "ENGINEER" as const, recipientId: "tal_2" };
+
+  // Admin sees only ADMIN notifications
+  assert.equal(isNotificationVisibleToActor(adminNotif, { role: "ADMIN" }), true);
+  assert.equal(isNotificationVisibleToActor(client1PaymentNotif, { role: "ADMIN" }), false);
+  assert.equal(isNotificationVisibleToActor(eng1TaskNotif, { role: "ADMIN" }), false);
+
+  // Client 1 sees ONLY Client 1 notifications (blocked from Client 2, Engineer 1, and Admin)
+  assert.equal(
+    isNotificationVisibleToActor(client1PaymentNotif, { role: "CLIENT", clientId: "client_1" }),
+    true
+  );
+  assert.equal(
+    isNotificationVisibleToActor(client2Notif, { role: "CLIENT", clientId: "client_1" }),
+    false
+  );
+  assert.equal(
+    isNotificationVisibleToActor(eng1TaskNotif, { role: "CLIENT", clientId: "client_1" }),
+    false
+  );
+  assert.equal(
+    isNotificationVisibleToActor(adminNotif, { role: "CLIENT", clientId: "client_1" }),
+    false
+  );
+
+  // Engineer 1 sees ONLY Engineer 1 notifications (blocked from Client payment/admin/other engineers)
+  assert.equal(
+    isNotificationVisibleToActor(eng1TaskNotif, { role: "ENGINEER", talentId: "tal_1" }),
+    true
+  );
+  assert.equal(
+    isNotificationVisibleToActor(eng2Notif, { role: "ENGINEER", talentId: "tal_1" }),
+    false
+  );
+  assert.equal(
+    isNotificationVisibleToActor(client1PaymentNotif, { role: "ENGINEER", talentId: "tal_1" }),
+    false
+  );
+  assert.equal(
+    isNotificationVisibleToActor(adminNotif, { role: "ENGINEER", talentId: "tal_1" }),
+    false
+  );
+
+  // Empty identity never matches
+  assert.equal(
+    isNotificationVisibleToActor(client1PaymentNotif, { role: "CLIENT", clientId: "" }),
+    false
+  );
+  assert.equal(
+    isNotificationVisibleToActor(eng1TaskNotif, { role: "ENGINEER", talentId: "" }),
     false
   );
 });

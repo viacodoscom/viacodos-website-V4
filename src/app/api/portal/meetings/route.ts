@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getClientSession } from "@/lib/auth";
 import { dispatchEmail } from "@/lib/email";
+import { createPortalNotifications, lookupAdminNotifyEmail } from "@/lib/notifications";
 import { formatInstantInTimezone, getExternalMeetingPlatformLabel, isValidIanaTimezone, localSlotToUtcIso } from "@/lib/timezone";
 
 export async function POST(req: NextRequest) {
@@ -105,13 +106,42 @@ export async function POST(req: NextRequest) {
     // Ignore if table not initialized
   }
 
+  const adminEmail = await lookupAdminNotifyEmail();
   await dispatchEmail({
-    toEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
+    toEmail: adminEmail,
     ccEmail: [session.email, engineerEmail].filter(Boolean).join(", "),
     subject: `3-Way Management Meeting Confirmed [${pipe.talent.profileCode}]${externalPlatform ? ` (${externalPlatform})` : ""}`,
     bodyText: `Three-way meeting via Via Codos Management booked for ${formatInstantInTimezone(slotIso, safeTz)} (${safeTz} · UTC: ${formatInstantInTimezone(slotIso, "UTC")}).\nPlatform: ${externalPlatform || "Via Codos Built-In 3-Way Room"}\nMeeting Link: ${meeting.meetingLink}\nNotes: ${notes || "None"}\n\nNote: Management must click Done Meeting after the session finishes so the client can proceed to Step 5.`,
     relatedEntity: `ManagementMeeting:${meeting.id}`,
   });
+
+  const formattedSlot = `${formatInstantInTimezone(slotIso, safeTz)} (${safeTz})`;
+  await createPortalNotifications([
+    {
+      recipientRole: "ADMIN",
+      recipientId: "ALL_ADMINS",
+      category: "MEETING",
+      title: `3-Way Management Meeting Booked (${pipe.talent.profileCode})`,
+      message: `${session.companyName} booked a 3-way call with ${pipe.talent.profileCode} for ${formattedSlot}.`,
+      linkUrl: validatedExternalUrl ? null : meeting.meetingLink,
+    },
+    {
+      recipientRole: "CLIENT",
+      recipientId: session.clientId,
+      category: "MEETING",
+      title: `3-Way Call Scheduled (${pipe.talent.profileCode})`,
+      message: `Your Step 4 call with Management and ${pipe.talent.profileCode} is scheduled for ${formattedSlot}.`,
+      linkUrl: validatedExternalUrl ? null : meeting.meetingLink,
+    },
+    {
+      recipientRole: "ENGINEER",
+      recipientId: pipe.talentId,
+      category: "MEETING",
+      title: `3-Way Alignment Call Scheduled`,
+      message: `Via Codos Management and ${session.companyName} scheduled a 3-way call for ${formattedSlot}.`,
+      linkUrl: validatedExternalUrl ? null : meeting.meetingLink,
+    },
+  ]);
 
   return NextResponse.json({ meeting });
 }

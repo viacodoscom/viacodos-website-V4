@@ -3,6 +3,12 @@ import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getClientSession, getEngineerSession } from "@/lib/auth";
+import { dispatchEmail } from "@/lib/email";
+import {
+  createPortalNotifications,
+  lookupAdminNotifyEmail,
+  lookupEngineerNotificationContact,
+} from "@/lib/notifications";
 import { evaluateInterviewTranscript } from "@/lib/interview-scoring";
 import {
   buildInterviewRecordingFilename,
@@ -88,7 +94,7 @@ export async function POST(
         pipelineRequest: {
           include: {
             talent: { select: { id: true, profileCode: true } },
-            client: { select: { id: true, name: true, companyName: true } },
+            client: { select: { id: true, name: true, companyName: true, email: true } },
           },
         },
       },
@@ -210,6 +216,63 @@ export async function POST(
         completedAt: new Date(),
       },
     });
+
+    const profileCode = session.pipelineRequest.talent.profileCode;
+    const companyName = session.pipelineRequest.client.companyName;
+    const clientEmail = session.pipelineRequest.client.email;
+    const talentId = session.pipelineRequest.talent.id;
+    const clientId = session.pipelineRequest.client.id;
+    const [adminEmail, engContact] = await Promise.all([
+      lookupAdminNotifyEmail(),
+      lookupEngineerNotificationContact(talentId),
+    ]);
+
+    try {
+      await dispatchEmail({
+        toEmail: clientEmail,
+        ccEmail: adminEmail,
+        subject: `AI Interview Completed: ${profileCode} (Score: ${overallScore}/100)`,
+        bodyText: `Candidate ${profileCode} completed their AI Timed Interview for ${companyName}.\n\nOverall Score: ${overallScore}/100\nSummary: ${aiSummary}\n\nReview the transcript & recording in your Client Portal (/portal) or /interview/${session.token}.`,
+        relatedEntity: `AiInterviewSession:${session.id}`,
+      });
+      if (engContact?.email) {
+        await dispatchEmail({
+          toEmail: engContact.email,
+          subject: `Interview Submission Received (${profileCode})`,
+          bodyText: `Hello ${engContact.name},\n\nThank you for completing your AI Interview with ${companyName}. Your submission is now with the client and Via Codos Management for Step 4 review.\n\nVia Codos Delivery Team`,
+          relatedEntity: `AiInterviewSession:${session.id}`,
+        });
+      }
+    } catch (emailErr) {
+      console.error("AI interview completion email warning:", emailErr);
+    }
+
+    await createPortalNotifications([
+      {
+        recipientRole: "CLIENT",
+        recipientId: clientId,
+        category: "INTERVIEW",
+        title: `AI Interview Completed: ${profileCode}`,
+        message: `${profileCode} completed the AI interview (Score: ${overallScore}/100). Transcript and recording are ready to review.`,
+        linkUrl: `/interview/${session.token}`,
+      },
+      {
+        recipientRole: "ADMIN",
+        recipientId: "ALL_ADMINS",
+        category: "INTERVIEW",
+        title: `AI Interview Completed: ${profileCode}`,
+        message: `${profileCode} finished the AI interview for ${companyName} (Score: ${overallScore}/100).`,
+        linkUrl: "/admin",
+      },
+      {
+        recipientRole: "ENGINEER",
+        recipientId: talentId,
+        category: "INTERVIEW",
+        title: "AI Interview Submitted",
+        message: `Your AI interview for ${companyName} has been recorded and delivered for review.`,
+        linkUrl: "/engineer",
+      },
+    ]);
 
     return NextResponse.json({
       interview: updated,

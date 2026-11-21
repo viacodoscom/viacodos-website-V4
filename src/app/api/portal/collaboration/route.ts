@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getClientSession } from "@/lib/auth";
+import { dispatchEmail } from "@/lib/email";
+import { createPortalNotifications, lookupEngineerNotificationContact } from "@/lib/notifications";
 import {
   createClientEngineerMessage,
   createEngineerTask,
@@ -90,6 +92,34 @@ export async function POST(req: NextRequest) {
         senderName: `${session.name} (${session.companyName})`,
         body: messageBody,
       });
+      const engContact = await lookupEngineerNotificationContact(pipe.talentId);
+      if (engContact?.email) {
+        const preview = messageBody.startsWith("VCE2EE1:")
+          ? "[Encrypted message — open your Engineer Portal (/engineer) to decrypt and reply]"
+          : `"${messageBody.slice(0, 300)}"`;
+        try {
+          await dispatchEmail({
+            toEmail: engContact.email,
+            subject: `New Message from ${session.companyName} — Via Codos Portal`,
+            bodyText: `Hello ${engContact.name},\n\n${session.name} (${session.companyName}) sent you a message in Collaboration:\n\n${preview}\n\nReply inside your Engineer Portal (/engineer).`,
+            relatedEntity: `ClientEngineerMessage:${pipe.id}`,
+          });
+        } catch (emailErr) {
+          console.error("Collaboration message email warning:", emailErr);
+        }
+      }
+      await createPortalNotifications([
+        {
+          recipientRole: "ENGINEER",
+          recipientId: pipe.talentId,
+          category: "ENGAGEMENT",
+          title: `New Message from ${session.companyName}`,
+          message: messageBody.startsWith("VCE2EE1:")
+            ? `Encrypted message received from ${session.companyName}. Open Tasks & Collaboration to decrypt.`
+            : messageBody.slice(0, 160),
+          linkUrl: "/engineer",
+        },
+      ]);
       return NextResponse.json({ message: msg });
     }
 
@@ -108,6 +138,37 @@ export async function POST(req: NextRequest) {
         dueDate: body.dueDate ? String(body.dueDate) : null,
         assignedBy: session.companyName,
       });
+      const engContact = await lookupEngineerNotificationContact(pipe.talentId);
+      if (engContact?.email) {
+        try {
+          await dispatchEmail({
+            toEmail: engContact.email,
+            subject: `New Task Assigned [${task.priority}]: ${task.title}`,
+            bodyText: `Hello ${engContact.name},\n\n${session.companyName} assigned a new task to you:\n\nTitle: ${task.title}\nPriority: ${task.priority}${task.dueDate ? `\nDue Date: ${task.dueDate}` : ""}${task.description ? `\nDetails: ${task.description}` : ""}\n\nOpen your Engineer Portal (/engineer) to manage status and progress.`,
+            relatedEntity: `EngineerTask:${task.id}`,
+          });
+        } catch (emailErr) {
+          console.error("Task assigned email warning:", emailErr);
+        }
+      }
+      await createPortalNotifications([
+        {
+          recipientRole: "ENGINEER",
+          recipientId: pipe.talentId,
+          category: "TASK",
+          title: `New Task Assigned (${task.priority}): ${task.title}`,
+          message: `${session.companyName} assigned "${task.title}"${task.dueDate ? ` (due ${task.dueDate})` : ""}.`,
+          linkUrl: "/engineer",
+        },
+        {
+          recipientRole: "ADMIN",
+          recipientId: "ALL_ADMINS",
+          category: "TASK",
+          title: `Client Assigned Task (${session.companyName})`,
+          message: `Assigned "${task.title}" (${task.priority}) to ${engContact?.profileCode || pipe.talentId}.`,
+          linkUrl: "/admin",
+        },
+      ]);
       return NextResponse.json({ task });
     }
 

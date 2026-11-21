@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getEngineerSession } from "@/lib/auth";
 import { dispatchEmail } from "@/lib/email";
+import { createPortalNotifications, lookupAdminNotifyEmail } from "@/lib/notifications";
 import { recordAuditLog } from "@/lib/audit";
 import { validateOptionalHttpUrl } from "@/lib/sanitize";
 import {
@@ -126,11 +127,22 @@ export async function POST(req: NextRequest) {
         : `"${messageBody}"`;
 
       await dispatchEmail({
-        toEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
+        toEmail: await lookupAdminNotifyEmail(),
         subject: `Employer Portal Message — ${session.profileCode}`,
         bodyText: `${senderName} sent a message to Via Codos Management:\n\n${emailPreview}\n\nReply from the Via Codos Management Portal (/admin?tab=MANAGEMENT).`,
         relatedEntity: `EngineerManagementThread:${session.talentId}`,
       });
+
+      await createPortalNotifications([
+        {
+          recipientRole: "ADMIN",
+          recipientId: "ALL_ADMINS",
+          category: "SYSTEM",
+          title: `Engineer Message: ${session.profileCode}`,
+          message: `${senderName}: ${messageBody.startsWith("VCE2EE1:") ? "Encrypted message received in Management Hub." : messageBody.slice(0, 140)}`,
+          linkUrl: "/admin",
+        },
+      ]);
 
       return NextResponse.json({ message: msg });
     }
@@ -170,11 +182,30 @@ export async function POST(req: NextRequest) {
       const utcFormatted = formatInstantInTimezone(scheduledSlot, "UTC");
 
       await dispatchEmail({
-        toEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
+        toEmail: await lookupAdminNotifyEmail(),
         subject: `Employer Opened Management Meeting Room: ${title}`,
         bodyText: `${senderName} scheduled a meeting${externalMeetingUrl ? " on an external third-party platform" : ""} with Via Codos Management.\n\nTopic: ${title}\nJoin Link: ${resolvedUrl}\nScheduled Time (${timezone}): ${localFormatted}\nUTC Time: ${utcFormatted}`,
         relatedEntity: `ManagementPortalRoom:${room.id}`,
       });
+
+      await createPortalNotifications([
+        {
+          recipientRole: "ADMIN",
+          recipientId: "ALL_ADMINS",
+          category: "MEETING",
+          title: `Engineer Meeting Booked: ${title}`,
+          message: `${senderName} scheduled "${title}" for ${localFormatted} (${timezone}).`,
+          linkUrl: externalMeetingUrl ? null : `/meeting/${room.roomCode}`,
+        },
+        {
+          recipientRole: "ENGINEER",
+          recipientId: session.talentId,
+          category: "MEETING",
+          title: `Management Sync Scheduled: ${title}`,
+          message: `Confirmed for ${localFormatted} (${timezone}).`,
+          linkUrl: externalMeetingUrl ? null : `/meeting/${room.roomCode}`,
+        },
+      ]);
 
       await recordAuditLog({
         actorEmail: session.email,

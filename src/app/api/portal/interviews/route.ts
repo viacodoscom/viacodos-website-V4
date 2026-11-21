@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getClientSession } from "@/lib/auth";
 import { dispatchEmail } from "@/lib/email";
+import { createPortalNotifications, lookupAdminNotifyEmail, lookupEngineerNotificationContact } from "@/lib/notifications";
 import {
   createManagementPortalRoom,
   updateManagementPortalRoomSchedule,
@@ -166,8 +167,8 @@ export async function POST(req: NextRequest) {
 
     try {
       await dispatchEmail({
-        toEmail: engineerEmail || process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
-        ccEmail: [process.env.ADMIN_NOTIFY_EMAIL, session.email].filter(Boolean).join(", "),
+        toEmail: engineerEmail || (await lookupAdminNotifyEmail()),
+        ccEmail: [await lookupAdminNotifyEmail(), session.email].filter(Boolean).join(", "),
         subject: `New ${interviewMode === "LIVE" ? "Live Meeting" : "AI"} Interview Scheduled: ${pipe.talent.profileCode} with ${session.companyName}`,
         bodyText: `${session.companyName} scheduled a ${modeLabel} for ${formatInstantInTimezone(slotIso, safeTz)} (${safeTz} · UTC: ${formatInstantInTimezone(slotIso, "UTC")}).\nOpen your Employer / Engineer Portal (/engineer) → AI & Live Interviews tab or join directly at:\n${joinPath}`,
         relatedEntity: `AiInterviewSession:${interview.id}`,
@@ -175,6 +176,34 @@ export async function POST(req: NextRequest) {
     } catch (emailErr) {
       console.error("Interview invite email dispatch warning:", emailErr);
     }
+
+    const slotSummary = `${formatInstantInTimezone(slotIso, safeTz)} (${safeTz})`;
+    await createPortalNotifications([
+      {
+        recipientRole: "ENGINEER",
+        recipientId: pipe.talentId,
+        category: "INTERVIEW",
+        title: `${interviewMode === "LIVE" ? "Live Interview" : "AI Interview"} Scheduled`,
+        message: `${session.companyName} scheduled a ${interviewMode === "LIVE" ? "Live Video Interview" : "Timed AI Interview"} for ${slotSummary}.`,
+        linkUrl: joinPath,
+      },
+      {
+        recipientRole: "CLIENT",
+        recipientId: session.clientId,
+        category: "INTERVIEW",
+        title: `${interviewMode === "LIVE" ? "Live Interview" : "AI Interview"} Confirmed (${pipe.talent.profileCode})`,
+        message: `Scheduled ${pipe.talent.profileCode} (${pipe.talent.roleTitle}) for ${slotSummary}.`,
+        linkUrl: joinPath,
+      },
+      {
+        recipientRole: "ADMIN",
+        recipientId: "ALL_ADMINS",
+        category: "INTERVIEW",
+        title: `Client Scheduled ${interviewMode} Interview (${pipe.talent.profileCode})`,
+        message: `${session.companyName} scheduled ${pipe.talent.profileCode} for ${slotSummary}.`,
+        linkUrl: "/admin",
+      },
+    ]);
 
     return NextResponse.json({
       interview: {
@@ -353,10 +382,11 @@ export async function PATCH(req: NextRequest) {
     }
 
     const joinPath = meetingCode ? `/meeting/${meetingCode}` : `/interview/${updated.token}`;
+    const adminNotify = await lookupAdminNotifyEmail();
     try {
       await dispatchEmail({
-        toEmail: engineerEmail || process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
-        ccEmail: [process.env.ADMIN_NOTIFY_EMAIL, session.email].filter(Boolean).join(", "),
+        toEmail: engineerEmail || adminNotify,
+        ccEmail: [adminNotify, session.email].filter(Boolean).join(", "),
         subject: `Interview Updated [${interviewMode}]: ${existing.pipelineRequest.talent.profileCode} with ${session.companyName}`,
         bodyText: `${session.companyName} updated your Step 3 session to ${interviewMode === "LIVE" ? "Live Real-Time Meeting" : "AI Interview"} for ${formatInstantInTimezone(slotIso, safeTz)} (${safeTz} · UTC: ${formatInstantInTimezone(slotIso, "UTC")}).\nOpen /engineer or join at: ${joinPath}`,
         relatedEntity: `AiInterviewSession:${updated.id}`,
@@ -364,6 +394,34 @@ export async function PATCH(req: NextRequest) {
     } catch (emailErr) {
       console.error("Interview update email dispatch warning:", emailErr);
     }
+
+    const updatedSlotSummary = `${formatInstantInTimezone(slotIso, safeTz)} (${safeTz})`;
+    await createPortalNotifications([
+      {
+        recipientRole: "ENGINEER",
+        recipientId: existing.pipelineRequest.talentId,
+        category: "INTERVIEW",
+        title: `Interview Schedule Updated (${interviewMode})`,
+        message: `${session.companyName} updated your Step 3 session to ${updatedSlotSummary}.`,
+        linkUrl: joinPath,
+      },
+      {
+        recipientRole: "CLIENT",
+        recipientId: session.clientId,
+        category: "INTERVIEW",
+        title: `Interview Updated (${existing.pipelineRequest.talent.profileCode})`,
+        message: `Updated ${interviewMode} session for ${existing.pipelineRequest.talent.profileCode} to ${updatedSlotSummary}.`,
+        linkUrl: joinPath,
+      },
+      {
+        recipientRole: "ADMIN",
+        recipientId: "ALL_ADMINS",
+        category: "INTERVIEW",
+        title: `Interview Rescheduled (${existing.pipelineRequest.talent.profileCode})`,
+        message: `${session.companyName} updated Step 3 (${interviewMode}) to ${updatedSlotSummary}.`,
+        linkUrl: "/admin",
+      },
+    ]);
 
     return NextResponse.json({
       interview: {

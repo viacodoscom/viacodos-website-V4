@@ -6,6 +6,11 @@ import { prisma } from "@/lib/prisma";
 import { getAdminSession, hasAdminRole } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { dispatchEmail } from "@/lib/email";
+import {
+  createPortalNotifications,
+  lookupAdminNotifyEmail,
+  lookupEngineerNotificationContact,
+} from "@/lib/notifications";
 import { safeJsonParse } from "@/lib/sanitize";
 import { resolveUploadStorageDir, validateAndScanUploadBuffer } from "@/lib/security";
 import type { CustomCvDossierData } from "@/lib/custom-cv-pdf";
@@ -287,6 +292,42 @@ export async function POST(req: NextRequest) {
         entityLabel: updated.companyName,
         summary: `Set verification status of ${updated.companyName} to ${body.status}`,
       });
+      const isVerified = body.status === "VERIFIED";
+      try {
+        await dispatchEmail({
+          toEmail: updated.email,
+          ccEmail: await lookupAdminNotifyEmail(),
+          subject: isVerified
+            ? `Account Verified — Via Codos Client Portal (${updated.companyName})`
+            : `Account Verification Update — Via Codos (${updated.companyName})`,
+          bodyText: isVerified
+            ? `Dear ${updated.name},\n\nYour organization (${updated.companyName}) has been verified by Via Codos Management. You can now request full anonymized specialist profiles and schedule interviews in your Client Portal (/portal).\n\nVia Codos Delivery Team`
+            : `Dear ${updated.name},\n\nYour organization (${updated.companyName}) verification status was updated to ${body.status}.${body.notes ? `\nNotes: ${body.notes}` : ""}\n\nPlease contact Via Codos Management for assistance.`,
+          relatedEntity: `ClientUser:${updated.id}`,
+        });
+      } catch (emailErr) {
+        console.error("Verify client email warning:", emailErr);
+      }
+      await createPortalNotifications([
+        {
+          recipientRole: "CLIENT",
+          recipientId: updated.id,
+          category: "SYSTEM",
+          title: isVerified ? "Company Account Verified" : `Verification Status: ${body.status}`,
+          message: isVerified
+            ? `${updated.companyName} is now verified. You can request specialist dossiers and schedule interviews.`
+            : `${updated.companyName} verification status changed to ${body.status}.${body.notes ? ` (${body.notes})` : ""}`,
+          linkUrl: "/portal",
+        },
+        {
+          recipientRole: "ADMIN",
+          recipientId: "ALL_ADMINS",
+          category: "SYSTEM",
+          title: `Client ${body.status}: ${updated.companyName}`,
+          message: `${session.email} set ${updated.companyName} verification to ${body.status}.`,
+          linkUrl: "/admin",
+        },
+      ]);
       return NextResponse.json({ client: updated });
     }
 
@@ -408,6 +449,55 @@ export async function POST(req: NextRequest) {
         });
       }
 
+      const engContact = await lookupEngineerNotificationContact(pipe.talentId);
+      if (isInitialApprove && engContact?.email) {
+        try {
+          await dispatchEmail({
+            toEmail: engContact.email,
+            subject: `Profile Released to Verified Client (${pipe.talent.profileCode})`,
+            bodyText: `Hello ${engContact.name},\n\nVia Codos Management has cleared your anonymized profile (${pipe.talent.profileCode}) for a verified enterprise opportunity with ${pipe.client.companyName}. Watch your Engineer Portal (/engineer) and email for interview scheduling updates.\n\nVia Codos Delivery Team`,
+            relatedEntity: `ProfileRequest:${pipe.id}`,
+          });
+        } catch (emailErr) {
+          console.error("Engineer dossier release email warning:", emailErr);
+        }
+      }
+
+      await createPortalNotifications([
+        {
+          recipientRole: "CLIENT",
+          recipientId: pipe.clientId,
+          category: "PIPELINE",
+          title: isInitialApprove
+            ? `Custom CV Released: ${pipe.talent.profileCode}`
+            : `Custom CV Updated: ${pipe.talent.profileCode}`,
+          message: `${pipe.talent.profileCode} (${dossier.headline || pipe.talent.roleTitle}) is ready in your Client Portal. Review the dossier and schedule Step 3 Interview.`,
+          linkUrl: "/portal",
+        },
+        ...(isInitialApprove
+          ? [
+              {
+                recipientRole: "ENGINEER" as const,
+                recipientId: pipe.talentId,
+                category: "PIPELINE" as const,
+                title: "Profile Released to Hiring Client",
+                message: `Management released your anonymized dossier (${pipe.talent.profileCode}) to ${pipe.client.companyName} for interview review.`,
+                linkUrl: "/engineer",
+              },
+            ]
+          : []),
+        {
+          recipientRole: "ADMIN",
+          recipientId: "ALL_ADMINS",
+          category: "PIPELINE",
+          title: isInitialApprove
+            ? `Dossier Approved: ${pipe.talent.profileCode}`
+            : `Dossier Updated: ${pipe.talent.profileCode}`,
+          message: `Released ${pipe.talent.profileCode} to ${pipe.client.companyName}.`,
+          linkUrl: "/admin",
+        },
+      ]);
+
       await recordAuditLog({
         actorId: session.userId,
         actorEmail: session.email,
@@ -430,13 +520,63 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "MARK_PLACED") {
-      const pipe = await prisma.profileRequest.findUnique({ where: { id: body.requestId } });
+      const pipe = await prisma.profileRequest.findUnique({
+        where: { id: body.requestId },
+        include: { client: true, talent: true },
+      });
       if (!pipe) return NextResponse.json({ error: "Request not found." }, { status: 404 });
       await prisma.profileRequest.update({ where: { id: pipe.id }, data: { stage: "HIRED" } });
       await prisma.talentProfile.update({
         where: { id: pipe.talentId },
         data: { placementStatus: "PLACED" },
       });
+      const engContact = await lookupEngineerNotificationContact(pipe.talentId);
+      const adminEmail = await lookupAdminNotifyEmail();
+      try {
+        await dispatchEmail({
+          toEmail: pipe.client.email,
+          ccEmail: adminEmail,
+          subject: `Specialist Placed & Active: ${pipe.talent.profileCode} — ${pipe.client.companyName}`,
+          bodyText: `Dear ${pipe.client.name},\n\nCandidate ${pipe.talent.profileCode} (${pipe.talent.roleTitle}) has been marked Placed & Hired for ${pipe.client.companyName}. You can now collaborate, assign tasks, and manage engagement inside /portal.\n\nVia Codos Delivery Team`,
+          relatedEntity: `ProfileRequest:${pipe.id}`,
+        });
+        if (engContact?.email) {
+          await dispatchEmail({
+            toEmail: engContact.email,
+            subject: `Placement Confirmed: ${pipe.client.companyName} (${pipe.talent.profileCode})`,
+            bodyText: `Hello ${engContact.name},\n\nYour engagement with ${pipe.client.companyName} (${pipe.talent.profileCode}) is now active! Open your Engineer Portal (/engineer) to view assigned tasks and collaborate.\n\nVia Codos Delivery Team`,
+            relatedEntity: `ProfileRequest:${pipe.id}`,
+          });
+        }
+      } catch (emailErr) {
+        console.error("Mark placed email warning:", emailErr);
+      }
+      await createPortalNotifications([
+        {
+          recipientRole: "CLIENT",
+          recipientId: pipe.clientId,
+          category: "ENGAGEMENT",
+          title: `Specialist Placed: ${pipe.talent.profileCode}`,
+          message: `${pipe.talent.profileCode} (${pipe.talent.roleTitle}) is now active under your team workspace.`,
+          linkUrl: "/portal",
+        },
+        {
+          recipientRole: "ENGINEER",
+          recipientId: pipe.talentId,
+          category: "ENGAGEMENT",
+          title: `Engagement Confirmed: ${pipe.client.companyName}`,
+          message: `You are now placed with ${pipe.client.companyName}. Watch your Tasks & Collaboration workspace in /engineer.`,
+          linkUrl: "/engineer",
+        },
+        {
+          recipientRole: "ADMIN",
+          recipientId: "ALL_ADMINS",
+          category: "ENGAGEMENT",
+          title: `Marked Placed: ${pipe.talent.profileCode}`,
+          message: `${pipe.talent.profileCode} marked PLACED with ${pipe.client.companyName}.`,
+          linkUrl: "/admin",
+        },
+      ]);
       await recordAuditLog({
         actorId: session.userId,
         actorEmail: session.email,
@@ -464,11 +604,40 @@ export async function POST(req: NextRequest) {
       if (!result.alreadyReleased && result.engineerEmail) {
         await dispatchEmail({
           toEmail: result.engineerEmail,
-          ccEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
+          ccEmail: await lookupAdminNotifyEmail(),
           subject: `Action Required: Sign Employment Agreement — ${sig.clientCompany || "Via Codos"}`,
           bodyText: `Dear ${result.engineerName || sig.clientName},\n\nFollowing your 3-way meeting with Via Codos Management and the client, Management has released your Contract of Employment for signature.\n\nReview and electronically sign it inside your Employer / Engineer Portal (/engineer) or directly at:\n${signLink}\n\nNote: Client onboarding payment remains blocked until your Employment Agreement signature is completed.\n\nRegards,\nVia Codos Legal & Management`,
           relatedEntity: `SignatureRequest:${sig.id}`,
         });
+      }
+
+      if (!result.alreadyReleased) {
+        const pipeForContract = await prisma.profileRequest.findUnique({
+          where: { id: String(body.requestId || "") },
+          select: { talentId: true, client: { select: { companyName: true } } },
+        });
+        await createPortalNotifications([
+          ...(pipeForContract?.talentId
+            ? [
+                {
+                  recipientRole: "ENGINEER" as const,
+                  recipientId: pipeForContract.talentId,
+                  category: "AGREEMENT" as const,
+                  title: "Employment Agreement Released — Sign Now",
+                  message: `Management released your Employment Agreement${pipeForContract.client?.companyName ? ` for ${pipeForContract.client.companyName}` : ""}. Please review and sign in your Engineer Portal.`,
+                  linkUrl: `/sign/${sig.token}`,
+                },
+              ]
+            : []),
+          {
+            recipientRole: "ADMIN",
+            recipientId: "ALL_ADMINS",
+            category: "AGREEMENT",
+            title: "Engineer Employment Agreement Released",
+            message: `Released ${sig.documentTitle} to ${result.engineerName || sig.clientName}.`,
+            linkUrl: "/admin",
+          },
+        ]);
       }
 
       await recordAuditLog({
@@ -509,12 +678,30 @@ export async function POST(req: NextRequest) {
       if (portalAccount?.email) {
         await dispatchEmail({
           toEmail: portalAccount.email,
-          ccEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
+          ccEmail: await lookupAdminNotifyEmail(),
           subject: `Available on Talent Bench [${releasedTalent.profileCode}] — Via Codos`,
           bodyText: `Dear ${portalAccount.name},\n\nVia Codos Management has released your profile (${releasedTalent.profileCode}) back to the Available Talent Bench. Clients can now discover and request you for new engagements.\n\nRegards,\nVia Codos Management`,
           relatedEntity: `TalentProfile:${releasedTalent.id}`,
         });
       }
+      await createPortalNotifications([
+        {
+          recipientRole: "ENGINEER",
+          recipientId: releasedTalent.id,
+          category: "ENGAGEMENT",
+          title: `Profile Released to Available Bench (${releasedTalent.profileCode})`,
+          message: `Management released your profile back to AVAILABLE status for new client opportunities.`,
+          linkUrl: "/engineer",
+        },
+        {
+          recipientRole: "ADMIN",
+          recipientId: "ALL_ADMINS",
+          category: "ENGAGEMENT",
+          title: `Engineer Released: ${releasedTalent.profileCode}`,
+          message: `${releasedTalent.profileCode} is now AVAILABLE on the Talent Bench.`,
+          linkUrl: "/admin",
+        },
+      ]);
       await recordAuditLog({
         actorId: session.userId,
         actorEmail: session.email,
@@ -582,7 +769,7 @@ export async function POST(req: NextRequest) {
 
       await dispatchEmail({
         toEmail: client.email,
-        ccEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
+        ccEmail: await lookupAdminNotifyEmail(),
         subject: `Recurring Payment Due Notification (${target.nextDueDate}) — ${target.profileCode}`,
         bodyText: `Dear ${client.name},\n\nThis is your scheduled recurring billing notice for ${target.profileCode} (${target.roleTitle}).\n\nInvoice No.: ${cycleInvoice?.invoiceNo || "Auto-Generated"}\nCycle: ${due.cycleLabel}\nDue Date: ${target.nextDueDate}\nFull Balance Amount Due: $${due.amountUsd.toLocaleString()} USD\n\nPlease review the attached official Invoice PDF and sign in to your Client Portal (/portal -> Payments tab) to settle the full due amount via PayHere, Dodo Payments, or PayPal.\n\nRegards,\nVia Codos Legal & Finance`,
         attachmentPath: cycleInvoice?.pdfPath
@@ -591,6 +778,25 @@ export async function POST(req: NextRequest) {
         attachmentName: cycleInvoice ? `${cycleInvoice.invoiceNo}.pdf` : undefined,
         relatedEntity: `MonthlyBillingPlan:${target.id}`,
       });
+
+      await createPortalNotifications([
+        {
+          recipientRole: "CLIENT",
+          recipientId: client.id,
+          category: "PAYMENT",
+          title: `Payment Due Reminder: ${target.profileCode} ($${due.amountUsd.toLocaleString()} USD)`,
+          message: `Invoice ${cycleInvoice?.invoiceNo || "pending"} (${due.cycleLabel}) is due ${target.nextDueDate}. Please complete settlement in Client Portal -> Payments.`,
+          linkUrl: "/portal",
+        },
+        {
+          recipientRole: "ADMIN",
+          recipientId: "ALL_ADMINS",
+          category: "PAYMENT",
+          title: `Billing Due Notice Sent (${target.profileCode})`,
+          message: `Sent $${due.amountUsd.toLocaleString()} USD reminder (due ${target.nextDueDate}) to ${client.companyName}.`,
+          linkUrl: "/admin",
+        },
+      ]);
 
       await recordAuditLog({
         actorId: session.userId,
@@ -674,11 +880,52 @@ export async function POST(req: NextRequest) {
 
       await dispatchEmail({
         toEmail: pipe.client.email,
-        ccEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
+        ccEmail: await lookupAdminNotifyEmail(),
         subject: `Step 4 Completed by Management — Proceed to Contracts [${pipe.talent.profileCode}]`,
         bodyText: `Dear ${pipe.client.name},\n\nVia Codos Management has completed your 3-way session for Candidate ${pipe.talent.profileCode} (${pipe.talent.roleTitle}).\n\nStep 5 (Legal Contracts & E-Sign) is now unlocked in your Client Portal (/portal).\n\nRegards,\nVia Codos Management`,
         relatedEntity: `ProfileRequest:${pipe.id}`,
       });
+
+      const engStep4Contact = await lookupEngineerNotificationContact(pipe.talentId);
+      if (engStep4Contact?.email) {
+        try {
+          await dispatchEmail({
+            toEmail: engStep4Contact.email,
+            subject: `3-Way Alignment Meeting Completed — ${pipe.client.companyName} (${pipe.talent.profileCode})`,
+            bodyText: `Hello ${engStep4Contact.name},\n\nVia Codos Management has marked your 3-way alignment meeting with ${pipe.client.companyName} as completed. Management will release your Employment Agreement shortly in your Engineer Portal (/engineer).\n\nVia Codos Delivery Team`,
+            relatedEntity: `ProfileRequest:${pipe.id}`,
+          });
+        } catch (emailErr) {
+          console.error("Step 4 engineer email warning:", emailErr);
+        }
+      }
+
+      await createPortalNotifications([
+        {
+          recipientRole: "CLIENT",
+          recipientId: pipe.clientId,
+          category: "MEETING",
+          title: `Step 4 Done — Contracts Unlocked (${pipe.talent.profileCode})`,
+          message: `Management completed your 3-way meeting for ${pipe.talent.profileCode}. Step 5 Legal Contracts (NDA, MSA, SOW) are now open.`,
+          linkUrl: "/portal",
+        },
+        {
+          recipientRole: "ENGINEER",
+          recipientId: pipe.talentId,
+          category: "MEETING",
+          title: `3-Way Meeting Completed (${pipe.client.companyName})`,
+          message: `Management marked your 3-way call completed. Watch /engineer for Employment Agreement release.`,
+          linkUrl: "/engineer",
+        },
+        {
+          recipientRole: "ADMIN",
+          recipientId: "ALL_ADMINS",
+          category: "MEETING",
+          title: `Step 4 Done: ${pipe.talent.profileCode}`,
+          message: `Completed 3-way session for ${pipe.client.companyName} -> ${pipe.talent.profileCode}.`,
+          linkUrl: "/admin",
+        },
+      ]);
 
       await recordAuditLog({
         actorId: session.userId,

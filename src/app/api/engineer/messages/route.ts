@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getEngineerSession } from "@/lib/auth";
+import { dispatchEmail } from "@/lib/email";
+import { createPortalNotifications } from "@/lib/notifications";
 import {
   createClientEngineerMessage,
   findEngineerAccountById,
@@ -34,7 +36,13 @@ export async function POST(req: NextRequest) {
 
     const pipe = await prisma.profileRequest.findUnique({
       where: { id: pipelineRequestId },
-      select: { id: true, talentId: true, clientId: true, stage: true },
+      select: {
+        id: true,
+        talentId: true,
+        clientId: true,
+        stage: true,
+        client: { select: { email: true, name: true } },
+      },
     });
     if (!pipe || pipe.talentId !== session.talentId || pipe.stage === "REJECTED") {
       return NextResponse.json({ error: "Engagement not found." }, { status: 404 });
@@ -48,6 +56,33 @@ export async function POST(req: NextRequest) {
       senderName: `Engineer (${session.profileCode})`,
       body: messageBody,
     });
+
+    const isEncrypted = messageBody.startsWith("VCE2EE1:");
+    const preview = isEncrypted
+      ? "Encrypted collaboration message received. Open Client Portal to decrypt."
+      : messageBody.slice(0, 180);
+
+    try {
+      await dispatchEmail({
+        toEmail: pipe.client.email,
+        subject: `New Message from Specialist ${session.profileCode} — Via Codos Portal`,
+        bodyText: `Dear ${pipe.client.name},\n\nSpecialist ${session.profileCode} sent a message in your Team Collaboration thread:\n\n${isEncrypted ? "[Encrypted message — sign in to Client Portal (/portal) to decrypt]" : `"${messageBody}"`}\n\nOpen /portal to reply.`,
+        relatedEntity: `ClientEngineerMessage:${pipe.id}`,
+      });
+    } catch (emailErr) {
+      console.error("Engineer->Client message email warning:", emailErr);
+    }
+
+    await createPortalNotifications([
+      {
+        recipientRole: "CLIENT",
+        recipientId: pipe.clientId,
+        category: "ENGAGEMENT",
+        title: `New Message from ${session.profileCode}`,
+        message: preview,
+        linkUrl: "/portal",
+      },
+    ]);
 
     return NextResponse.json({ message: msg });
   } catch (err) {

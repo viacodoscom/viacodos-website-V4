@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { ViaCodosLogo } from "@/components/ViaCodosLogo";
 import { ManagementPortalClient } from "@/components/ManagementPortalClient";
+import { PortalNotificationsPanel } from "@/components/PortalNotificationsPanel";
 import { MeetingTimeWithAllTimezones } from "@/components/TimezoneSchedulingTools";
 import { getExternalMeetingPlatformLabel } from "@/lib/timezone";
 import {
@@ -194,7 +195,8 @@ export function AdminDashboardClient({
             </span>
           </div>
 
-          <div className="flex items-center gap-4 text-xs">
+          <div className="flex items-center gap-3 text-xs">
+            <PortalNotificationsPanel scope="admin" variant="dark" />
             <span className="hidden md:inline text-slate-300">
               {adminEmail} ({adminRole})
             </span>

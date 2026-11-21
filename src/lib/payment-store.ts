@@ -1,6 +1,11 @@
 import crypto from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { dispatchEmail } from "@/lib/email";
+import {
+  createPortalNotifications,
+  lookupAdminNotifyEmail,
+  lookupEngineerNotificationContact,
+} from "@/lib/notifications";
 import { payProjectTaskUnit } from "@/lib/project-task-store";
 import { generateMonthlyPayslipPdf } from "@/lib/payslip-pdf";
 import { generateMonthlyInvoicePdf } from "@/lib/invoice-pdf";
@@ -804,6 +809,33 @@ export async function markPaymentTransactionPaid(
           data: { placementStatus: "PLACED" },
         });
       }
+
+      // Inform the assigned engineer of engagement activation WITHOUT disclosing client commercial pricing
+      if (existing.purpose === "STAFF_ONBOARDING") {
+        const engContact = await lookupEngineerNotificationContact(pipe.talentId);
+        if (engContact?.email) {
+          try {
+            await dispatchEmail({
+              toEmail: engContact.email,
+              subject: `Engagement Activated (${pipe.talent.profileCode}) — Welcome Aboard`,
+              bodyText: `Hello ${engContact.name},\n\nOnboarding for your placement (${pipe.talent.profileCode} — ${pipe.talent.roleTitle}) has been finalized. You are now active on the engagement and can collaborate & receive tasks inside your Engineer Portal (/engineer).\n\nVia Codos Delivery Team`,
+              relatedEntity: `ProfileRequest:${pipe.id}`,
+            });
+          } catch (emailErr) {
+            console.error("Engineer engagement activation email warning:", emailErr);
+          }
+        }
+        await createPortalNotifications([
+          {
+            recipientRole: "ENGINEER",
+            recipientId: pipe.talentId,
+            category: "ENGAGEMENT",
+            title: `Engagement Activated (${pipe.talent.profileCode})`,
+            message: `Your engagement (${pipe.talent.roleTitle}) is now active. Check Tasks & Collaboration in your Engineer Portal.`,
+            linkUrl: "/engineer",
+          },
+        ]);
+      }
     }
   }
 
@@ -837,7 +869,7 @@ export async function markPaymentTransactionPaid(
 
       await dispatchEmail({
         toEmail: client.email,
-        ccEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
+        ccEmail: await lookupAdminNotifyEmail(),
         subject: `Monthly Payslip & Receipt [${orderRef}] — ${existing.itemLabel}`,
         bodyText: `Dear ${client.name},\n\nThank you! Your ${cycleLabel} payment of $${existing.amountUsd.toLocaleString()} ${existing.currency} via ${existing.provider} (${orderRef}) has been confirmed.\n\nYour official PDF Monthly Payslip / Settlement Statement is attached and also available in your Client Portal -> Payments tab.${
           nextDueDate
@@ -848,6 +880,25 @@ export async function markPaymentTransactionPaid(
         attachmentName: `ViaCodos-Payslip-${orderRef}.pdf`,
         relatedEntity: `PaymentTransaction:${existing.id}`,
       });
+
+      await createPortalNotifications([
+        {
+          recipientRole: "CLIENT",
+          recipientId: client.id,
+          category: "PAYMENT",
+          title: `Payment Confirmed: $${existing.amountUsd.toLocaleString()} USD (${orderRef})`,
+          message: `Your ${cycleLabel} payment for ${existing.itemLabel} is confirmed. Official payslip PDF is available in Payments.${nextDueDate ? ` Next due: ${nextDueDate}.` : ""}`,
+          linkUrl: "/portal",
+        },
+        {
+          recipientRole: "ADMIN",
+          recipientId: "ALL_ADMINS",
+          category: "PAYMENT",
+          title: `Payment Settled: $${existing.amountUsd.toLocaleString()} USD (${client.companyName})`,
+          message: `${client.companyName} settled ${cycleLabel} for ${existing.itemLabel} (${orderRef} via ${existing.provider}).`,
+          linkUrl: "/admin",
+        },
+      ]);
     } catch (err) {
       console.error("Payslip generation/email error:", err);
     }

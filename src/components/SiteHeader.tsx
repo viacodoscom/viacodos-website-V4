@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Menu, X, ChevronDown, LogOut, User } from "lucide-react";
 import { ViaCodosLogo } from "./ViaCodosLogo";
+import { PortalNotificationsPanel } from "./PortalNotificationsPanel";
 
 export interface NavMenuItem {
   id: string;
@@ -35,6 +36,13 @@ export function SiteHeader({
   const [loggingOut, setLoggingOut] = useState(false);
   const pathname = usePathname();
   const router = useRouter();
+  const notificationScope: "admin" | "client" | "engineer" | null = loggedInUser
+    ? pathname?.startsWith("/engineer")
+      ? "engineer"
+      : pathname?.startsWith("/portal")
+        ? "client"
+        : loggedInUser.kind
+    : null;
 
   const handleConfirmLogout = async () => {
     if (!loggedInUser) return;
@@ -97,6 +105,9 @@ export function SiteHeader({
         <div className="hidden lg:flex items-center gap-2 shrink-0 whitespace-nowrap">
           {loggedInUser ? (
             <div className="inline-flex items-center gap-1.5 text-xs font-semibold">
+              {notificationScope && (
+                <PortalNotificationsPanel scope={notificationScope} variant="light" />
+              )}
               <Link
                 href={loggedInUser.href}
                 title={`Signed in as ${loggedInUser.name}`}
@@ -139,14 +150,19 @@ export function SiteHeader({
         </div>
 
         {/* Mobile Toggle */}
-        <button
-          type="button"
-          onClick={() => setMobileOpen(!mobileOpen)}
-          className="lg:hidden rounded-lg border border-slate-200 p-2 text-[#0A192F]"
-          aria-label="Toggle menu"
-        >
-          {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-        </button>
+        <div className="lg:hidden flex items-center gap-1.5">
+          {notificationScope && (
+            <PortalNotificationsPanel scope={notificationScope} variant="light" />
+          )}
+          <button
+            type="button"
+            onClick={() => setMobileOpen(!mobileOpen)}
+            className="rounded-lg border border-slate-200 p-2 text-[#0A192F]"
+            aria-label="Toggle menu"
+          >
+            {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </button>
+        </div>
       </div>
 
       {/* Mobile Drawer */}

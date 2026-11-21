@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAdminSession } from "@/lib/auth";
 import { dispatchEmail } from "@/lib/email";
+import {
+  createPortalNotifications,
+  lookupAdminNotifyEmail,
+  lookupEngineerNotificationContact,
+} from "@/lib/notifications";
 import { recordAuditLog } from "@/lib/audit";
 import { listAllEngineerAccounts } from "@/lib/engineer-store";
 import { validateOptionalHttpUrl } from "@/lib/sanitize";
@@ -222,11 +227,52 @@ export async function POST(req: NextRequest) {
 
       await dispatchEmail({
         toEmail: pipe.client.email,
-        ccEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
+        ccEmail: await lookupAdminNotifyEmail(),
         subject: `Step 4 Done Meeting Confirmed — Proceed to Contracts [${pipe.talent.profileCode}]`,
         bodyText: `Dear ${pipe.client.name},\n\nVia Codos Management has marked your Step 4 session as Done Meeting for ${pipe.talent.profileCode} (${pipe.talent.roleTitle}).\n\nStep 5 (Legal Contracts & E-Sign) is now unlocked in your Client Portal (/portal).\n\nRegards,\nVia Codos Management`,
         relatedEntity: `ProfileRequest:${pipe.id}`,
       });
+
+      const engStep4 = await lookupEngineerNotificationContact(pipe.talentId);
+      if (engStep4?.email) {
+        try {
+          await dispatchEmail({
+            toEmail: engStep4.email,
+            subject: `3-Way Alignment Meeting Completed — ${pipe.client.companyName} (${pipe.talent.profileCode})`,
+            bodyText: `Hello ${engStep4.name},\n\nVia Codos Management has marked your 3-way session with ${pipe.client.companyName} as completed. Management will release your Employment Agreement in your Engineer Portal (/engineer).\n\nRegards,\nVia Codos Management`,
+            relatedEntity: `ProfileRequest:${pipe.id}`,
+          });
+        } catch (emailErr) {
+          console.error("Management done meeting engineer email warning:", emailErr);
+        }
+      }
+
+      await createPortalNotifications([
+        {
+          recipientRole: "CLIENT",
+          recipientId: pipe.clientId,
+          category: "MEETING",
+          title: `Step 4 Done — Contracts Unlocked (${pipe.talent.profileCode})`,
+          message: `Management confirmed your 3-way meeting for ${pipe.talent.profileCode}. Proceed to Step 5 Legal Contracts in your Client Portal.`,
+          linkUrl: "/portal",
+        },
+        {
+          recipientRole: "ENGINEER",
+          recipientId: pipe.talentId,
+          category: "MEETING",
+          title: `3-Way Meeting Completed (${pipe.client.companyName})`,
+          message: `Management marked your 3-way alignment meeting complete. Watch /engineer for Employment Agreement release.`,
+          linkUrl: "/engineer",
+        },
+        {
+          recipientRole: "ADMIN",
+          recipientId: "ALL_ADMINS",
+          category: "MEETING",
+          title: `Step 4 Done Meeting (${pipe.talent.profileCode})`,
+          message: `${admin.name} completed Step 4 for ${pipe.client.companyName} -> ${pipe.talent.profileCode}.`,
+          linkUrl: "/admin",
+        },
+      ]);
 
       await recordAuditLog({
         actorEmail: admin.email,
@@ -282,6 +328,19 @@ export async function POST(req: NextRequest) {
           relatedEntity: `EngineerManagementThread:${eng.talentId}`,
         });
 
+        await createPortalNotifications([
+          {
+            recipientRole: "ENGINEER",
+            recipientId: eng.talentId,
+            category: "SYSTEM",
+            title: "New Message from Via Codos Management",
+            message: messageBody.startsWith("VCE2EE1:")
+              ? "Encrypted message received from Management. Open /engineer -> Connect with Management to decrypt."
+              : messageBody.slice(0, 160),
+            linkUrl: "/engineer",
+          },
+        ]);
+
         return NextResponse.json({ message: msg });
       }
 
@@ -308,6 +367,19 @@ export async function POST(req: NextRequest) {
         bodyText: `${managerName} sent a message in your Client Portal Management Hub:\n\n${emailPreview}\n\nReply directly inside your Client Portal (/portal).`,
         relatedEntity: `ManagementThread:${client.id}`,
       });
+
+      await createPortalNotifications([
+        {
+          recipientRole: "CLIENT",
+          recipientId: client.id,
+          category: "SYSTEM",
+          title: "New Message from Via Codos Management",
+          message: messageBody.startsWith("VCE2EE1:")
+            ? "Encrypted message received from Management. Open Connect with Management to decrypt."
+            : messageBody.slice(0, 160),
+          linkUrl: "/portal",
+        },
+      ]);
 
       return NextResponse.json({ message: msg });
     }
@@ -384,6 +456,33 @@ export async function POST(req: NextRequest) {
           ),
         ]);
 
+        await createPortalNotifications([
+          {
+            recipientRole: "ENGINEER",
+            recipientId: eng.talentId,
+            category: "MEETING",
+            title: `Management Meeting Scheduled: ${title}`,
+            message: `${managerName} invited you to "${title}" on ${localFormatted} (${timezone}).`,
+            linkUrl: externalMeetingUrl ? null : `/meeting/${room.roomCode}`,
+          },
+          ...invitedClients.map((c) => ({
+            recipientRole: "CLIENT" as const,
+            recipientId: c.id,
+            category: "MEETING" as const,
+            title: `Management Meeting Scheduled: ${title}`,
+            message: `${managerName} invited ${c.companyName} to a meeting with ${eng.profileCode} on ${localFormatted} (${timezone}).`,
+            linkUrl: externalMeetingUrl ? null : `/meeting/${room.roomCode}`,
+          })),
+          {
+            recipientRole: "ADMIN",
+            recipientId: "ALL_ADMINS",
+            category: "MEETING",
+            title: `Created Engineer Meeting: ${title}`,
+            message: `Scheduled "${title}" for ${eng.profileCode}${invitedClients.length > 0 ? ` + ${invitedClients.map((c) => c.companyName).join(", ")}` : ""} (${localFormatted}).`,
+            linkUrl: externalMeetingUrl ? null : `/meeting/${room.roomCode}`,
+          },
+        ]);
+
         await recordAuditLog({
           actorEmail: admin.email,
           actorRole: "MANAGER",
@@ -427,6 +526,25 @@ export async function POST(req: NextRequest) {
           })
         )
       );
+
+      await createPortalNotifications([
+        ...invitedClients.map((client) => ({
+          recipientRole: "CLIENT" as const,
+          recipientId: client.id,
+          category: "MEETING" as const,
+          title: `Management Meeting Scheduled: ${title}`,
+          message: `${managerName} scheduled "${title}" for ${client.companyName} on ${localFormatted} (${timezone}).`,
+          linkUrl: externalMeetingUrl ? null : `/meeting/${room.roomCode}`,
+        })),
+        {
+          recipientRole: "ADMIN",
+          recipientId: "ALL_ADMINS",
+          category: "MEETING",
+          title: `Created Client Meeting: ${title}`,
+          message: `Scheduled private session "${title}" for ${invitedClients.map((c) => c.companyName).join(", ")} (${localFormatted}).`,
+          linkUrl: externalMeetingUrl ? null : `/meeting/${room.roomCode}`,
+        },
+      ]);
 
       await recordAuditLog({
         actorEmail: admin.email,

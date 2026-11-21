@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { generateSignedAgreementPdf } from "@/lib/pdf";
 import { dispatchEmail } from "@/lib/email";
 import { recordAuditLog } from "@/lib/audit";
+import { createPortalNotifications, lookupEngineerNotificationContact } from "@/lib/notifications";
 import { updateEngineerAccountStatus } from "@/lib/engineer-store";
 import {
   ensurePipelineSignatureSuiteForRequest,
@@ -216,6 +217,40 @@ export async function POST(
           });
         }
       }
+
+      if (pipe) {
+        await createPortalNotifications([
+          {
+            recipientRole: "CLIENT",
+            recipientId: pipe.clientId,
+            category: "AGREEMENT",
+            title: `Agreement Signed: ${sigReq.documentTitle}`,
+            message: allPipelineDocsSigned
+              ? `Signed ${sigReq.documentTitle}. All client agreements (NDA, MSA, SOW) are now complete.`
+              : `Signed ${sigReq.documentTitle}.${nextPipelineDoc ? ` Next step: sign ${nextPipelineDoc.documentTitle}.` : ""}`,
+            linkUrl: "/portal",
+          },
+          {
+            recipientRole: "ADMIN",
+            recipientId: "ALL_ADMINS",
+            category: "AGREEMENT",
+            title: `Client Executed Agreement (${pipe.talent.profileCode})`,
+            message: `${pipe.client.companyName} executed ${sigReq.documentTitle} (${signerFullName}).`,
+            linkUrl: `/api/sign/${token}/pdf`,
+          },
+        ]);
+      }
+    } else if (!isEngineerContract) {
+      await createPortalNotifications([
+        {
+          recipientRole: "ADMIN",
+          recipientId: "ALL_ADMINS",
+          category: "AGREEMENT",
+          title: `Agreement Signed: ${sigReq.documentTitle}`,
+          message: `${signerFullName} (${sigReq.clientCompany || sigReq.clientEmail}) signed ${sigReq.documentTitle}.`,
+          linkUrl: `/api/sign/${token}/pdf`,
+        },
+      ]);
     }
 
     // Handle Engineer Employment Contract execution (post-meeting release or careers registration)
@@ -224,6 +259,7 @@ export async function POST(
       if (engagementPipeId) {
         const pipe = await prisma.profileRequest.findUnique({
           where: { id: engagementPipeId },
+          include: { talent: { select: { id: true, profileCode: true } }, client: { select: { id: true, companyName: true } } },
         });
         if (pipe && pipe.stage !== "HIRED") {
           const clientDocs = await prisma.signatureRequest.findMany({
@@ -238,12 +274,59 @@ export async function POST(
               data: { stage: "PAYMENT" },
             });
           }
+          await createPortalNotifications([
+            {
+              recipientRole: "ENGINEER",
+              recipientId: pipe.talentId,
+              category: "AGREEMENT",
+              title: "Employment Agreement Signed & Archived",
+              message: `Your Employment Agreement (${sigReq.documentTitle}) has been executed and archived.`,
+              linkUrl: `/api/sign/${token}/pdf`,
+            },
+            {
+              recipientRole: "CLIENT",
+              recipientId: pipe.clientId,
+              category: "AGREEMENT",
+              title: `Engineer Agreement Signed (${pipe.talent.profileCode})`,
+              message: clientAllSigned
+                ? `Engineer onboarding contract for ${pipe.talent.profileCode} is signed and your NDA/MSA/SOW suite is complete — Step 6 Onboarding Payment is unlocked.`
+                : `Engineer onboarding contract for ${pipe.talent.profileCode} has been executed by Via Codos Legal.`,
+              linkUrl: "/portal",
+            },
+            {
+              recipientRole: "ADMIN",
+              recipientId: "ALL_ADMINS",
+              category: "AGREEMENT",
+              title: `Engineer Contract Executed (${pipe.talent.profileCode})`,
+              message: `${signerFullName} executed Employment Agreement for ${pipe.client.companyName} -> ${pipe.talent.profileCode}.`,
+              linkUrl: `/api/sign/${token}/pdf`,
+            },
+          ]);
+        } else if (pipe) {
+          await createPortalNotifications([
+            {
+              recipientRole: "ENGINEER",
+              recipientId: pipe.talentId,
+              category: "AGREEMENT",
+              title: "Employment Agreement Signed & Archived",
+              message: `Your Employment Agreement (${sigReq.documentTitle}) has been executed and archived.`,
+              linkUrl: `/api/sign/${token}/pdf`,
+            },
+            {
+              recipientRole: "ADMIN",
+              recipientId: "ALL_ADMINS",
+              category: "AGREEMENT",
+              title: `Engineer Contract Executed (${pipe.talent.profileCode})`,
+              message: `${signerFullName} executed ${sigReq.documentTitle}.`,
+              linkUrl: `/api/sign/${token}/pdf`,
+            },
+          ]);
         }
       } else if (createdByTag.startsWith("careers-registration:")) {
         const appId = createdByTag.replace("careers-registration:", "");
         const existingApp = await prisma.jobApplication.findUnique({
           where: { id: appId },
-          select: { id: true, screeningStatus: true, screeningNotes: true },
+          select: { id: true, convertedProfileId: true, screeningStatus: true, screeningNotes: true },
         });
         if (existingApp) {
           const nextStatus =
@@ -265,6 +348,28 @@ export async function POST(
           email: sigReq.clientEmail,
           status: "ACTIVE",
         });
+        await createPortalNotifications([
+          ...(existingApp?.convertedProfileId
+            ? [
+                {
+                  recipientRole: "ENGINEER" as const,
+                  recipientId: existingApp.convertedProfileId,
+                  category: "AGREEMENT" as const,
+                  title: "Employment Agreement Activated",
+                  message: `Your Via Codos Employment Agreement is executed and your Engineer Portal is now active.`,
+                  linkUrl: `/api/sign/${token}/pdf`,
+                },
+              ]
+            : []),
+          {
+            recipientRole: "ADMIN",
+            recipientId: "ALL_ADMINS",
+            category: "AGREEMENT",
+            title: "Engineer Registration Contract Signed",
+            message: `${signerFullName} (${sigReq.clientEmail}) signed Employment Agreement and activated their account.`,
+            linkUrl: `/api/sign/${token}/pdf`,
+          },
+        ]);
       }
     }
 

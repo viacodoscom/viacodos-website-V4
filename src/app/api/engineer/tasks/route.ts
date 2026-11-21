@@ -1,5 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getEngineerSession } from "@/lib/auth";
+import { dispatchEmail } from "@/lib/email";
+import {
+  createPortalNotifications,
+  lookupAdminNotifyEmail,
+  type CreatePortalNotificationInput,
+} from "@/lib/notifications";
+import { prisma } from "@/lib/prisma";
 import {
   createEngineerTask,
   findEngineerAccountById,
@@ -72,6 +79,45 @@ export async function PATCH(req: NextRequest) {
     if (!updated) {
       return NextResponse.json({ error: "Task not found." }, { status: 404 });
     }
+    const statusLabel = updated.status;
+    const notifications: CreatePortalNotificationInput[] = [
+      {
+        recipientRole: "ADMIN",
+        recipientId: "ALL_ADMINS",
+        category: "TASK",
+        title: `Task Updated (${session.profileCode})`,
+        message: `${session.profileCode} marked "${updated.title}" as ${statusLabel}.`,
+        linkUrl: "/admin",
+      },
+    ];
+    if (updated.clientId) {
+      notifications.push({
+        recipientRole: "CLIENT",
+        recipientId: updated.clientId,
+        category: "TASK",
+        title: `Task Progress (${session.profileCode}): ${statusLabel}`,
+        message: `${session.profileCode} updated "${updated.title}" to ${statusLabel}${updated.progressNotes ? ` — ${updated.progressNotes}` : ""}.`,
+        linkUrl: "/portal",
+      });
+      try {
+        const client = await prisma.clientUser.findUnique({
+          where: { id: updated.clientId },
+          select: { email: true, name: true },
+        });
+        if (client?.email) {
+          await dispatchEmail({
+            toEmail: client.email,
+            ccEmail: await lookupAdminNotifyEmail(),
+            subject: `Task Update [${session.profileCode}]: ${updated.title} -> ${statusLabel}`,
+            bodyText: `Dear ${client.name},\n\nSpecialist ${session.profileCode} updated the assigned task "${updated.title}" to status: ${statusLabel}.${updated.progressNotes ? `\nProgress notes: ${updated.progressNotes}` : ""}\n\nView details inside your Client Portal (/portal).\n\nVia Codos Delivery Team`,
+            relatedEntity: `EngineerTask:${updated.id}`,
+          });
+        }
+      } catch (emailErr) {
+        console.error("Task update email warning:", emailErr);
+      }
+    }
+    await createPortalNotifications(notifications);
     return NextResponse.json({ task: updated });
   } catch (err) {
     console.error("Update engineer task error:", err);
