@@ -18,6 +18,8 @@ import {
 } from "lucide-react";
 import { ViaCodosLogo } from "@/components/ViaCodosLogo";
 import { ManagementPortalClient } from "@/components/ManagementPortalClient";
+import { MeetingTimeWithAllTimezones } from "@/components/TimezoneSchedulingTools";
+import { getExternalMeetingPlatformLabel } from "@/lib/timezone";
 import {
   AdminPagesBuilderPanel,
   AdminCatalogEditorPanel,
@@ -106,6 +108,7 @@ export function AdminDashboardClient({
     sampleProfiles: [],
   });
   const [auditData, setAuditData] = useState<any>({ auditLogs: [], emails: [] });
+  const [managementMeetings, setManagementMeetings] = useState<any[]>([]);
   const [mfaEnabled, setMfaEnabled] = useState(false);
   const [mfaSetup, setMfaSetup] = useState<{ secret: string; otpAuthUri: string } | null>(null);
   const [mfaCodeInput, setMfaCodeInput] = useState("");
@@ -118,7 +121,7 @@ export function AdminDashboardClient({
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [c, l, t, p, eng, ca, au, mf] = await Promise.all([
+      const [c, l, t, p, eng, ca, au, mf, mgmt] = await Promise.all([
         fetch("/api/admin/content").then((r) => r.json()),
         fetch("/api/admin/legal").then((r) => r.json()),
         fetch("/api/admin/talent").then((r) => r.json()),
@@ -127,6 +130,9 @@ export function AdminDashboardClient({
         fetch("/api/admin/careers").then((r) => r.json()),
         fetch("/api/admin/audit").then((r) => r.json()),
         fetch("/api/admin/auth/mfa").then((r) => r.json()),
+        fetch("/api/management", { cache: "no-store" })
+          .then((r) => (r.ok ? r.json() : { meetings: [] }))
+          .catch(() => ({ meetings: [] })),
       ]);
       setContentData(c);
       setLegalData(l);
@@ -136,6 +142,7 @@ export function AdminDashboardClient({
       setCareersData(ca);
       setAuditData(au);
       setMfaEnabled(Boolean(mf?.mfaEnabled));
+      setManagementMeetings(mgmt?.meetings || []);
     } finally {
       setLoading(false);
     }
@@ -228,7 +235,12 @@ export function AdminDashboardClient({
               }`}
             >
               <Icon className="h-4 w-4 shrink-0" />
-              <span>{label}</span>
+              <span className="flex-1">{label}</span>
+              {id === "MANAGEMENT" && managementMeetings.length > 0 && (
+                <span className="rounded-full bg-[#1D4ED8] text-white px-2 py-0.5 text-[10px] font-bold">
+                  {managementMeetings.length}
+                </span>
+              )}
             </button>
           ))}
         </aside>
@@ -282,6 +294,98 @@ export function AdminDashboardClient({
                         </div>
                       </div>
                     ))}
+                  </div>
+
+                  {/* Scheduled Third-Party & Via Codos Management Meetings */}
+                  <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4 shadow-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h2 className="font-heading text-lg font-bold text-[#0A0F1A]">
+                          Client &amp; Third-Party Management Meetings ({managementMeetings.length})
+                        </h2>
+                        <p className="text-xs text-slate-600 mt-0.5">
+                          Join any client-scheduled third-party video link (Zoom, Google Meet, Microsoft Teams) or built-in Via Codos Management room directly from the Admin Panel.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setTab("MANAGEMENT")}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#0A192F] px-4 py-2 text-xs font-bold text-white hover:bg-[#1D4ED8] transition"
+                      >
+                        <Video className="h-3.5 w-3.5" />
+                        Open Full Management Hub →
+                      </button>
+                    </div>
+
+                    {managementMeetings.length === 0 ? (
+                      <p className="text-xs text-slate-500">
+                        No client or employer meetings scheduled yet.
+                      </p>
+                    ) : (
+                      <div className="space-y-3 max-h-[340px] overflow-y-auto pr-1">
+                        {managementMeetings.slice(0, 12).map((m: any) => {
+                          const extLabel = getExternalMeetingPlatformLabel(
+                            m.externalMeetingUrl || m.roomUrl
+                          );
+                          const isExternal = Boolean(extLabel);
+                          return (
+                            <div
+                              key={m.id}
+                              className={`rounded-xl border p-4 flex flex-wrap items-start justify-between gap-3 text-xs ${
+                                isExternal
+                                  ? "border-amber-300 bg-amber-50/45"
+                                  : "border-slate-200 bg-[#F8FAFC]"
+                              }`}
+                            >
+                              <div className="space-y-1.5 flex-1 min-w-[240px]">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-mono font-bold bg-[#0A192F] text-white px-2 py-0.5 rounded text-[10px]">
+                                    {m.roomCode}
+                                  </span>
+                                  <span
+                                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                                      isExternal
+                                        ? "bg-amber-100 text-amber-800"
+                                        : "bg-sky-100 text-[#1D4ED8]"
+                                    }`}
+                                  >
+                                    {isExternal ? `${extLabel} (Third-Party)` : "Via Codos Room"}
+                                  </span>
+                                  <span className="text-slate-600 font-medium">
+                                    With: <strong>{m.counterpartyLabel}</strong>
+                                  </span>
+                                  {m.createdBy && (
+                                    <span className="text-slate-400 text-[10px]">
+                                      · Host: {m.createdBy}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="font-bold text-[#0A0F1A] text-sm">{m.title}</div>
+                                {isExternal && (
+                                  <div className="text-[11px] font-mono text-[#1D4ED8] break-all">
+                                    {m.roomUrl}
+                                  </div>
+                                )}
+                                <MeetingTimeWithAllTimezones
+                                  scheduledSlot={m.scheduledSlot}
+                                  timezone={m.timezone}
+                                />
+                              </div>
+
+                              <a
+                                href={m.roomUrl}
+                                target={isExternal ? "_blank" : undefined}
+                                rel={isExternal ? "noopener noreferrer" : undefined}
+                                className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
+                              >
+                                {isExternal ? `Join ${extLabel}` : "Join Meeting Room"}
+                                <ExternalLink className="h-3.5 w-3.5" />
+                              </a>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
 
                   {/* Admin Account MFA (TOTP 2FA) */}

@@ -122,6 +122,7 @@ export async function GET() {
         scheduledSlot: r.scheduledSlot,
         timezone: r.timezone,
         status: r.status,
+        createdBy: r.createdBy,
       };
     }),
     ...pipelineMeetings.map((m) => {

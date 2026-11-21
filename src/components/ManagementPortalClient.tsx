@@ -71,6 +71,7 @@ interface UnifiedMeetingItem {
   scheduledSlot: string;
   timezone: string;
   status: string;
+  createdBy?: string | null;
 }
 
 export function ManagementPortalClient({ embedded = false }: { embedded?: boolean }) {
@@ -105,6 +106,9 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
     "via_codos"
   );
   const [externalMeetingUrl, setExternalMeetingUrl] = useState("");
+  const [meetingListFilter, setMeetingListFilter] = useState<"ALL" | "EXTERNAL" | "INTERNAL">(
+    "ALL"
+  );
   const [creatingMeeting, setCreatingMeeting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -566,8 +570,163 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
           </form>
         </div>
 
-        {/* Right: Online Meeting Rooms */}
+        {/* Right: Scheduled Meetings & Third-Party Links + Launcher */}
         <div className="lg:col-span-6 space-y-5">
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#0A0F1A]">
+                <Users className="h-4 w-4 text-[#1D4ED8]" />
+                Scheduled Meetings &amp; Third-Party Links ({meetings.length})
+              </div>
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[10px] font-bold">
+                {(
+                  [
+                    { id: "ALL", label: `All (${meetings.length})` },
+                    {
+                      id: "EXTERNAL",
+                      label: `Third-Party (${
+                        meetings.filter((m) =>
+                          Boolean(getExternalMeetingPlatformLabel(m.externalMeetingUrl || m.roomUrl))
+                        ).length
+                      })`,
+                    },
+                    {
+                      id: "INTERNAL",
+                      label: `Via Codos (${
+                        meetings.filter(
+                          (m) =>
+                            !getExternalMeetingPlatformLabel(m.externalMeetingUrl || m.roomUrl)
+                        ).length
+                      })`,
+                    },
+                  ] as const
+                ).map((tabItem) => (
+                  <button
+                    key={tabItem.id}
+                    type="button"
+                    onClick={() => setMeetingListFilter(tabItem.id)}
+                    className={`rounded-md px-2 py-1 transition ${
+                      meetingListFilter === tabItem.id
+                        ? "bg-[#0A192F] text-white"
+                        : "text-slate-600 hover:text-[#0A0F1A]"
+                    }`}
+                  >
+                    {tabItem.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {(() => {
+              const filteredMeetings = meetings.filter((m) => {
+                const isExternal = Boolean(
+                  getExternalMeetingPlatformLabel(m.externalMeetingUrl || m.roomUrl)
+                );
+                if (meetingListFilter === "EXTERNAL") return isExternal;
+                if (meetingListFilter === "INTERNAL") return !isExternal;
+                return true;
+              });
+              if (filteredMeetings.length === 0) {
+                return (
+                  <p className="text-xs text-slate-500 py-4">
+                    {meetingListFilter === "EXTERNAL"
+                      ? "No client or management third-party meeting links scheduled yet."
+                      : "No online meeting rooms scheduled yet. Use the launcher below to open a room with any client or employer."}
+                  </p>
+                );
+              }
+              return (
+                <div className="space-y-3 max-h-[390px] overflow-y-auto pr-1">
+                  {filteredMeetings.map((m) => {
+                    const externalLabel = getExternalMeetingPlatformLabel(
+                      m.externalMeetingUrl || m.roomUrl
+                    );
+                    const isExternal = Boolean(externalLabel);
+                    return (
+                      <div
+                        key={m.id}
+                        className={`rounded-xl border p-4 flex flex-wrap items-start justify-between gap-3 text-xs ${
+                          isExternal
+                            ? "border-amber-300 bg-amber-50/40"
+                            : "border-slate-200 bg-[#F8FAFC]"
+                        }`}
+                      >
+                        <div className="space-y-1.5 flex-1 min-w-[220px]">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono font-bold bg-[#0A192F] text-white px-2 py-0.5 rounded text-[10px]">
+                              {m.roomCode}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                isExternal
+                                  ? "bg-amber-100 text-amber-800"
+                                  : m.targetRole === "ENGINEER"
+                                    ? "bg-indigo-100 text-indigo-800"
+                                    : m.source === "THREE_WAY_PIPELINE"
+                                      ? "bg-emerald-100 text-emerald-800"
+                                      : "bg-sky-100 text-[#1D4ED8]"
+                              }`}
+                            >
+                              {isExternal
+                                ? externalLabel
+                                : m.source === "THREE_WAY_PIPELINE"
+                                  ? "3-Way Call"
+                                  : m.targetRole === "ENGINEER"
+                                    ? "Employer Sync"
+                                    : "Client Sync"}
+                            </span>
+                            <span className="text-slate-600 font-medium">
+                              Participants: <strong>{m.counterpartyLabel}</strong>
+                            </span>
+                            {m.createdBy && (
+                              <span className="text-slate-400 text-[10px]">
+                                · Host: {m.createdBy}
+                              </span>
+                            )}
+                          </div>
+                          <div className="font-bold text-[#0A0F1A] text-sm">{m.title}</div>
+                          {isExternal && (
+                            <div className="text-[11px] font-mono text-[#1D4ED8] break-all">
+                              {m.roomUrl}
+                            </div>
+                          )}
+                          <MeetingTimeWithAllTimezones
+                            scheduledSlot={m.scheduledSlot}
+                            timezone={m.timezone}
+                          />
+                        </div>
+
+                        <div className="flex flex-col items-end gap-1.5 shrink-0">
+                          <a
+                            href={m.roomUrl}
+                            target={isExternal ? "_blank" : undefined}
+                            rel={isExternal ? "noopener noreferrer" : undefined}
+                            className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
+                          >
+                            {isExternal ? `Join ${externalLabel}` : "Join Meeting Room"}
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </a>
+                          {isExternal && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(m.roomUrl);
+                                setNotice(`Copied third-party meeting link: ${m.roomUrl}`);
+                              }}
+                              className="text-[10px] font-semibold text-slate-600 hover:text-[#1D4ED8] hover:underline"
+                            >
+                              Copy Meeting URL
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+          </div>
+
           <form
             onSubmit={(e) => void handleCreateMeetingRoom(e, false)}
             className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4"
@@ -728,79 +887,6 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
               </button>
             </div>
           </form>
-
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
-            <div className="flex items-center gap-2 text-sm font-bold text-[#0A0F1A]">
-              <Users className="h-4 w-4 text-[#1D4ED8]" />
-              All Active &amp; Scheduled Online Meeting Rooms ({meetings.length})
-            </div>
-
-            {meetings.length === 0 ? (
-              <p className="text-xs text-slate-500 py-4">
-                No online meeting rooms scheduled yet. Use the launcher above to open a room with any client or employer.
-              </p>
-            ) : (
-              <div className="space-y-3 max-h-[390px] overflow-y-auto pr-1">
-                {meetings.map((m) => {
-                  const externalLabel = getExternalMeetingPlatformLabel(
-                    m.externalMeetingUrl || m.roomUrl
-                  );
-                  const isExternal = Boolean(externalLabel);
-                  return (
-                    <div
-                      key={m.id}
-                      className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4 flex flex-wrap items-start justify-between gap-3 text-xs"
-                    >
-                      <div className="space-y-1.5 flex-1 min-w-[220px]">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono font-bold bg-[#0A192F] text-white px-2 py-0.5 rounded text-[10px]">
-                            {m.roomCode}
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                              isExternal
-                                ? "bg-amber-100 text-amber-800"
-                                : m.targetRole === "ENGINEER"
-                                  ? "bg-indigo-100 text-indigo-800"
-                                  : m.source === "THREE_WAY_PIPELINE"
-                                    ? "bg-emerald-100 text-emerald-800"
-                                    : "bg-sky-100 text-[#1D4ED8]"
-                            }`}
-                          >
-                            {isExternal
-                              ? externalLabel
-                              : m.source === "THREE_WAY_PIPELINE"
-                                ? "3-Way Call"
-                                : m.targetRole === "ENGINEER"
-                                  ? "Employer Sync"
-                                  : "Client Sync"}
-                          </span>
-                          <span className="text-slate-600 font-medium">
-                            Allowed Only: <strong>{m.counterpartyLabel}</strong>
-                          </span>
-                        </div>
-                        <div className="font-bold text-[#0A0F1A] text-sm">{m.title}</div>
-                        <MeetingTimeWithAllTimezones
-                          scheduledSlot={m.scheduledSlot}
-                          timezone={m.timezone}
-                        />
-                      </div>
-
-                      <a
-                        href={m.roomUrl}
-                        target={isExternal ? "_blank" : undefined}
-                        rel={isExternal ? "noopener noreferrer" : undefined}
-                        className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
-                      >
-                        {isExternal ? `Open ${externalLabel}` : "Join Meeting Room"}
-                        <ExternalLink className="h-3.5 w-3.5" />
-                      </a>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
         </div>
       </div>
     </div>

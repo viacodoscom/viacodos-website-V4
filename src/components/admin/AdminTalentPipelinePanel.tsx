@@ -255,9 +255,25 @@ export function AdminTalentPipelinePanel({
                     </span>
                   )}
                 </div>
-                <div className="text-slate-500 mt-1">
-                  Role: {r.talent.roleTitle} · Interviews: {r.interviews?.length || 0} · Meetings:{" "}
-                  {r.meetings?.length || 0}
+                <div className="text-slate-500 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span>
+                    Role: {r.talent.roleTitle} · Interviews: {r.interviews?.length || 0} · Meetings:{" "}
+                    {r.meetings?.length || 0}
+                  </span>
+                  {r.meetings?.[0]?.meetingLink && (
+                    <a
+                      href={r.meetings[0].meetingLink}
+                      target={/^https?:\/\//i.test(r.meetings[0].meetingLink) ? "_blank" : undefined}
+                      rel={
+                        /^https?:\/\//i.test(r.meetings[0].meetingLink)
+                          ? "noopener noreferrer"
+                          : undefined
+                      }
+                      className="inline-flex items-center gap-1 font-bold text-[#1D4ED8] hover:underline"
+                    >
+                      Join 3-Way Meeting →
+                    </a>
+                  )}
                 </div>
               </div>
               <div className="flex items-center gap-2">
