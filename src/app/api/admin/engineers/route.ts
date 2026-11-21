@@ -1,6 +1,8 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAdminSession, hasAdminRole } from "@/lib/auth";
+import { recordAuditLog } from "@/lib/audit";
+import { deleteEngineerCompletely } from "@/lib/admin-cleanup";
 import { safeJsonParse } from "@/lib/sanitize";
 import {
   ensureEngineerStore,
@@ -12,10 +14,13 @@ import { listAllBillingPlansForAdmin } from "@/lib/payment-store";
 const PIPELINE_ROLES = ["SUPER_ADMIN", "RECRUITER"];
 
 function parseApplicantContractFields(screeningNotes: string | null) {
-  const match = String(screeningNotes || "").match(/NIC:\s*([^|]+)\s*\|\s*Address:\s*([^|]+)/i);
+  const raw = String(screeningNotes || "");
+  const match = raw.match(/NIC:\s*([^|]+)\s*\|\s*Address:\s*([^|]+)/i);
+  const countryMatch = raw.match(/Country:\s*([^|]+)/i);
   return {
     nicNumber: match?.[1]?.trim() || null,
     residentialAddress: match?.[2]?.trim() || null,
+    country: countryMatch?.[1]?.trim() || null,
   };
 }
 
@@ -191,6 +196,8 @@ export async function GET() {
               applicantName: linkedApp.applicantName,
               applicantEmail: linkedApp.applicantEmail,
               applicantPhone: linkedApp.applicantPhone,
+              linkedinUrl: linkedApp.linkedinUrl,
+              githubUrl: linkedApp.githubUrl,
               portfolioUrl: linkedApp.portfolioUrl,
               expectedMonthlyRateUsd: linkedApp.expectedMonthlyRateUsd,
               summary: linkedApp.summary,
@@ -199,6 +206,7 @@ export async function GET() {
               screeningNotes: linkedApp.screeningNotes,
               nicNumber: contractFields.nicNumber,
               residentialAddress: contractFields.residentialAddress,
+              country: contractFields.country,
               cvFileUrl: linkedApp.cvFileUrl,
               cvOriginalName: linkedApp.cvOriginalName,
               consentToProfile: linkedApp.consentToProfile,
@@ -220,4 +228,41 @@ export async function GET() {
     });
 
   return NextResponse.json({ engineers });
+}
+
+export async function POST(req: NextRequest) {
+  const session = await getAdminSession();
+  if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!hasAdminRole(session, PIPELINE_ROLES)) {
+    return NextResponse.json({ error: "Forbidden: insufficient permissions." }, { status: 403 });
+  }
+
+  try {
+    const body = await req.json();
+    if (body.action === "DELETE_ENGINEER") {
+      const talentId = String(body.talentId || "").trim();
+      if (!talentId) {
+        return NextResponse.json({ error: "Engineer talentId is required." }, { status: 400 });
+      }
+      const deleted = await deleteEngineerCompletely(talentId);
+      if (!deleted) {
+        return NextResponse.json({ error: "Engineer not found." }, { status: 404 });
+      }
+      await recordAuditLog({
+        actorId: session.userId,
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: "DELETE_ENGINEER",
+        entityType: "TalentProfile",
+        entityId: deleted.id,
+        entityLabel: deleted.profileCode,
+        summary: `Permanently deleted engineer ${deleted.profileCode}${deleted.name ? ` (${deleted.name})` : ""} and portal credentials.`,
+      });
+      return NextResponse.json({ ok: true, deleted });
+    }
+    return NextResponse.json({ error: "Unknown engineer action." }, { status: 400 });
+  } catch (err) {
+    console.error("Admin engineer action error:", err);
+    return NextResponse.json({ error: "Failed to process engineer action." }, { status: 500 });
+  }
 }

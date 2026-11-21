@@ -34,11 +34,21 @@ interface TranscriptEntry {
   aiEvaluation?: string;
 }
 
+interface DriveRecordingInfo {
+  driveFileUrl?: string | null;
+  driveFileName?: string | null;
+  driveUploadStatus?: string | null;
+  driveUploadError?: string | null;
+  targetDriveFolderId?: string | null;
+}
+
 interface InterviewRoomProps {
   token: string;
   profileCode: string;
   roleTitle: string;
   companyName: string;
+  interviewMode?: "AI" | "LIVE";
+  initialDriveInfo?: DriveRecordingInfo;
   questions: string[];
   initialQuestionCount?: number;
   initialQuestionsStarted?: boolean;
@@ -61,8 +71,9 @@ interface SpeechRecLike {
   continuous: boolean;
   interimResults: boolean;
   lang: string;
-  onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onresult: ((ev: { resultIndex?: number; results: ArrayLike<{ isFinal?: boolean; 0: { transcript: string } }> }) => void) | null;
   onerror: (() => void) | null;
+  onend: (() => void) | null;
   start: () => void;
   stop: () => void;
 }
@@ -158,6 +169,8 @@ export function AiInterviewerRoom({
   profileCode,
   roleTitle,
   companyName,
+  interviewMode = "AI",
+  initialDriveInfo,
   questions: initialQuestions,
   initialQuestionCount,
   initialQuestionsStarted = false,
@@ -177,25 +190,37 @@ export function AiInterviewerRoom({
   );
   const [questionsStarted, setQuestionsStarted] = useState<boolean>(initialStartedQ);
   const [startingQuestions, setStartingQuestions] = useState(false);
-  const [started, setStarted] = useState(existingStatus === "IN_PROGRESS");
+  const [started, setStarted] = useState(false);
   const [currentIdx, setCurrentIdx] = useState(existingTranscript.length);
   const [questionSecondsLeft, setQuestionSecondsLeft] = useState(QUESTION_TIME_LIMIT_SEC);
   const [answerText, setAnswerText] = useState("");
   const [transcript, setTranscript] = useState<TranscriptEntry[]>(existingTranscript);
   const [mediaActive, setMediaActive] = useState(false);
+  const [isRecordingVideo, setIsRecordingVideo] = useState(false);
   const [mediaNotice, setMediaNotice] = useState<string | null>(null);
   const [dictating, setDictating] = useState(false);
+  const [speechSupported, setSpeechSupported] = useState(true);
+  const [startingAi, setStartingAi] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [retryingDrive, setRetryingDrive] = useState(false);
   const [completedInfo, setCompletedInfo] = useState<{
     summary: string;
     score: number;
     recordingUrl?: string | null;
+    driveFileUrl?: string | null;
+    driveFileName?: string | null;
+    driveUploadStatus?: string | null;
+    driveUploadError?: string | null;
   } | null>(
     existingStatus === "COMPLETED" && existingSummary
       ? {
           summary: existingSummary,
           score: existingScore ?? 0,
           recordingUrl: existingRecordingUrl ?? null,
+          driveFileUrl: initialDriveInfo?.driveFileUrl ?? null,
+          driveFileName: initialDriveInfo?.driveFileName ?? null,
+          driveUploadStatus: initialDriveInfo?.driveUploadStatus ?? null,
+          driveUploadError: initialDriveInfo?.driveUploadError ?? null,
         }
       : null
   );
@@ -260,10 +285,13 @@ export function AiInterviewerRoom({
   const handleNextOrFinishRef = useRef<() => Promise<void> | void>(() => {});
   const questionsCountRef = useRef<number>(initialQuestions.length);
   const prevQuestionsStartedRef = useRef<boolean>(initialStartedQ);
-  const startedRef = useRef<boolean>(existingStatus === "IN_PROGRESS");
+  const startedRef = useRef<boolean>(false);
   const localScreenSharingRef = useRef<boolean>(false);
   const camEnabledRef = useRef<boolean>(false);
   const speechRecRef = useRef<SpeechRecLike | null>(null);
+  const shouldKeepDictatingRef = useRef<boolean>(false);
+  const questionFinalSpeechRef = useRef<string>("");
+  const voiceHeardRef = useRef<boolean>(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const clientCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -716,6 +744,9 @@ export function AiInterviewerRoom({
               summary: data.aiSummary || "Interview completed by the hiring client.",
               score: data.overallScore ?? 0,
               recordingUrl: data.recordingUrl ?? null,
+              driveFileUrl: data.driveFileUrl ?? null,
+              driveFileName: data.driveFileName ?? null,
+              driveUploadStatus: data.driveUploadStatus ?? null,
             });
             return;
           }
@@ -895,13 +926,9 @@ export function AiInterviewerRoom({
     viewerRole,
   ]);
 
-  // Live PCM->WAV audio capture & RMS mic level meter (reuses unlocked playback AudioContext cleanly)
+  // Live PCM->WAV audio capture & RMS mic level meter (runs whenever mic is enabled, streams chunks once started)
   useEffect(() => {
     if (!micEnabled || status === "COMPLETED") {
-      setMicLevel(0);
-      return;
-    }
-    if (viewerRole === "candidate" && !started) {
       setMicLevel(0);
       return;
     }
@@ -932,7 +959,14 @@ export function AiInterviewerRoom({
         sum += channel[i] * channel[i];
       }
       const rms = Math.sqrt(sum / channel.length);
+      if (rms > 0.015) {
+        voiceHeardRef.current = true;
+      }
       setMicLevel(Math.min(100, Math.round(rms * 420)));
+
+      if (viewerRole === "candidate" && !startedRef.current) {
+        return;
+      }
 
       collected.push(new Float32Array(channel));
       collectedSamples += channel.length;
@@ -1023,74 +1057,191 @@ export function AiInterviewerRoom({
     };
   }, []);
 
-  const toggleVoiceDictation = () => {
-    if (dictating && speechRecRef.current) {
-      speechRecRef.current.stop();
-      setDictating(false);
-      return;
+  const stopVoiceRecognition = useCallback(() => {
+    shouldKeepDictatingRef.current = false;
+    try {
+      speechRecRef.current?.stop();
+    } catch {
+      // Ignore
     }
+    speechRecRef.current = null;
+    setDictating(false);
+  }, []);
 
+  const startVoiceRecognition = useCallback(() => {
     const win = window as unknown as {
       SpeechRecognition?: new () => SpeechRecLike;
       webkitSpeechRecognition?: new () => SpeechRecLike;
     };
     const Rec = win.SpeechRecognition || win.webkitSpeechRecognition;
     if (!Rec) {
-      setMediaNotice("Live voice-to-text dictation is not supported in this browser; please type below.");
+      setSpeechSupported(false);
+      setDictating(false);
       return;
     }
 
-    const rec = new Rec();
-    rec.continuous = true;
-    rec.interimResults = true;
-    rec.lang = "en-US";
-    const baseText = answerTextRef.current ? `${answerTextRef.current} ` : "";
-    rec.onresult = (ev) => {
-      let combined = "";
-      for (let i = 0; i < ev.results.length; i += 1) {
-        combined += ev.results[i][0].transcript;
+    setSpeechSupported(true);
+    shouldKeepDictatingRef.current = true;
+    try {
+      speechRecRef.current?.stop();
+    } catch {
+      // Ignore
+    }
+
+    const launchRec = () => {
+      if (!shouldKeepDictatingRef.current) return;
+      const rec = new Rec();
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.lang = "en-US";
+      let sessionFinal = "";
+      rec.onresult = (ev) => {
+        let finalizedChunk = "";
+        let interimChunk = "";
+        for (let i = 0; i < ev.results.length; i += 1) {
+          const item = ev.results[i];
+          const text = item?.[0]?.transcript || "";
+          if (item?.isFinal) {
+            finalizedChunk += text;
+          } else {
+            interimChunk += text;
+          }
+        }
+        sessionFinal = finalizedChunk;
+        voiceHeardRef.current = true;
+        const combined = `${questionFinalSpeechRef.current} ${sessionFinal} ${interimChunk}`
+          .replace(/\s+/g, " ")
+          .trim();
+        setAnswerText(combined);
+      };
+      rec.onerror = () => {
+        setDictating(false);
+      };
+      rec.onend = () => {
+        if (sessionFinal.trim()) {
+          questionFinalSpeechRef.current = `${questionFinalSpeechRef.current} ${sessionFinal}`
+            .replace(/\s+/g, " ")
+            .trim();
+        }
+        if (
+          shouldKeepDictatingRef.current &&
+          startedRef.current &&
+          currentIdxRef.current < questionsCountRef.current
+        ) {
+          setTimeout(() => launchRec(), 250);
+        } else {
+          setDictating(false);
+        }
+      };
+      try {
+        rec.start();
+        speechRecRef.current = rec;
+        setDictating(true);
+      } catch {
+        setDictating(false);
       }
-      setAnswerText(`${baseText}${combined}`.trim());
     };
-    rec.onerror = () => setDictating(false);
-    rec.start();
-    speechRecRef.current = rec;
-    setDictating(true);
+
+    launchRec();
+  }, []);
+
+  const toggleVoiceDictation = () => {
+    if (dictating && speechRecRef.current) {
+      stopVoiceRecognition();
+      return;
+    }
+    questionFinalSpeechRef.current = answerTextRef.current;
+    startVoiceRecognition();
+  };
+
+  const enableMandatoryCameraAndVoice = async (): Promise<boolean> => {
+    unlockRemoteAudioPlayback();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setMediaNotice(
+        "Camera & Microphone API unavailable. Open this interview over https:// or http://localhost."
+      );
+      return false;
+    }
+
+    try {
+      setMediaNotice(null);
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: true,
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+
+      const videoTrack = stream.getVideoTracks()[0];
+      const audioTrack = stream.getAudioTracks()[0];
+      if (!videoTrack || !audioTrack) {
+        stream.getTracks().forEach((t) => t.stop());
+        setMediaNotice(
+          "Both Camera AND Voice (Microphone) must be active before you can start the AI Interview."
+        );
+        return false;
+      }
+
+      localStreamRef.current?.getTracks().forEach((t) => t.stop());
+      localStreamRef.current = stream;
+
+      if (localVideoRef.current) {
+        localVideoRef.current.srcObject = stream;
+        void localVideoRef.current.play().catch(() => {});
+      }
+
+      setCamEnabled(true);
+      camEnabledRef.current = true;
+      setMicEnabled(true);
+      setMediaActive(true);
+      ensurePeerConnection();
+      return true;
+    } catch (err) {
+      const domErr = err as { name?: string; message?: string } | undefined;
+      const errName = domErr?.name || "Error";
+      if (errName === "NotAllowedError" || errName === "PermissionDeniedError") {
+        setMediaNotice(
+          "Camera and Voice permission are required. Allow both Camera and Microphone in your browser settings to start."
+        );
+      } else if (errName === "NotFoundError" || errName === "DevicesNotFoundError") {
+        setMediaNotice(
+          "Both a Camera and a Microphone device are required to start the AI Interview."
+        );
+      } else {
+        setMediaNotice(
+          `Could not turn on both Camera & Voice (${errName}). Both are required before starting.`
+        );
+      }
+      return false;
+    }
   };
 
   const startSession = async () => {
+    if (startingAi) return;
     unlockRemoteAudioPlayback();
-    setStarted(true);
-    startedRef.current = true;
 
-    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-      let stream: MediaStream | null = null;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: true,
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        });
-      } catch {
-        // Fallback to audio-only if camera is already held by another tab or absent
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: false,
-            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-          });
-          setMediaNotice("Camera unavailable or busy — microphone voice and live transcript started.");
-        } catch {
-          setMediaNotice(
-            "Camera/Microphone permission unavailable — streaming live in Secure Text & Transcript Interview Mode."
-          );
-        }
+    const hasLiveCam = Boolean(
+      localStreamRef.current?.getVideoTracks().some((t) => t.readyState === "live" && t.enabled)
+    );
+    const hasLiveMic = Boolean(
+      localStreamRef.current?.getAudioTracks().some((t) => t.readyState === "live" && t.enabled)
+    );
+
+    if (!camEnabled || !micEnabled || !hasLiveCam || !hasLiveMic) {
+      setMediaNotice(
+        "Turn ON both Camera and Voice (Microphone) before clicking Start Interview."
+      );
+      return;
+    }
+
+    setStartingAi(true);
+    try {
+      const stream = localStreamRef.current!;
+      if (localVideoRef.current) {
+        localVideoRef.current.srcObject = stream;
+        void localVideoRef.current.play().catch(() => {});
       }
 
-      if (stream) {
-        localStreamRef.current = stream;
-        if (localVideoRef.current && stream.getVideoTracks().length > 0) {
-          localVideoRef.current.srcObject = stream;
-          void localVideoRef.current.play().catch(() => {});
-        }
+      // Start full-session WebM video + audio recording immediately
+      if (!recorderRef.current || recorderRef.current.state === "inactive") {
         try {
           const recorder = new MediaRecorder(stream);
           chunksRef.current = [];
@@ -1099,48 +1250,86 @@ export function AiInterviewerRoom({
           };
           recorder.start(1000);
           recorderRef.current = recorder;
+          setIsRecordingVideo(true);
         } catch {
-          // Ignore recorder failure while keeping live audio/video active
+          setMediaNotice("Video recording could not start on this browser; ensure permissions allow recording.");
         }
-        const hasCam = stream.getVideoTracks().length > 0;
-        const hasMic = stream.getAudioTracks().length > 0;
-        setMediaActive(hasCam || hasMic);
-        setCamEnabled(hasCam);
-        camEnabledRef.current = hasCam;
-        setMicEnabled(hasMic);
-        ensurePeerConnection();
       }
-    } else {
-      setMediaNotice("Streaming live in Secure Text & Transcript Interview Mode.");
-    }
 
-    await postLive({
-      action: "ENGINEER_START",
-      activeQuestionIndex: 0,
-      liveDraftAnswer: "",
-      isVideoActive: camEnabledRef.current || localScreenSharingRef.current,
-    });
+      setStarted(true);
+      startedRef.current = true;
+      ensurePeerConnection();
 
-    if (isClientWatching) {
-      lastOfferedToClientRef.current = true;
-      await createAndSendOffer();
-    }
+      if (interviewMode === "AI") {
+        const res = await postLive({
+          action: "ENGINEER_START_AI",
+          cameraOn: true,
+          voiceOn: true,
+        });
+        if (res && res.ok) {
+          const startData = (await res.json()) as {
+            questions?: string[];
+            questionsStarted?: boolean;
+          };
+          const activeQs =
+            Array.isArray(startData.questions) && startData.questions.length > 0
+              ? startData.questions
+              : questions;
+          setQuestions(activeQs);
+          setQuestionsStarted(true);
+          prevQuestionsStartedRef.current = true;
+          setStatus("IN_PROGRESS");
+          setCurrentIdx(0);
+          setQuestionSecondsLeft(QUESTION_TIME_LIMIT_SEC);
+          questionFinalSpeechRef.current = "";
+          voiceHeardRef.current = false;
+          setAnswerText("");
+          startVoiceRecognition();
+          if (activeQs[0]) {
+            speakQuestion(`Question 1: ${activeQs[0]}`);
+          }
+        }
+      } else {
+        await postLive({
+          action: "ENGINEER_START",
+          activeQuestionIndex: 0,
+          liveDraftAnswer: "",
+          isVideoActive: true,
+        });
+        if (questionsStarted && questions[0]) {
+          startVoiceRecognition();
+          speakQuestion(`Question 1: ${questions[0]}`);
+        }
+      }
 
-    if (questionsStarted && questions[0]) {
-      speakQuestion(`Question 1: ${questions[0]}`);
+      if (isClientWatching) {
+        lastOfferedToClientRef.current = true;
+        await createAndSendOffer();
+      }
+    } finally {
+      setStartingAi(false);
     }
   };
 
   const handleNextOrFinish = async () => {
     if (submitting || currentIdx >= questions.length) return;
     autoAdvancedIdxRef.current = currentIdx;
+    const trimmedAnswer = answerText.trim();
+    const resolvedAnswer =
+      trimmedAnswer ||
+      (voiceHeardRef.current
+        ? "(Spoken voice response recorded in interview video)"
+        : "(No voice response captured)");
+
     const entry: TranscriptEntry = {
       question: questions[currentIdx],
-      answer: answerText.trim() || "(No answer provided)",
+      answer: resolvedAnswer,
       timestamp: new Date().toISOString(),
     };
     const updatedTranscript = [...transcript, entry];
     setTranscript(updatedTranscript);
+    questionFinalSpeechRef.current = "";
+    voiceHeardRef.current = false;
     setAnswerText("");
 
     if (currentIdx + 1 < questions.length) {
@@ -1153,14 +1342,93 @@ export function AiInterviewerRoom({
         liveDraftAnswer: "",
         completedTranscript: updatedTranscript,
       });
+      if (!dictating) {
+        startVoiceRecognition();
+      }
       speakQuestion(`Question ${nextIdx + 1}: ${questions[nextIdx]}`);
       return;
     }
 
-    // All scheduled AI prompts completed — keep the live Client & Engineer call open until Client clicks Done
+    // Final question finished!
+    stopVoiceRecognition();
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
     const doneIdx = questions.length;
     setCurrentIdx(doneIdx);
     setQuestionSecondsLeft(0);
+
+    if (interviewMode === "AI") {
+      setSubmitting(true);
+      try {
+        let videoBlob: Blob | null = null;
+        if (recorderRef.current && recorderRef.current.state !== "inactive") {
+          const rec = recorderRef.current;
+          await new Promise<void>((resolve) => {
+            const timeout = setTimeout(() => resolve(), 2500);
+            rec.onstop = () => {
+              clearTimeout(timeout);
+              resolve();
+            };
+            try {
+              rec.stop();
+            } catch {
+              clearTimeout(timeout);
+              resolve();
+            }
+          });
+        }
+        setIsRecordingVideo(false);
+        if (chunksRef.current.length > 0) {
+          videoBlob = new Blob(chunksRef.current, { type: "video/webm" });
+        }
+
+        const fd = new FormData();
+        fd.append("completeAiInterview", "1");
+        fd.append("transcriptJson", JSON.stringify(updatedTranscript));
+        if (videoBlob && videoBlob.size > 0) {
+          fd.append("recording", videoBlob, `interview-${token}.webm`);
+        }
+
+        const finishRes = await fetch(`/api/interview/${token}`, {
+          method: "POST",
+          body: fd,
+        });
+        const finishData = await finishRes.json();
+
+        localStreamRef.current?.getTracks().forEach((t) => t.stop());
+        localStreamRef.current = null;
+        screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+        screenStreamRef.current = null;
+        pcRef.current?.close();
+        pcRef.current = null;
+        setCamEnabled(false);
+        camEnabledRef.current = false;
+        setMicEnabled(false);
+        setMediaActive(false);
+
+        if (finishRes.ok) {
+          setStatus("COMPLETED");
+          setCompletedInfo({
+            summary:
+              finishData.interview?.aiSummary ||
+              "AI Interview recording and voice transcript archived.",
+            score: finishData.interview?.overallScore ?? 0,
+            recordingUrl: finishData.interview?.recordingUrl ?? null,
+            driveFileUrl: finishData.meta?.driveFileUrl ?? null,
+            driveFileName: finishData.meta?.driveFileName ?? null,
+            driveUploadStatus: finishData.meta?.driveUploadStatus ?? null,
+            driveUploadError: finishData.meta?.driveUploadError ?? null,
+          });
+          return;
+        }
+        setMediaNotice(finishData.error || "Failed to finalize AI interview recording.");
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
     await postLive({
       action: "SYNC_STATE",
       activeQuestionIndex: doneIdx,
@@ -1321,6 +1589,10 @@ export function AiInterviewerRoom({
     unlockRemoteAudioPlayback();
     const nextCam = !camEnabled;
     if (!nextCam) {
+      if (viewerRole === "candidate" && startedRef.current && interviewMode === "AI" && status !== "COMPLETED") {
+        setMediaNotice("Camera must stay ON during the recorded AI Interview.");
+        return;
+      }
       localStreamRef.current?.getVideoTracks().forEach((t) => {
         t.stop();
         localStreamRef.current?.removeTrack(t);
@@ -1404,13 +1676,13 @@ export function AiInterviewerRoom({
       camEnabledRef.current = true;
       setCamEnabled(true);
       if (viewerRole === "candidate") {
-        setStarted(true);
-        startedRef.current = true;
         setMediaActive(true);
-        await postLive({
-          action: "SYNC_STATE",
-          isVideoActive: true,
-        });
+        if (startedRef.current) {
+          await postLive({
+            action: "SYNC_STATE",
+            isVideoActive: true,
+          });
+        }
       } else {
         await postLive({
           action: "SYNC_CLIENT_MEDIA",
@@ -1428,6 +1700,10 @@ export function AiInterviewerRoom({
     unlockRemoteAudioPlayback();
     const nextMic = !micEnabled;
     if (!nextMic) {
+      if (viewerRole === "candidate" && startedRef.current && interviewMode === "AI" && status !== "COMPLETED") {
+        setMediaNotice("Voice (Microphone) must stay ON during the AI Interview.");
+        return;
+      }
       localStreamRef.current?.getAudioTracks().forEach((t) => {
         t.stop();
         localStreamRef.current?.removeTrack(t);
@@ -1494,8 +1770,6 @@ export function AiInterviewerRoom({
 
       setMicEnabled(true);
       if (viewerRole === "candidate") {
-        setStarted(true);
-        startedRef.current = true;
         setMediaActive(true);
       } else {
         await postLive({
@@ -1616,6 +1890,94 @@ export function AiInterviewerRoom({
             src={completedInfo.recordingUrl}
             className="w-full rounded-xl border border-slate-200 bg-black"
           />
+        )}
+
+        {(completedInfo.driveFileName || completedInfo.recordingUrl) && (
+          <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4 text-xs space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-bold text-[#0A0F1A]">
+                Recorded Interview Video File:{" "}
+                <span className="font-mono text-[#1D4ED8]">
+                  {completedInfo.driveFileName || `${profileCode}-${companyName}.webm`}
+                </span>
+              </div>
+              {completedInfo.driveUploadStatus === "UPLOADED" ? (
+                <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                  Saved in Google Drive ✓
+                </span>
+              ) : (
+                <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-800">
+                  {completedInfo.driveUploadStatus === "NEEDS_FOLDER_ID"
+                    ? "Drive Folder Not Set"
+                    : completedInfo.driveUploadStatus === "NEEDS_DRIVE_CREDENTIALS"
+                      ? "Saved Locally · Awaiting Drive Credentials"
+                      : completedInfo.driveUploadStatus || "Archived"}
+                </span>
+              )}
+            </div>
+            {completedInfo.driveUploadError && (
+              <div className="text-[11px] text-amber-800">{completedInfo.driveUploadError}</div>
+            )}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              {completedInfo.driveFileUrl && (
+                <a
+                  href={completedInfo.driveFileUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-1.5 font-bold text-white hover:bg-[#0A192F]"
+                >
+                  Open Video in Google Drive →
+                </a>
+              )}
+              {viewerRole === "client" && completedInfo.recordingUrl && (
+                <a
+                  href={`${completedInfo.recordingUrl}?download=1`}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#0A192F] bg-white px-4 py-1.5 font-bold text-[#0A192F] hover:bg-slate-100"
+                >
+                  Download Video Copy
+                </a>
+              )}
+              {viewerRole === "client" &&
+                completedInfo.recordingUrl &&
+                !completedInfo.driveFileUrl && (
+                  <button
+                    type="button"
+                    disabled={retryingDrive}
+                    onClick={async () => {
+                      setRetryingDrive(true);
+                      try {
+                        const res = await fetch(`/api/interview/${token}/retry-drive`, {
+                          method: "POST",
+                        });
+                        const data = await res.json();
+                        if (res.ok && data.meta) {
+                          setCompletedInfo((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  driveFileUrl: data.meta.driveFileUrl,
+                                  driveFileName: data.meta.driveFileName,
+                                  driveUploadStatus: data.meta.driveUploadStatus,
+                                  driveUploadError: null,
+                                }
+                              : prev
+                          );
+                        } else if (data?.error) {
+                          setCompletedInfo((prev) =>
+                            prev ? { ...prev, driveUploadError: data.error } : prev
+                          );
+                        }
+                      } finally {
+                        setRetryingDrive(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#1D4ED8] bg-white px-4 py-1.5 font-bold text-[#1D4ED8] hover:bg-sky-50 disabled:opacity-50"
+                  >
+                    {retryingDrive ? "Uploading to Drive..." : "Upload Recording to Google Drive"}
+                  </button>
+                )}
+            </div>
+          </div>
         )}
 
         {transcript.length > 0 && (
@@ -2083,6 +2445,12 @@ export function AiInterviewerRoom({
             }`}
           >
             <audio ref={remoteAudioRef} autoPlay playsInline className="sr-only" />
+            {isRecordingVideo && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-600/90 px-2.5 py-1 text-[10px] font-bold text-white absolute top-3 left-3 z-20 shadow">
+                <span className="h-2 w-2 rounded-full bg-white animate-pulse" />
+                REC ● VIDEO + VOICE
+              </span>
+            )}
             {/* Hiring Client Primary Full Stage (WebRTC live feed or live screen/camera fallback) */}
             <video
               ref={remoteVideoRef}
@@ -2278,21 +2646,84 @@ export function AiInterviewerRoom({
         {!started ? (
           <div className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm space-y-5">
             <h2 className="font-heading text-2xl font-bold text-[#0A0F1A]">
-              Join Your Live Client &amp; AI Interview Room
+              {interviewMode === "AI"
+                ? "AI Timed Voice & Video Interview Room"
+                : "Join Your Live Client & AI Interview Room"}
             </h2>
             <p className="text-sm text-slate-600 leading-relaxed">
-              Click below to join with Camera and Microphone so you can speak directly with <strong>{companyName}</strong>. Your video/audio and Q&amp;A transcript will be securely shared with the client, and interview questions will appear only after the hiring client clicks <strong>Start Interview</strong>.
+              Before clicking <strong>Start Interview</strong>, you must turn{" "}
+              <strong>ON both Camera and Voice (Microphone)</strong>. Each question gives{" "}
+              <strong>1 minute (01:00)</strong> to answer using your voice while your video is
+              recorded and archived to Google Drive for <strong>{companyName}</strong>.
             </p>
-            <div className="rounded-xl bg-[#F8FAFC] border border-slate-200 p-4 text-xs text-slate-600">
-              <strong>Confidential Prompts:</strong> Prepared and follow-up questions remain hidden until the hiring client starts the Q&amp;A phase inside the live room.
+
+            {/* Mandatory Camera + Voice Pre-Check */}
+            <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4 space-y-3">
+              <div className="text-xs font-bold uppercase tracking-wider text-[#0A192F]">
+                Step 1 · Turn On Both Camera &amp; Voice (Mandatory)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div
+                  className={`flex items-center justify-between rounded-lg border px-3 py-2 font-semibold ${
+                    camEnabled
+                      ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                      : "border-rose-200 bg-rose-50 text-rose-800"
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    {camEnabled ? <Video className="h-4 w-4" /> : <VideoOff className="h-4 w-4" />}
+                    Camera: {camEnabled ? "ON ✓" : "OFF (Required)"}
+                  </span>
+                </div>
+                <div
+                  className={`flex items-center justify-between rounded-lg border px-3 py-2 font-semibold ${
+                    micEnabled
+                      ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                      : "border-rose-200 bg-rose-50 text-rose-800"
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    {micEnabled ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
+                    Voice: {micEnabled ? "ON ✓" : "OFF (Required)"}
+                  </span>
+                  {micEnabled && (
+                    <span
+                      className="inline-block h-2 rounded-full bg-emerald-600 transition-all"
+                      style={{ width: `${Math.max(6, Math.min(28, Math.round(micLevel / 3)))}px` }}
+                    />
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void enableMandatoryCameraAndVoice()}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
+                >
+                  <Video className="h-3.5 w-3.5" />
+                  <Mic className="h-3.5 w-3.5" />
+                  {camEnabled && micEnabled
+                    ? "Camera & Voice Ready ✓"
+                    : "Turn On Camera & Voice"}
+                </button>
+              </div>
             </div>
+
+            {(!camEnabled || !micEnabled) && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs font-medium text-amber-900">
+                <strong>Start Interview Locked:</strong> Turn ON both Camera and Voice above before you can click Start Interview.
+              </div>
+            )}
+
             <button
               type="button"
-              onClick={startSession}
-              className="inline-flex items-center gap-2 rounded-full bg-[#0A192F] px-6 py-3 text-sm font-bold text-white hover:bg-[#1E3A8A]"
+              disabled={!camEnabled || !micEnabled || startingAi}
+              onClick={() => void startSession()}
+              className="inline-flex items-center gap-2 rounded-full bg-[#0A192F] px-6 py-3 text-sm font-bold text-white hover:bg-[#1E3A8A] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed transition"
             >
               <Play className="h-4 w-4" />
-              Join Live Call (Camera &amp; Mic)
+              {startingAi ? "Starting Interview & Recording..." : "Start Interview"}
             </button>
           </div>
         ) : !questionsStarted ? (
@@ -2417,17 +2848,36 @@ export function AiInterviewerRoom({
 
             <div>
               <label className="flex items-center justify-between text-xs font-semibold text-[#0A0F1A] mb-1.5">
-                <span>Your Response Transcript (Live Streamed to Client)</span>
-                <span className="inline-flex items-center gap-1 text-slate-500 font-normal">
-                  <Mic className="h-3 w-3" /> Speak or type your structured answer
+                <span className="inline-flex items-center gap-1.5">
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      dictating || micEnabled ? "bg-rose-600 animate-pulse" : "bg-slate-400"
+                    }`}
+                  />
+                  Voice Answer Capture (Live Recording &amp; Speech-to-Text)
+                </span>
+                <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
+                  <Mic className="h-3 w-3" />
+                  {dictating
+                    ? "Listening to your voice answer..."
+                    : speechSupported
+                      ? "Mic recording active"
+                      : "Speak aloud (audio recorded)"}
                 </span>
               </label>
               <textarea
                 rows={5}
                 value={answerText}
+                readOnly={interviewMode === "AI" && speechSupported}
                 onChange={(e) => setAnswerText(e.target.value)}
-                placeholder="Type or dictate your detailed technical / operational answer here..."
-                className="w-full rounded-xl border border-slate-300 px-4 py-3 text-sm focus:border-[#0A192F] focus:outline-none"
+                placeholder={
+                  interviewMode === "AI" && speechSupported
+                    ? "Speak your answer aloud using your microphone — your spoken words appear here live as you speak..."
+                    : "Your voice is being recorded on video. Speak clearly (optional notes allowed if speech-to-text is unavailable in this browser)..."
+                }
+                className={`w-full rounded-xl border border-slate-300 px-4 py-3 text-sm focus:border-[#0A192F] focus:outline-none ${
+                  interviewMode === "AI" && speechSupported ? "bg-[#F8FAFC] text-slate-800" : "bg-white"
+                }`}
               />
             </div>
 

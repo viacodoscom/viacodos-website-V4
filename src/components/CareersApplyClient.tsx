@@ -7,9 +7,14 @@ import { Upload, CheckCircle2, Sparkles, Briefcase, MapPin, FileSignature } from
 import {
   validateEmailAddress,
   validateNicOrPassport,
-  validateOptionalHttpUrl,
   validatePhoneNumber,
+  validateRequiredHttpUrl,
 } from "@/lib/sanitize";
+import { findCountryByCode, WORLD_COUNTRIES } from "@/lib/countries";
+import {
+  CountryDropdown,
+  PhoneCountryCodeInput,
+} from "@/components/CountryPhoneSelectors";
 
 interface JobPostingView {
   id: string;
@@ -40,12 +45,16 @@ export function CareersApplyClient({
   const [selectedJobId, setSelectedJobId] = useState<string>("");
   const [applicantName, setApplicantName] = useState("");
   const [applicantEmail, setApplicantEmail] = useState("");
+  const [countryCode, setCountryCode] = useState("LK");
+  const [phoneCountryCode, setPhoneCountryCode] = useState("LK");
+  const [phoneCodeSynced, setPhoneCodeSynced] = useState(true);
   const [applicantPhone, setApplicantPhone] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [nicNumber, setNicNumber] = useState("");
   const [residentialAddress, setResidentialAddress] = useState("");
-  const [portfolioUrl, setPortfolioUrl] = useState("");
+  const [linkedinUrl, setLinkedinUrl] = useState("");
+  const [githubUrl, setGithubUrl] = useState("");
   const [selectedDomain, setSelectedDomain] = useState(domains[0]?.name || "Software Engineering");
   const [isNewDomain, setIsNewDomain] = useState(false);
   const [customDomainName, setCustomDomainName] = useState("");
@@ -76,20 +85,46 @@ export function CareersApplyClient({
     });
   };
 
-  const validateSingleField = (field: string, value: string) => {
+  const buildFullPhone = (rawLocal: string, codeOverride?: string) => {
+    const trimmed = rawLocal.trim();
+    if (!trimmed) return "";
+    if (trimmed.startsWith("+")) return trimmed;
+    const dial =
+      (findCountryByCode(codeOverride || phoneCountryCode) ?? WORLD_COUNTRIES[0]).dialCode;
+    return `${dial} ${trimmed.replace(/^0+/, "")}`.trim();
+  };
+
+  const validateSingleField = (field: string, value: string, phoneCodeOverride?: string) => {
     let msg = "";
     if (field === "applicantName" && value.trim().length < 2) {
       msg = "Enter your full name (at least 2 characters).";
     } else if (field === "applicantEmail") {
       msg = validateEmailAddress(value).error || "";
     } else if (field === "applicantPhone") {
-      msg = validatePhoneNumber(value, true).error || "";
+      const full = buildFullPhone(value, phoneCodeOverride);
+      msg = validatePhoneNumber(full, true).error || "";
+    } else if (field === "country" && !value.trim()) {
+      msg = "Please select your country.";
     } else if (field === "nicNumber") {
       msg = validateNicOrPassport(value).error || "";
     } else if (field === "residentialAddress" && value.trim().length < 5) {
       msg = "Enter your full residential address (at least 5 characters).";
-    } else if (field === "portfolioUrl") {
-      msg = validateOptionalHttpUrl(value, "Portfolio / LinkedIn URL").error || "";
+    } else if (field === "linkedinUrl") {
+      msg =
+        validateRequiredHttpUrl(
+          value,
+          "LinkedIn Profile URL",
+          ["linkedin.com"],
+          "https://linkedin.com/in/username"
+        ).error || "";
+    } else if (field === "githubUrl") {
+      msg =
+        validateRequiredHttpUrl(
+          value,
+          "GitHub Profile URL",
+          ["github.com"],
+          "https://github.com/username"
+        ).error || "";
     } else if (field === "password" && value.length < 8) {
       msg = "Password must be at least 8 characters.";
     } else if (field === "confirmPassword" && value !== password) {
@@ -128,8 +163,11 @@ export function CareersApplyClient({
     const emailRes = validateEmailAddress(applicantEmail);
     if (!emailRes.valid && emailRes.error) nextErrors.applicantEmail = emailRes.error;
 
-    const phoneRes = validatePhoneNumber(applicantPhone, true);
+    const selectedCountry = findCountryByCode(countryCode) ?? WORLD_COUNTRIES[0];
+    const fullPhoneValue = buildFullPhone(applicantPhone);
+    const phoneRes = validatePhoneNumber(fullPhoneValue, true);
     if (!phoneRes.valid && phoneRes.error) nextErrors.applicantPhone = phoneRes.error;
+    if (!selectedCountry) nextErrors.country = "Please select your country.";
 
     const nicRes = validateNicOrPassport(nicNumber);
     if (!nicRes.valid && nicRes.error) nextErrors.nicNumber = nicRes.error;
@@ -137,8 +175,21 @@ export function CareersApplyClient({
     if (residentialAddress.trim().length < 5) {
       nextErrors.residentialAddress = "Enter your full residential address (at least 5 characters).";
     }
-    const urlRes = validateOptionalHttpUrl(portfolioUrl, "Portfolio / LinkedIn URL");
-    if (!urlRes.valid && urlRes.error) nextErrors.portfolioUrl = urlRes.error;
+    const linkedinRes = validateRequiredHttpUrl(
+      linkedinUrl,
+      "LinkedIn Profile URL",
+      ["linkedin.com"],
+      "https://linkedin.com/in/username"
+    );
+    if (!linkedinRes.valid && linkedinRes.error) nextErrors.linkedinUrl = linkedinRes.error;
+
+    const githubRes = validateRequiredHttpUrl(
+      githubUrl,
+      "GitHub Profile URL",
+      ["github.com"],
+      "https://github.com/username"
+    );
+    if (!githubRes.valid && githubRes.error) nextErrors.githubUrl = githubRes.error;
 
     if (password.length < 8) {
       nextErrors.password = "Portal account password must be at least 8 characters long.";
@@ -164,11 +215,14 @@ export function CareersApplyClient({
       const fd = new FormData();
       fd.append("applicantName", applicantName.trim());
       fd.append("applicantEmail", emailRes.normalized);
+      fd.append("country", selectedCountry.name);
+      fd.append("countryCode", selectedCountry.code);
       fd.append("applicantPhone", phoneRes.normalized);
       fd.append("password", password);
       fd.append("nicNumber", nicRes.normalized);
       fd.append("residentialAddress", residentialAddress.trim());
-      fd.append("portfolioUrl", urlRes.normalized);
+      fd.append("linkedinUrl", linkedinRes.normalized);
+      fd.append("githubUrl", githubRes.normalized);
       if (selectedJobId) fd.append("jobPostingId", selectedJobId);
       fd.append("selectedDomain", selectedDomain);
       if (isNewDomain && customDomainName.trim()) {
@@ -392,25 +446,45 @@ export function CareersApplyClient({
               </div>
               <div>
                 <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">
+                  Country *
+                </label>
+                <CountryDropdown
+                  valueCode={countryCode}
+                  hasError={Boolean(fieldErrors.country)}
+                  onSelect={(c) => {
+                    setCountryCode(c.code);
+                    clearFieldError("country");
+                    if (phoneCodeSynced) {
+                      setPhoneCountryCode(c.code);
+                    }
+                  }}
+                />
+                {fieldErrors.country && (
+                  <p className="mt-1 text-[11px] font-medium text-red-600">
+                    {fieldErrors.country}
+                  </p>
+                )}
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">
                   Phone / WhatsApp *
                 </label>
-                <input
-                  required
-                  type="tel"
-                  inputMode="tel"
-                  autoComplete="tel"
-                  value={applicantPhone}
-                  onChange={(e) => {
-                    setApplicantPhone(e.target.value);
+                <PhoneCountryCodeInput
+                  phoneCountryCode={phoneCountryCode}
+                  hasError={Boolean(fieldErrors.applicantPhone)}
+                  onCountryCodeChange={(c) => {
+                    setPhoneCountryCode(c.code);
+                    setPhoneCodeSynced(false);
+                    if (applicantPhone.trim()) {
+                      validateSingleField("applicantPhone", applicantPhone, c.code);
+                    }
+                  }}
+                  phoneNumber={applicantPhone}
+                  onPhoneNumberChange={(val) => {
+                    setApplicantPhone(val);
                     clearFieldError("applicantPhone");
                   }}
-                  onBlur={(e) => validateSingleField("applicantPhone", e.target.value)}
-                  placeholder="e.g. +94 77 123 4567"
-                  className={`w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm focus:outline-none ${
-                    fieldErrors.applicantPhone
-                      ? "border-red-500 focus:border-red-600"
-                      : "border-slate-300 focus:border-[#0A192F]"
-                  }`}
+                  onBlur={() => validateSingleField("applicantPhone", applicantPhone)}
                 />
                 {fieldErrors.applicantPhone && (
                   <p className="mt-1 text-[11px] font-medium text-red-600">
@@ -472,26 +546,53 @@ export function CareersApplyClient({
               </div>
               <div>
                 <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">
-                  GitHub / LinkedIn / Portfolio URL
+                  LinkedIn Profile URL *
                 </label>
                 <input
+                  required
                   type="url"
-                  value={portfolioUrl}
+                  value={linkedinUrl}
                   onChange={(e) => {
-                    setPortfolioUrl(e.target.value);
-                    clearFieldError("portfolioUrl");
+                    setLinkedinUrl(e.target.value);
+                    clearFieldError("linkedinUrl");
                   }}
-                  onBlur={(e) => validateSingleField("portfolioUrl", e.target.value)}
-                  placeholder="https://github.com/username or https://linkedin.com/in/..."
+                  onBlur={(e) => validateSingleField("linkedinUrl", e.target.value)}
+                  placeholder="https://linkedin.com/in/username"
                   className={`w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm focus:outline-none ${
-                    fieldErrors.portfolioUrl
+                    fieldErrors.linkedinUrl
                       ? "border-red-500 focus:border-red-600"
                       : "border-slate-300 focus:border-[#0A192F]"
                   }`}
                 />
-                {fieldErrors.portfolioUrl && (
+                {fieldErrors.linkedinUrl && (
                   <p className="mt-1 text-[11px] font-medium text-red-600">
-                    {fieldErrors.portfolioUrl}
+                    {fieldErrors.linkedinUrl}
+                  </p>
+                )}
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">
+                  GitHub Profile URL *
+                </label>
+                <input
+                  required
+                  type="url"
+                  value={githubUrl}
+                  onChange={(e) => {
+                    setGithubUrl(e.target.value);
+                    clearFieldError("githubUrl");
+                  }}
+                  onBlur={(e) => validateSingleField("githubUrl", e.target.value)}
+                  placeholder="https://github.com/username"
+                  className={`w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm focus:outline-none ${
+                    fieldErrors.githubUrl
+                      ? "border-red-500 focus:border-red-600"
+                      : "border-slate-300 focus:border-[#0A192F]"
+                  }`}
+                />
+                {fieldErrors.githubUrl && (
+                  <p className="mt-1 text-[11px] font-medium text-red-600">
+                    {fieldErrors.githubUrl}
                   </p>
                 )}
               </div>

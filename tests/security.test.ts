@@ -33,6 +33,7 @@ import {
   validateEmailAddress,
   validateNicOrPassport,
   validateOptionalHttpUrl,
+  validateRequiredHttpUrl,
   validatePhoneNumber,
 } from "../src/lib/sanitize";
 import { createPayHereCheckoutPayload, verifyPayHereNotifySignature } from "../src/lib/payments";
@@ -55,6 +56,11 @@ import {
   localSlotToUtcIso,
 } from "../src/lib/timezone";
 import { generateAnonymizedCustomCvPdf } from "../src/lib/custom-cv-pdf";
+import {
+  buildInterviewRecordingFilename,
+  extractGoogleDriveFolderId,
+} from "../src/lib/google-drive";
+import { findCountryByCode, findCountryByName, WORLD_COUNTRIES } from "../src/lib/countries";
 
 test("Authentication: scrypt password hashing uses random salt and rejects bad passwords", () => {
   const pw = `Test-${crypto.randomBytes(12).toString("hex")}!`;
@@ -278,6 +284,7 @@ test("API Authorization Policy: privileged admin, management, portal, and engine
     { relPath: "admin/engineers/route.ts", requiredCall: "getAdminSession" },
     { relPath: "admin/engineers/[talentId]/cv/route.ts", requiredCall: "getAdminSession" },
     { relPath: "admin/engineers/[talentId]/report/route.ts", requiredCall: "getAdminSession" },
+    { relPath: "admin/integrations/google-drive/route.ts", requiredCall: "getAdminSession" },
     { relPath: "admin/talent/route.ts", requiredCall: "getAdminSession" },
     { relPath: "admin/pipeline/route.ts", requiredCall: "getAdminSession" },
     { relPath: "admin/legal/route.ts", requiredCall: "getAdminSession" },
@@ -321,6 +328,25 @@ test("Form Validation: enforces strict email, phone/WhatsApp, NIC/passport, and 
 
   assert.equal(validateOptionalHttpUrl("https://github.com/viacodos").valid, true);
   assert.equal(validateOptionalHttpUrl("javascript:alert(1)").valid, false);
+
+  assert.equal(validateRequiredHttpUrl("", "LinkedIn Profile URL", ["linkedin.com"]).valid, false);
+  assert.equal(
+    validateRequiredHttpUrl("https://example.com/in/dev", "LinkedIn Profile URL", ["linkedin.com"]).valid,
+    false
+  );
+  assert.equal(
+    validateRequiredHttpUrl("https://www.linkedin.com/in/viacodos", "LinkedIn Profile URL", ["linkedin.com"]).valid,
+    true
+  );
+  assert.equal(validateRequiredHttpUrl("", "GitHub Profile URL", ["github.com"]).valid, false);
+  assert.equal(
+    validateRequiredHttpUrl("https://gitlab.com/viacodos", "GitHub Profile URL", ["github.com"]).valid,
+    false
+  );
+  assert.equal(
+    validateRequiredHttpUrl("https://github.com/viacodos", "GitHub Profile URL", ["github.com"]).valid,
+    true
+  );
 });
 
 test("Meeting Access Control: parseAllowedClientIds strictly isolates invited clients", () => {
@@ -473,5 +499,28 @@ test("Custom Anonymized CV PDF: generates a valid branded PDF buffer from dossie
   assert.ok(bytes.length > 1000, "Generated PDF must not be empty");
   const header = Buffer.from(bytes.slice(0, 5)).toString("ascii");
   assert.equal(header, "%PDF-");
+});
+
+test("Google Drive Interview Archive: extracts folder IDs and formats Staff ID + Client + DateTime video names", () => {
+  assert.equal(
+    extractGoogleDriveFolderId("https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOpQrStUvWx?usp=sharing"),
+    "1AbCdEfGhIjKlMnOpQrStUvWx"
+  );
+  assert.equal(extractGoogleDriveFolderId("1AbCdEfGhIjKlMnOpQrStUvWx"), "1AbCdEfGhIjKlMnOpQrStUvWx");
+  assert.equal(extractGoogleDriveFolderId("javascript:alert(1)"), null);
+
+  const built = buildInterviewRecordingFilename({
+    profileCode: "VC-IT-102",
+    companyName: "NorthStar Aerospace Ltd",
+    clientName: "Jane Doe",
+    recordedAt: new Date("2026-11-21T16:05:30.000Z"),
+  });
+  assert.equal(built.driveName, "VC-IT-102 - NorthStar Aerospace Ltd (Jane Doe) - 2026-11-21 16-05-30.webm");
+  assert.match(built.diskBaseName, /^VC-IT-102_NorthStar_Aerospace_Ltd_2026-11-21_16-05-30_[0-9a-f]{6}$/);
+
+  assert.ok(WORLD_COUNTRIES.length >= 100);
+  assert.equal(findCountryByCode("LK")?.dialCode, "+94");
+  assert.equal(findCountryByName("United States")?.dialCode, "+1");
+  assert.equal(findCountryByCode("GB")?.dialCode, "+44");
 });
 

@@ -4,6 +4,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getClientSession, getEngineerSession } from "@/lib/auth";
 import { evaluateInterviewTranscript } from "@/lib/interview-scoring";
+import {
+  buildInterviewRecordingFilename,
+  getInterviewMetaById,
+  uploadRecordingToGoogleDrive,
+  upsertInterviewMeta,
+} from "@/lib/google-drive";
 import { resolveUploadStorageDir, validateAndScanUploadBuffer } from "@/lib/security";
 
 export async function GET(
@@ -32,6 +38,7 @@ export async function GET(
           client: {
             select: {
               id: true,
+              name: true,
               companyName: true,
             },
           },
@@ -51,15 +58,17 @@ export async function GET(
       { status: 403 }
     );
   }
+  const meta = await getInterviewMetaById(session.id);
   const isOwningClient = Boolean(
     clientSession && clientSession.clientId === session.pipelineRequest.clientId
   );
   if (!isOwningClient && session.status === "SCHEDULED") {
     return NextResponse.json({
       interview: { ...session, questionsJson: "[]" },
+      meta,
     });
   }
-  return NextResponse.json({ interview: session });
+  return NextResponse.json({ interview: session, meta });
 }
 
 export async function POST(
@@ -77,7 +86,10 @@ export async function POST(
       where: { token },
       include: {
         pipelineRequest: {
-          select: { clientId: true, talentId: true },
+          include: {
+            talent: { select: { id: true, profileCode: true } },
+            client: { select: { id: true, name: true, companyName: true } },
+          },
         },
       },
     });
@@ -98,11 +110,16 @@ export async function POST(
       );
     }
 
+    const existingMeta = await getInterviewMetaById(session.id);
+    const interviewMode = existingMeta?.interviewMode ?? "AI";
+
     const formData = await req.formData();
     const recordingOnly = String(formData.get("recordingOnly") || "") === "1";
-    if (!recordingOnly && !isOwningClient) {
+    const completeAiInterview = String(formData.get("completeAiInterview") || "") === "1";
+
+    if (!recordingOnly && !isOwningClient && !(completeAiInterview && interviewMode === "AI")) {
       return NextResponse.json(
-        { error: "Only the hiring client can end and complete the interview call." },
+        { error: "Only the hiring client can finalize a live call session." },
         { status: 403 }
       );
     }
@@ -111,6 +128,8 @@ export async function POST(
     const recordingFile = formData.get("recording") as File | null;
 
     let recordingUrl: string | null = session.recordingUrl;
+    let updatedMeta = existingMeta;
+
     if (recordingFile && recordingFile.size > 0) {
       const buffer = Buffer.from(await recordingFile.arrayBuffer());
       const scan = await validateAndScanUploadBuffer(
@@ -122,12 +141,42 @@ export async function POST(
       if (!scan.ok) {
         return NextResponse.json({ error: scan.error }, { status: 400 });
       }
+
+      const now = new Date();
+      const { driveName, diskBaseName } = buildInterviewRecordingFilename({
+        profileCode: session.pipelineRequest.talent.profileCode,
+        companyName: session.pipelineRequest.client.companyName,
+        clientName: session.pipelineRequest.client.name,
+        recordedAt: now,
+      });
+
       const dir = resolveUploadStorageDir("interviews");
       await fs.mkdir(dir, { recursive: true });
-      const fileName = scan.safeFilename;
+      const fileName = `${diskBaseName}${scan.ext}`;
       const absPath = path.join(dir, fileName);
       await fs.writeFile(absPath, buffer, { mode: 0o644 });
       recordingUrl = `/api/interview/recording/${fileName}`;
+
+      const driveUpload = await uploadRecordingToGoogleDrive({
+        buffer,
+        mimeType: scan.mimeType || "video/webm",
+        fileName: driveName,
+        targetFolderId: existingMeta?.targetDriveFolderId,
+      });
+
+      updatedMeta = await upsertInterviewMeta({
+        interviewId: session.id,
+        token: session.token,
+        interviewMode,
+        meetingCode: existingMeta?.meetingCode ?? null,
+        targetDriveFolderId: existingMeta?.targetDriveFolderId ?? null,
+        driveFileId: driveUpload.fileId ?? null,
+        driveFileUrl: driveUpload.webViewLink ?? null,
+        driveFileName: driveUpload.fileName,
+        driveUploadStatus: driveUpload.status,
+        driveUploadError: driveUpload.error ?? null,
+        recordedAt: now.toISOString(),
+      });
     }
 
     if (recordingOnly) {
@@ -135,7 +184,7 @@ export async function POST(
         where: { id: session.id },
         data: { recordingUrl },
       });
-      return NextResponse.json({ interview: updated });
+      return NextResponse.json({ interview: updated, meta: updatedMeta });
     }
 
     const entries = JSON.parse(transcriptStr) as Array<{
@@ -158,10 +207,12 @@ export async function POST(
       },
     });
 
-    return NextResponse.json({ interview: updated });
+    return NextResponse.json({
+      interview: updated,
+      meta: updatedMeta,
+    });
   } catch (err) {
     console.error("Save AI interview error:", err);
     return NextResponse.json({ error: "Failed to save interview." }, { status: 500 });
   }
 }
-

@@ -11,6 +11,7 @@ import {
   relayMeetingWrappedKey,
   touchMeetingParticipant,
 } from "@/lib/management-store";
+import { getInterviewMetaByMeetingCode } from "@/lib/google-drive";
 
 export async function GET(
   req: NextRequest,
@@ -196,6 +197,18 @@ export async function POST(
         }
       } else {
         await markManagementPortalRoomCompleted(code);
+        const linkedInterviewMeta = await getInterviewMetaByMeetingCode(code);
+        if (linkedInterviewMeta) {
+          await prisma.aiInterviewSession.update({
+            where: { id: linkedInterviewMeta.interviewId },
+            data: {
+              status: "COMPLETED",
+              aiSummary: "Live Client Interview completed in real-time via Via Codos Meeting.",
+              overallScore: 100,
+              completedAt: new Date(),
+            },
+          });
+        }
       }
 
       await createManagementMessage({

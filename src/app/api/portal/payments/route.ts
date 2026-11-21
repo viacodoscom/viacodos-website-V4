@@ -23,6 +23,7 @@ import {
   createPayPalOrder,
   getPaymentProvidersStatus,
 } from "@/lib/payments";
+import { getEngineerContractForPipeline } from "@/lib/legal-templates";
 
 export async function GET() {
   const session = await getClientSession();
@@ -172,11 +173,22 @@ export async function POST(req: NextRequest) {
         select: { status: true },
       });
       const allSigned = sigs.length >= 3 && sigs.every((s) => s.status === "SIGNED");
-      if (!allSigned && pipe.stage !== "HIRED") {
+      const engContract = await getEngineerContractForPipeline(pipe.id);
+      const engineerSigned = engContract?.status === "SIGNED";
+      if ((!allSigned || !engineerSigned) && pipe.stage !== "HIRED") {
+        if (!allSigned) {
+          return NextResponse.json(
+            {
+              error:
+                "Steps are sequential: all 3 client agreements (Mutual NDA, Master Service Agreement, and Statement of Work) must be signed before proceeding to payment.",
+            },
+            { status: 400 }
+          );
+        }
         return NextResponse.json(
           {
             error:
-              "Steps are sequential: all 3 agreements (Mutual NDA, Master Service Agreement, and Statement of Work) must be signed before proceeding to payment.",
+              "Payment is locked until Management releases and the assigned engineer signs the Employment Agreement.",
           },
           { status: 400 }
         );

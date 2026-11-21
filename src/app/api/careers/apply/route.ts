@@ -9,6 +9,7 @@ import {
   validateNicOrPassport,
   validateOptionalHttpUrl,
   validatePhoneNumber,
+  validateRequiredHttpUrl,
 } from "@/lib/sanitize";
 import { ENGINEER_COOKIE, signEngineerToken } from "@/lib/auth";
 import { dispatchEmail } from "@/lib/email";
@@ -38,10 +39,13 @@ export async function POST(req: NextRequest) {
     const formData = await req.formData();
     const applicantName = String(formData.get("applicantName") || "").trim();
     const applicantEmailRaw = String(formData.get("applicantEmail") || "").trim();
+    const country = String(formData.get("country") || "").trim();
     const applicantPhoneRaw = String(formData.get("applicantPhone") || "").trim();
     const password = String(formData.get("password") || "");
     const nicRaw = String(formData.get("nicNumber") || "").trim();
     const residentialAddress = String(formData.get("residentialAddress") || "").trim();
+    const linkedinRaw = String(formData.get("linkedinUrl") || "").trim();
+    const githubRaw = String(formData.get("githubUrl") || "").trim();
     const portfolioRaw = String(formData.get("portfolioUrl") || "").trim();
     const jobPostingId = String(formData.get("jobPostingId") || "").trim() || null;
     const selectedDomain = String(formData.get("selectedDomain") || "").trim();
@@ -86,7 +90,36 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const portfolioCheck = validateOptionalHttpUrl(portfolioRaw, "Portfolio / LinkedIn URL");
+    if (country.length < 2) {
+      return NextResponse.json(
+        { error: "Please select your country." },
+        { status: 400 }
+      );
+    }
+
+    const linkedinCheck = validateRequiredHttpUrl(
+      linkedinRaw,
+      "LinkedIn Profile URL",
+      ["linkedin.com"],
+      "https://linkedin.com/in/username"
+    );
+    if (!linkedinCheck.valid) {
+      return NextResponse.json({ error: linkedinCheck.error }, { status: 400 });
+    }
+    const linkedinUrl = linkedinCheck.normalized;
+
+    const githubCheck = validateRequiredHttpUrl(
+      githubRaw,
+      "GitHub Profile URL",
+      ["github.com"],
+      "https://github.com/username"
+    );
+    if (!githubCheck.valid) {
+      return NextResponse.json({ error: githubCheck.error }, { status: 400 });
+    }
+    const githubUrl = githubCheck.normalized;
+
+    const portfolioCheck = validateOptionalHttpUrl(portfolioRaw, "Portfolio URL");
     if (!portfolioCheck.valid) {
       return NextResponse.json({ error: portfolioCheck.error }, { status: 400 });
     }
@@ -177,6 +210,8 @@ export async function POST(req: NextRequest) {
         applicantName,
         applicantEmail: applicantEmail.toLowerCase(),
         applicantPhone: applicantPhone || null,
+        linkedinUrl,
+        githubUrl,
         portfolioUrl: portfolioUrl || null,
         domainName: finalDomainName,
         domainSlug: finalDomainSlug,
@@ -188,7 +223,7 @@ export async function POST(req: NextRequest) {
         cvOriginalName,
         consentToProfile,
         screeningStatus: "PENDING",
-        screeningNotes: `NIC: ${nicNumber} | Address: ${residentialAddress} | Portal account created (PENDING Admin acceptance)`,
+        screeningNotes: `NIC: ${nicNumber} | Address: ${residentialAddress} | Country: ${country} | Portal account created (PENDING Admin acceptance)`,
       },
     });
 
@@ -240,7 +275,7 @@ export async function POST(req: NextRequest) {
     await dispatchEmail({
       toEmail: applicantEmail.toLowerCase(),
       subject: "Via Codos Employer / Engineer Portal Account Created (Pending Review)",
-      bodyText: `Dear ${applicantName},\n\nThank you for registering with Via Codos (${finalDomainName}).\n\nYour Employer / Engineer Portal account (${tempCode}) has been created and is currently in a PENDING state awaiting Via Codos Admin review.\n\nOnce an administrator accepts your application, we will send your Contract of Employment (06_Employment_Contract.docx) for electronic signature. Full portal workspace access will unlock immediately after your signed contract is completed.\n\nYou can check your live onboarding status anytime at /engineer.\n\nRegards,\nVia Codos Talent & Operations`,
+      bodyText: `Dear ${applicantName},\n\nThank you for registering with Via Codos (${finalDomainName}).\n\nYour Employer / Engineer Portal account (${tempCode}) has been created and is currently in a PENDING state awaiting Via Codos Admin approval.\n\nOnce an administrator approves your application request, your Employer / Engineer Portal access (/engineer) unlocks immediately for interviews and client meetings.\n\nFollowing your client meeting with Management, Management will release your Contract of Employment inside the portal for electronic signature.\n\nRegards,\nVia Codos Talent & Operations`,
       relatedEntity: `JobApplication:${application.id}`,
     });
 

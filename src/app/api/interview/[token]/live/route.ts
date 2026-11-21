@@ -6,6 +6,7 @@ import {
   type InterviewTranscriptEntry,
 } from "@/lib/interview-scoring";
 import { safeJsonParse } from "@/lib/sanitize";
+import { getInterviewMetaById } from "@/lib/google-drive";
 import {
   areInterviewQuestionsStarted,
   getOrCreateLiveRoom,
@@ -73,6 +74,7 @@ export async function GET(
   }
 
   const snapshot = readLiveSnapshot(token, viewer, since, sinceAudio);
+  const meta = await getInterviewMetaById(session.id);
   const allQuestions = safeJsonParse<string[]>(session.questionsJson, []);
   const questionsStarted =
     areInterviewQuestionsStarted(token) ||
@@ -80,6 +82,10 @@ export async function GET(
     session.status === "COMPLETED";
   return NextResponse.json({
     status: session.status,
+    interviewMode: meta?.interviewMode || "AI",
+    driveFileUrl: meta?.driveFileUrl || null,
+    driveFileName: meta?.driveFileName || null,
+    driveUploadStatus: meta?.driveUploadStatus || "NOT_STARTED",
     questionsStarted,
     questionCount: viewer === "client" ? allQuestions.length : undefined,
     questions: viewer === "candidate" && !questionsStarted ? [] : allQuestions,
@@ -282,6 +288,34 @@ export async function POST(
         isVideoActive: typeof body.isVideoActive === "boolean" ? body.isVideoActive : undefined,
       });
       return NextResponse.json({ ok: true });
+    }
+
+    if (action === "ENGINEER_START_AI") {
+      if (!body.cameraOn || !body.voiceOn) {
+        return NextResponse.json(
+          { error: "Both Camera and Voice (Microphone) must be enabled before starting the AI interview." },
+          { status: 400 }
+        );
+      }
+      markInterviewQuestionsStarted(token);
+      if (session.status === "SCHEDULED") {
+        await prisma.aiInterviewSession.update({
+          where: { id: session.id },
+          data: { status: "IN_PROGRESS" },
+        });
+      }
+      touchEngineerPresence(token, {
+        activeQuestionIndex: 0,
+        liveDraftAnswer: "",
+        isVideoActive: true,
+      });
+      const questions = safeJsonParse<string[]>(session.questionsJson, []);
+      return NextResponse.json({
+        ok: true,
+        questionsStarted: true,
+        status: "IN_PROGRESS",
+        questions,
+      });
     }
 
     if (action === "SYNC_STATE") {

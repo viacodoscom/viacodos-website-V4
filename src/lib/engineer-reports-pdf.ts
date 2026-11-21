@@ -55,6 +55,8 @@ export interface EngineerWorkContext {
     applicantName: string;
     applicantEmail: string;
     applicantPhone: string | null;
+    linkedinUrl: string | null;
+    githubUrl: string | null;
     portfolioUrl: string | null;
     screeningStatus: string;
     screeningNotes: string | null;
@@ -266,6 +268,8 @@ export async function loadEngineerWorkContext(
           applicantName: application.applicantName,
           applicantEmail: application.applicantEmail,
           applicantPhone: application.applicantPhone,
+          linkedinUrl: application.linkedinUrl,
+          githubUrl: application.githubUrl,
           portfolioUrl: application.portfolioUrl,
           screeningStatus: application.screeningStatus,
           screeningNotes: application.screeningNotes,
@@ -801,7 +805,9 @@ async function renderFullWorkOverviewSection(cursor: PdfCursor, ctx: EngineerWor
     ],
     ["Contract SHA-256", ctx.employmentContract?.verificationHash || "N/A"],
     ["Key Skills", ctx.talent.skills.join(", ") || "N/A"],
-    ["Portfolio / GitHub", ctx.application?.portfolioUrl || "N/A"],
+    ["LinkedIn Profile", ctx.application?.linkedinUrl || "N/A"],
+    ["GitHub Profile", ctx.application?.githubUrl || "N/A"],
+    ["Legacy Portfolio", ctx.application?.portfolioUrl || "N/A"],
     ["Rates (USD)", `$${ctx.talent.hourlyRateUsd}/hr  |  $${ctx.talent.monthlyRateUsd}/month`],
   ]);
 

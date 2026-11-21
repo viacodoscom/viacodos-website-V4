@@ -13,6 +13,7 @@ import {
   Phone,
   Search,
   ShieldCheck,
+  Trash2,
   Upload,
   UserCheck,
 } from "lucide-react";
@@ -64,6 +65,28 @@ export function AdminEmployeeManagementPanel({
       onReload?.();
     } else {
       notify?.("Failed to release engineer.");
+    }
+  };
+
+  const handleDeleteEngineer = async (talentId: string, profileCode: string, name?: string) => {
+    if (
+      !window.confirm(
+        `Permanently delete engineer "${profileCode}${name ? ` (${name})` : ""}"? This removes their profile, portal credentials, tasks, linked application, and pipeline requests.`
+      )
+    ) {
+      return;
+    }
+    const res = await fetch("/api/admin/engineers", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "DELETE_ENGINEER", talentId }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok) {
+      notify?.(`Deleted engineer ${profileCode}.`);
+      onReload?.();
+    } else {
+      notify?.(d.error || "Failed to delete engineer.");
     }
   };
 
@@ -324,6 +347,15 @@ export function AdminEmployeeManagementPanel({
                       >
                         {isExpanded ? "Hide Details" : "View Full Details"}
                       </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleDeleteEngineer(eng.talentId, eng.profileCode, eng.name)
+                        }
+                        className="inline-flex items-center gap-1 rounded-full border border-red-300 bg-white px-3 py-1.5 font-bold text-red-700 hover:bg-red-600 hover:text-white transition"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Delete
+                      </button>
                     </div>
                   </div>
 
@@ -362,6 +394,9 @@ export function AdminEmployeeManagementPanel({
                             <div>
                               <strong>NIC / Passport:</strong> {app?.nicNumber || "Not on file"}
                             </div>
+                            <div>
+                              <strong>Country:</strong> {app?.country || "Not specified"}
+                            </div>
                             <div className="sm:col-span-2">
                               <strong>Residential Address:</strong>{" "}
                               {app?.residentialAddress || "Not on file"}
@@ -376,7 +411,33 @@ export function AdminEmployeeManagementPanel({
                                 ? `$${app.expectedMonthlyRateUsd.toLocaleString()}/mo`
                                 : `$${Number(eng.monthlyRateUsd || 0).toLocaleString()}/mo`}
                             </div>
-                            {app?.portfolioUrl && (
+                            {app?.linkedinUrl && (
+                              <div>
+                                <strong>LinkedIn:</strong>{" "}
+                                <a
+                                  href={app.linkedinUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[#1D4ED8] hover:underline inline-flex items-center gap-1 break-all"
+                                >
+                                  {app.linkedinUrl} <ExternalLink className="h-3 w-3 shrink-0" />
+                                </a>
+                              </div>
+                            )}
+                            {app?.githubUrl && (
+                              <div>
+                                <strong>GitHub:</strong>{" "}
+                                <a
+                                  href={app.githubUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[#1D4ED8] hover:underline inline-flex items-center gap-1 break-all"
+                                >
+                                  {app.githubUrl} <ExternalLink className="h-3 w-3 shrink-0" />
+                                </a>
+                              </div>
+                            )}
+                            {app?.portfolioUrl && !app?.linkedinUrl && !app?.githubUrl && (
                               <div className="sm:col-span-2">
                                 <strong>Portfolio / GitHub:</strong>{" "}
                                 <a

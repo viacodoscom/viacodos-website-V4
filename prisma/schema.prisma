@@ -542,6 +542,8 @@ model JobApplication {
   applicantName           String
   applicantEmail          String
   applicantPhone          String?
+  linkedinUrl             String?
+  githubUrl               String?
   portfolioUrl            String?
   domainName              String
   domainSlug              String

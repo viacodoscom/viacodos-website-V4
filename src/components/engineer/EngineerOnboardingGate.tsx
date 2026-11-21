@@ -55,11 +55,8 @@ export function EngineerOnboardingGate({
     router.refresh();
   };
 
-  const adminAccepted =
-    accountStatus === "CONTRACT_PENDING" ||
-    accountStatus === "ACTIVE" ||
-    Boolean(signToken);
-  const contractSigned = contractStatus === "SIGNED" && accountStatus === "ACTIVE";
+  const adminAccepted = accountStatus === "ACTIVE";
+  const contractSigned = contractStatus === "SIGNED";
 
   return (
     <div className="min-h-[75vh] bg-[#F8FAFC] py-12 px-4">
@@ -80,14 +77,8 @@ export function EngineerOnboardingGate({
               </p>
             </div>
             <div className="flex items-center gap-2">
-              <span
-                className={`rounded-full px-3.5 py-1.5 text-xs font-bold ${
-                  adminAccepted
-                    ? "bg-sky-100 text-sky-900 border border-sky-300"
-                    : "bg-amber-100 text-amber-900 border border-amber-300"
-                }`}
-              >
-                {adminAccepted ? "ADMIN ACCEPTED · SIGN CONTRACT" : "STATUS: PENDING"}
+              <span className="rounded-full px-3.5 py-1.5 text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                STATUS: PENDING ADMIN APPROVAL
               </span>
             </div>
           </div>
@@ -97,10 +88,10 @@ export function EngineerOnboardingGate({
             <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 space-y-1">
               <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-800">
                 <CheckCircle2 className="h-4 w-4" />
-                Step 1 · Registered
+                Step 1 · Registered (Pending)
               </div>
               <p className="text-[11px] text-emerald-700">
-                Employer / Engineer Portal account created and saved.
+                Application and portal credentials submitted successfully.
               </p>
             </div>
 
@@ -121,93 +112,50 @@ export function EngineerOnboardingGate({
                 ) : (
                   <Clock className="h-4 w-4" />
                 )}
-                Step 2 · Admin Review
+                Step 2 · Admin Approval
               </div>
               <p className={`text-[11px] ${adminAccepted ? "text-emerald-700" : "text-amber-800"}`}>
                 {adminAccepted
-                  ? "Accepted by Via Codos Admin."
-                  : "Currently in Pending state awaiting Admin acceptance."}
+                  ? "Approved — Employer Portal unlocked."
+                  : "Awaiting Via Codos Admin approval to unlock your Employer Portal."}
               </p>
             </div>
 
-            <div
-              className={`rounded-xl border p-4 space-y-1 ${
-                contractSigned
-                  ? "border-emerald-200 bg-emerald-50"
-                  : adminAccepted
-                  ? "border-[#1D4ED8] bg-sky-50"
-                  : "border-slate-200 bg-slate-50"
-              }`}
-            >
-              <div
-                className={`flex items-center gap-1.5 text-xs font-bold ${
-                  contractSigned
-                    ? "text-emerald-800"
-                    : adminAccepted
-                    ? "text-[#1D4ED8]"
-                    : "text-slate-600"
-                }`}
-              >
-                {adminAccepted ? (
-                  <FileSignature className="h-4 w-4" />
-                ) : (
-                  <Lock className="h-4 w-4" />
-                )}
-                Step 3 · Contract E-Sign
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-1">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-slate-600">
+                <FileSignature className="h-4 w-4" />
+                Step 3 · Client Meeting &amp; Contract
               </div>
-              <p
-                className={`text-[11px] ${
-                  adminAccepted ? "text-slate-700" : "text-slate-500"
-                }`}
-              >
-                {adminAccepted
-                  ? "Sign Contract of Employment to unlock portal."
-                  : "Unlocks after Admin accepts your registration."}
+              <p className="text-[11px] text-slate-500">
+                {contractSigned
+                  ? "Employment agreement signed."
+                  : "After client interviews & the Management meeting finish, Management releases your Employment Contract inside your portal."}
               </p>
             </div>
           </div>
 
-          {adminAccepted && signToken ? (
-            <div className="rounded-2xl border-2 border-[#1D4ED8] bg-gradient-to-r from-sky-50 via-white to-indigo-50 p-6 space-y-4">
-              <div className="flex items-start gap-3">
-                <FileSignature className="h-6 w-6 text-[#1D4ED8] shrink-0 mt-0.5" />
-                <div className="space-y-1">
-                  <h2 className="font-heading text-lg font-bold text-[#0A0F1A]">
-                    Your Application Was Accepted — Sign Your Contract of Employment
-                  </h2>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    Via Codos Admin has accepted your account and issued your{" "}
-                    <strong>Via Codos Contract of Employment (06_Employment_Contract.docx)</strong> for electronic signature. Portal tasks, client engagements, and management workspace access remain locked until you complete signing.
-                  </p>
+          <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-5 flex items-start gap-3">
+            <Lock className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
+            <div className="space-y-1 text-xs text-amber-950">
+              <div className="font-bold text-sm">
+                Pending Via Codos Admin Review
+              </div>
+              <p className="leading-relaxed">
+                Your application is currently in the <strong>PENDING</strong> stage. Once a Via Codos Admin approves your registration request, you can log right into your Employer / Engineer Portal, join client interviews and meetings, and sign your Employment Agreement once Management releases it after the client meeting.
+              </p>
+              {signToken && contractStatus !== "SIGNED" && (
+                <div className="pt-2">
+                  <Link
+                    href={`/sign/${signToken}`}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-1.5 font-bold text-white hover:bg-[#0A192F]"
+                  >
+                    <FileSignature className="h-3.5 w-3.5" />
+                    Sign Released Employment Agreement →
+                  </Link>
                 </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-3">
-                <Link
-                  href={`/sign/${signToken}`}
-                  className="inline-flex items-center gap-2 rounded-full bg-[#1D4ED8] px-6 py-3 text-sm font-bold text-white hover:bg-[#0A192F] transition shadow-md"
-                >
-                  <FileSignature className="h-4 w-4" />
-                  Review &amp; Sign Contract of Employment →
-                </Link>
-              </div>
+              )}
             </div>
-          ) : (
-            <div className="rounded-2xl border border-amber-200 bg-amber-50/80 p-6 space-y-3">
-              <div className="flex items-start gap-3">
-                <Clock className="h-6 w-6 text-amber-700 shrink-0 mt-0.5" />
-                <div className="space-y-1">
-                  <h2 className="font-heading text-lg font-bold text-[#0A0F1A]">
-                    Account Currently in Pending State
-                  </h2>
-                  <p className="text-xs text-slate-700 leading-relaxed">
-                    Your Employer / Engineer Portal account has been created and is currently{" "}
-                    <strong>Pending Admin Review</strong>. Once an administrator accepts your registration, your{" "}
-                    <strong>Contract of Employment</strong> E-Sign link will be dispatched here and to your email. You cannot access the Employer / Engineer Portal until Admin accepts and you sign the contract.
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
+          </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
             <div className="flex flex-wrap items-center gap-3">

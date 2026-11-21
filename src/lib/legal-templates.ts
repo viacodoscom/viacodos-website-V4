@@ -609,3 +609,120 @@ export async function createApplicationEmploymentSignatureRequest(input: {
   });
 }
 
+export function isEngineerContractTag(tag: string | null | undefined): boolean {
+  const s = String(tag || "");
+  return s.startsWith("careers-registration:") || s.startsWith("engineer-engagement:");
+}
+
+export function extractPipelineIdFromEngineerTag(tag: string | null | undefined): string | null {
+  const s = String(tag || "");
+  if (!s.startsWith("engineer-engagement:")) return null;
+  const parts = s.split(":");
+  return parts[1]?.trim() || null;
+}
+
+export async function getEngineerContractForPipeline(pipelineRequestId: string) {
+  return prisma.signatureRequest.findFirst({
+    where: { createdBy: { startsWith: `engineer-engagement:${pipelineRequestId}:` } },
+    orderBy: { createdAt: "desc" },
+  });
+}
+
+export async function releaseEngineerEmploymentContractForPipeline(pipelineRequestId: string) {
+  const pipe = await prisma.profileRequest.findUnique({
+    where: { id: pipelineRequestId },
+    include: { client: true, talent: true, meetings: true },
+  });
+  if (!pipe) {
+    return { error: "Pipeline request not found.", status: 404 as const };
+  }
+
+  const meetingFinished =
+    pipe.meetings.some((m) => m.status === "COMPLETED") ||
+    ["CONTRACT", "PAYMENT", "HIRED"].includes(pipe.stage);
+  if (!meetingFinished) {
+    return {
+      error:
+        "Client must finish the 3-way Management meeting before releasing the Employment Agreement to the engineer.",
+      status: 400 as const,
+    };
+  }
+
+  const existing = await getEngineerContractForPipeline(pipe.id);
+  if (existing) {
+    return { signatureRequest: existing, alreadyReleased: true };
+  }
+
+  const accRows = await prisma.$queryRaw<
+    Array<{ id: string; email: string; name: string; applicationId: string | null }>
+  >`
+    SELECT "id", "email", "name", "applicationId"
+    FROM "EngineerAccount"
+    WHERE "talentId" = ${pipe.talentId}
+    LIMIT 1
+  `;
+  const acc = accRows[0] ?? null;
+
+  const app = await prisma.jobApplication.findFirst({
+    where: {
+      OR: [
+        ...(acc?.applicationId ? [{ id: acc.applicationId }] : []),
+        ...(pipe.talent.internalCandidateId ? [{ id: pipe.talent.internalCandidateId }] : []),
+        { convertedProfileId: pipe.talentId },
+      ],
+    },
+    orderBy: { createdAt: "desc" },
+  });
+
+  const engineerName = app?.applicantName || acc?.name || pipe.talent.displayName || pipe.talent.profileCode;
+  const engineerEmail =
+    acc?.email || app?.applicantEmail || `engineer.${pipe.talent.profileCode.toLowerCase()}@viacodos.com`;
+  const notesMatch = String(app?.screeningNotes || "").match(
+    /NIC:\s*([^|]+)\s*\|\s*Address:\s*([^|]+)/i
+  );
+
+  const template = await ensureEmploymentContractTemplate();
+  const effectiveDate = new Date().toISOString().slice(0, 10);
+
+  const renderedHtml = sanitizeRichHtml(
+    template.contentHtml
+      .replace(/\{\{effectiveDate\}\}/g, escapeHtml(effectiveDate))
+      .replace(/\{\{employeeName\}\}/g, escapeHtml(engineerName))
+      .replace(/\{\{employeeEmail\}\}/g, escapeHtml(engineerEmail))
+      .replace(/\{\{employeePhone\}\}/g, escapeHtml(app?.applicantPhone || "On File"))
+      .replace(/\{\{employeeNic\}\}/g, escapeHtml(notesMatch?.[1]?.trim() || "On File"))
+      .replace(/\{\{employeeAddress\}\}/g, escapeHtml(notesMatch?.[2]?.trim() || "Sri Lanka"))
+      .replace(/\{\{jobTitle\}\}/g, escapeHtml(pipe.talent.roleTitle))
+      .replace(/\{\{discipline\}\}/g, escapeHtml(pipe.talent.domainName))
+      .replace(
+        /\{\{expectedRateUsd\}\}/g,
+        escapeHtml(String(app?.expectedMonthlyRateUsd || pipe.talent.monthlyRateUsd || "Agreed Rate"))
+      )
+  );
+
+  const token = `sign-${crypto.randomBytes(10).toString("hex")}`;
+  const created = await prisma.signatureRequest.create({
+    data: {
+      token,
+      documentId: template.id,
+      documentTitle: `Employment Agreement — ${pipe.talent.profileCode} (${pipe.client.companyName})`,
+      documentVersion: template.version,
+      renderedHtml,
+      clientName: engineerName,
+      clientEmail: engineerEmail,
+      clientCompany: `${pipe.client.companyName} · ${pipe.talent.profileCode}`,
+      pipelineRequestId: null,
+      createdBy: `engineer-engagement:${pipe.id}:${pipe.talentId}`,
+    },
+  });
+
+  if (pipe.stage === "MEETING") {
+    await prisma.profileRequest.update({
+      where: { id: pipe.id },
+      data: { stage: "CONTRACT" },
+    });
+  }
+
+  return { signatureRequest: created, alreadyReleased: false, engineerEmail, engineerName, pipe };
+}
+

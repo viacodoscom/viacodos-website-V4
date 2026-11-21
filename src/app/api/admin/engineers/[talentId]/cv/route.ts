@@ -86,9 +86,15 @@ export async function GET(
     availability: talent.availability,
     industries,
     projects,
-    customHighlights: linkedApp?.portfolioUrl
-      ? `Portfolio / GitHub: ${linkedApp.portfolioUrl}`
-      : undefined,
+    customHighlights: [
+      linkedApp?.linkedinUrl ? `LinkedIn: ${linkedApp.linkedinUrl}` : null,
+      linkedApp?.githubUrl ? `GitHub: ${linkedApp.githubUrl}` : null,
+      !linkedApp?.linkedinUrl && !linkedApp?.githubUrl && linkedApp?.portfolioUrl
+        ? `Portfolio / GitHub: ${linkedApp.portfolioUrl}`
+        : null,
+    ]
+      .filter(Boolean)
+      .join(" | ") || undefined,
   });
 
   return new NextResponse(Buffer.from(pdfBytes), {

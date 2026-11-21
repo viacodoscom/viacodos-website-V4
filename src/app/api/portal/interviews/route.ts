@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getClientSession } from "@/lib/auth";
 import { dispatchEmail } from "@/lib/email";
+import { createManagementPortalRoom } from "@/lib/management-store";
+import { extractGoogleDriveFolderId, upsertInterviewMeta } from "@/lib/google-drive";
 import { formatInstantInTimezone, isValidIanaTimezone, localSlotToUtcIso } from "@/lib/timezone";
 
 export async function POST(req: NextRequest) {
@@ -11,16 +13,54 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const { pipelineRequestId, scheduledSlot, timezone, questions } = await req.json();
-  if (!pipelineRequestId || !scheduledSlot || !Array.isArray(questions) || questions.length === 0) {
+  const body = await req.json();
+  const pipelineRequestId = String(body.pipelineRequestId || "").trim();
+  const interviewMode = body.interviewMode === "LIVE" ? "LIVE" : "AI";
+  const startNow = Boolean(body.startNow);
+  const rawSlot = body.scheduledSlot ? String(body.scheduledSlot) : "";
+  const timezone = body.timezone ? String(body.timezone) : "UTC";
+  const questions = Array.isArray(body.questions)
+    ? body.questions.map((q: unknown) => String(q || "").trim()).filter(Boolean)
+    : [];
+  const driveFolderUrlRaw = body.driveFolderUrl ? String(body.driveFolderUrl).trim() : "";
+
+  if (!pipelineRequestId) {
+    return NextResponse.json({ error: "Pipeline request is required." }, { status: 400 });
+  }
+
+  if (interviewMode === "AI") {
+    if (!rawSlot || questions.length === 0) {
+      return NextResponse.json(
+        {
+          error:
+            "AI Interview requires a scheduled time slot and at least one interview question.",
+        },
+        { status: 400 }
+      );
+    }
+  } else if (!startNow && !rawSlot) {
     return NextResponse.json(
-      { error: "Pipeline request, time slot, and at least one interview question are required." },
+      { error: "Pick a time slot or choose Start Meeting Now for a Live Interview." },
       { status: 400 }
     );
   }
 
+  let extractedDriveFolderId: string | null = null;
+  if (driveFolderUrlRaw) {
+    extractedDriveFolderId = extractGoogleDriveFolderId(driveFolderUrlRaw);
+    if (!extractedDriveFolderId) {
+      return NextResponse.json(
+        {
+          error:
+            "Invalid Google Drive folder URL or ID. Paste a link like https://drive.google.com/drive/folders/...",
+        },
+        { status: 400 }
+      );
+    }
+  }
+
   const pipe = await prisma.profileRequest.findUnique({
-    where: { id: String(pipelineRequestId) },
+    where: { id: pipelineRequestId },
     include: { talent: true },
   });
   if (!pipe || pipe.clientId !== session.clientId) {
@@ -28,14 +68,40 @@ export async function POST(req: NextRequest) {
   }
   if (pipe.stage === "REQUESTED" || pipe.stage === "REJECTED") {
     return NextResponse.json(
-      { error: "Admin must approve the profile release before scheduling an AI interview." },
+      { error: "Admin must approve the profile release before scheduling an interview." },
       { status: 400 }
     );
   }
 
-  const safeTz = isValidIanaTimezone(String(timezone || "")) ? String(timezone).trim() : "UTC";
-  const slotIso = localSlotToUtcIso(String(scheduledSlot), safeTz);
-  const token = `ai-${crypto.randomBytes(8).toString("hex")}`;
+  const safeTz = isValidIanaTimezone(timezone) ? timezone.trim() : "UTC";
+  const slotIso = startNow ? new Date().toISOString() : localSlotToUtcIso(rawSlot, safeTz);
+  const token = `${interviewMode === "LIVE" ? "live" : "ai"}-${crypto.randomBytes(8).toString("hex")}`;
+
+  let meetingCode: string | null = null;
+  if (interviewMode === "LIVE") {
+    const room = await createManagementPortalRoom({
+      title: `Live Technical Interview — ${pipe.talent.profileCode} (${session.companyName})`,
+      targetRole: "CLIENT",
+      clientId: session.clientId,
+      allowedClientIds: [session.clientId],
+      talentId: pipe.talentId,
+      pipelineRequestId: pipe.id,
+      profileCode: pipe.talent.profileCode,
+      scheduledSlot: slotIso,
+      timezone: safeTz,
+      createdBy: `client:${session.email}`,
+    });
+    meetingCode = room.roomCode;
+  }
+
+  const finalQuestions =
+    interviewMode === "LIVE"
+      ? [
+          questions[0] ||
+            "Real-time Live Client Interview conducted inside Via Codos Meeting Room.",
+        ]
+      : questions;
+
   const interview = await prisma.aiInterviewSession.create({
     data: {
       pipelineRequestId: pipe.id,
@@ -43,9 +109,17 @@ export async function POST(req: NextRequest) {
       scheduledSlot: new Date(slotIso),
       timezone: safeTz,
       candidateInviteSentAt: new Date(),
-      questionsJson: JSON.stringify(questions.map((q: string) => String(q).trim()).filter(Boolean)),
-      status: "SCHEDULED",
+      questionsJson: JSON.stringify(finalQuestions),
+      status: interviewMode === "LIVE" && startNow ? "IN_PROGRESS" : "SCHEDULED",
     },
+  });
+
+  const meta = await upsertInterviewMeta({
+    interviewId: interview.id,
+    token: interview.token,
+    interviewMode,
+    meetingCode,
+    targetDriveFolderId: extractedDriveFolderId,
   });
 
   if (pipe.stage === "APPROVED") {
@@ -65,14 +139,29 @@ export async function POST(req: NextRequest) {
     // Ignore if EngineerAccount table uninitialized
   }
 
+  const joinPath = meetingCode ? `/meeting/${meetingCode}` : `/interview/${token}`;
+  const modeLabel =
+    interviewMode === "LIVE"
+      ? "Live Real-Time Interview (Via Codos Meeting)"
+      : "AI Timed Voice & Video Interview (1 min per question)";
+
   await dispatchEmail({
     toEmail: engineerEmail || process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
     ccEmail: [process.env.ADMIN_NOTIFY_EMAIL, session.email].filter(Boolean).join(", "),
-    subject: `New Client Interview Scheduled: ${pipe.talent.profileCode} with ${session.companyName}`,
-    bodyText: `${session.companyName} scheduled an AI & Live Interview for ${formatInstantInTimezone(slotIso, safeTz)} (${safeTz} · UTC: ${formatInstantInTimezone(slotIso, "UTC")}).\nOpen your Employer / Engineer Portal (/engineer) → AI & Live Interviews tab or join directly at:\n/interview/${token}`,
+    subject: `New ${interviewMode === "LIVE" ? "Live Meeting" : "AI"} Interview Scheduled: ${pipe.talent.profileCode} with ${session.companyName}`,
+    bodyText: `${session.companyName} scheduled a ${modeLabel} for ${formatInstantInTimezone(slotIso, safeTz)} (${safeTz} · UTC: ${formatInstantInTimezone(slotIso, "UTC")}).\nOpen your Employer / Engineer Portal (/engineer) → AI & Live Interviews tab or join directly at:\n${joinPath}`,
     relatedEntity: `AiInterviewSession:${interview.id}`,
   });
 
-  return NextResponse.json({ interview });
+  return NextResponse.json({
+    interview: {
+      ...interview,
+      interviewMode: meta.interviewMode,
+      meetingCode: meta.meetingCode,
+      meetingUrl: meta.meetingCode ? `/meeting/${meta.meetingCode}` : null,
+      targetDriveFolderId: meta.targetDriveFolderId,
+    },
+    meetingCode,
+    meetingUrl: meetingCode ? `/meeting/${meetingCode}` : null,
+  });
 }
-

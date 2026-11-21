@@ -78,6 +78,15 @@ async function initEngineerTablesAndSeed(): Promise<void> {
     if (!cols.some((c) => c.name === "cvOriginalName")) {
       await prisma.$executeRawUnsafe(`ALTER TABLE "EngineerAccount" ADD COLUMN "cvOriginalName" TEXT`);
     }
+    const jobAppCols = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
+      `PRAGMA table_info("JobApplication")`
+    );
+    if (!jobAppCols.some((c) => c.name === "linkedinUrl")) {
+      await prisma.$executeRawUnsafe(`ALTER TABLE "JobApplication" ADD COLUMN "linkedinUrl" TEXT`);
+    }
+    if (!jobAppCols.some((c) => c.name === "githubUrl")) {
+      await prisma.$executeRawUnsafe(`ALTER TABLE "JobApplication" ADD COLUMN "githubUrl" TEXT`);
+    }
   } catch {
     // Column migration ignored if unsupported or already applied
   }
@@ -356,17 +365,7 @@ export async function listEngineerPortalAccounts(): Promise<
 }
 
 export async function isEngineerAccountUnlocked(account: EngineerAccountRow | null): Promise<boolean> {
-  if (!account || account.status !== "ACTIVE") return false;
-  if (account.applicationId) {
-    const sig = await prisma.signatureRequest.findFirst({
-      where: { createdBy: `careers-registration:${account.applicationId}` },
-      select: { status: true },
-    });
-    if (!sig || sig.status !== "SIGNED") {
-      return false;
-    }
-  }
-  return true;
+  return Boolean(account && account.status === "ACTIVE");
 }
 
 export async function listEngineerTasks(talentId: string): Promise<EngineerTaskRow[]> {

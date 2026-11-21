@@ -22,6 +22,9 @@ import {
   updateProjectTaskUnitByAdmin,
 } from "@/lib/project-task-store";
 import { listEngineerPortalAccounts } from "@/lib/engineer-store";
+import { deleteClientCompletely } from "@/lib/admin-cleanup";
+import { listInterviewMetaMap } from "@/lib/google-drive";
+import { releaseEngineerEmploymentContractForPipeline } from "@/lib/legal-templates";
 
 const PIPELINE_ROLES = ["SUPER_ADMIN", "RECRUITER"];
 
@@ -42,6 +45,7 @@ export async function GET() {
     paymentTransactions,
     applications,
     pipelineSignatures,
+    engineerContracts,
     engineerAccounts,
   ] = await Promise.all([
     prisma.clientUser.findMany({ orderBy: { createdAt: "desc" } }),
@@ -97,6 +101,19 @@ export async function GET() {
       },
       orderBy: { createdAt: "asc" },
     }),
+    prisma.signatureRequest.findMany({
+      where: { createdBy: { startsWith: "engineer-engagement:" } },
+      select: {
+        id: true,
+        token: true,
+        documentTitle: true,
+        status: true,
+        createdBy: true,
+        createdAt: true,
+        signedAt: true,
+      },
+      orderBy: { createdAt: "desc" },
+    }),
     listEngineerPortalAccounts(),
   ]);
 
@@ -106,6 +123,17 @@ export async function GET() {
     applications
       .filter((a) => Boolean(a.convertedProfileId))
       .map((a) => [String(a.convertedProfileId), a])
+  );
+  const engContractByPipeId = new Map<string, (typeof engineerContracts)[number]>();
+  for (const ec of engineerContracts) {
+    const parts = String(ec.createdBy || "").split(":");
+    const pid = parts[1];
+    if (pid && !engContractByPipeId.has(pid)) {
+      engContractByPipeId.set(pid, ec);
+    }
+  }
+  const interviewMetaMap = await listInterviewMetaMap(
+    rawRequests.flatMap((r) => r.interviews.map((iv) => iv.id))
   );
 
   const requests = rawRequests.map((r) => {
@@ -117,16 +145,44 @@ export async function GET() {
     const resolvedCvUrl = matchedAcc?.cvFileUrl || matchedApp?.cvFileUrl || null;
     const resolvedCvName = matchedAcc?.cvOriginalName || matchedApp?.cvOriginalName || null;
     const reqSignatures = pipelineSignatures.filter((s) => s.pipelineRequestId === r.id);
+    const ec = engContractByPipeId.get(r.id) ?? null;
     return {
       ...r,
+      interviews: r.interviews.map((iv) => {
+        const m = interviewMetaMap.get(iv.id);
+        return {
+          ...iv,
+          interviewMode: m?.interviewMode || "AI",
+          meetingCode: m?.meetingCode || null,
+          meetingUrl: m?.meetingCode ? `/meeting/${m.meetingCode}` : null,
+          targetDriveFolderId: m?.targetDriveFolderId || null,
+          driveFileUrl: m?.driveFileUrl || null,
+          driveFileName: m?.driveFileName || null,
+          driveUploadStatus: m?.driveUploadStatus || "NOT_STARTED",
+          driveUploadError: m?.driveUploadError || null,
+        };
+      }),
       releasedDossier: safeJsonParse<CustomCvDossierData | null>(r.releasedDossierJson, null),
       signatureRequests: reqSignatures,
+      engineerContract: ec
+        ? {
+            id: ec.id,
+            token: ec.token,
+            status: ec.status,
+            documentTitle: ec.documentTitle,
+            createdAt: ec.createdAt,
+            signedAt: ec.signedAt,
+            pdfUrl: ec.status === "SIGNED" ? `/api/sign/${ec.token}/pdf` : `/sign/${ec.token}`,
+          }
+        : null,
       submittedCv: matchedApp || resolvedCvUrl
         ? {
             applicationId: matchedApp?.id || null,
             applicantName: matchedApp?.applicantName || matchedAcc?.name || r.talent.displayName || r.talent.profileCode,
             applicantEmail: matchedApp?.applicantEmail || matchedAcc?.email || "",
             applicantPhone: matchedApp?.applicantPhone || null,
+            linkedinUrl: matchedApp?.linkedinUrl || null,
+            githubUrl: matchedApp?.githubUrl || null,
             portfolioUrl: matchedApp?.portfolioUrl || null,
             cvFileUrl: resolvedCvUrl,
             cvOriginalName: resolvedCvName,
@@ -389,6 +445,45 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true });
     }
 
+    if (action === "RELEASE_ENGINEER_CONTRACT") {
+      const result = await releaseEngineerEmploymentContractForPipeline(
+        String(body.requestId || "")
+      );
+      if ("error" in result) {
+        return NextResponse.json({ error: result.error }, { status: result.status });
+      }
+      const sig = result.signatureRequest;
+      const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || "").replace(/\/$/, "");
+      const signLink = siteUrl ? `${siteUrl}/sign/${sig.token}` : `/sign/${sig.token}`;
+
+      if (!result.alreadyReleased && result.engineerEmail) {
+        await dispatchEmail({
+          toEmail: result.engineerEmail,
+          ccEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
+          subject: `Action Required: Sign Employment Agreement — ${sig.clientCompany || "Via Codos"}`,
+          bodyText: `Dear ${result.engineerName || sig.clientName},\n\nFollowing your 3-way meeting with Via Codos Management and the client, Management has released your Contract of Employment for signature.\n\nReview and electronically sign it inside your Employer / Engineer Portal (/engineer) or directly at:\n${signLink}\n\nNote: Client onboarding payment remains blocked until your Employment Agreement signature is completed.\n\nRegards,\nVia Codos Legal & Management`,
+          relatedEntity: `SignatureRequest:${sig.id}`,
+        });
+      }
+
+      await recordAuditLog({
+        actorId: session.userId,
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: "RELEASE_ENGINEER_CONTRACT",
+        entityType: "SignatureRequest",
+        entityId: sig.id,
+        entityLabel: sig.documentTitle,
+        summary: `Management released Employment Agreement (/sign/${sig.token}) to engineer after 3-way meeting.`,
+      });
+
+      return NextResponse.json({
+        signatureRequest: sig,
+        alreadyReleased: result.alreadyReleased,
+        signUrl: `/sign/${sig.token}`,
+      });
+    }
+
     if (action === "RELEASE_ENGINEER") {
       let targetTalentId = body.talentId ? String(body.talentId).trim() : "";
       if (!targetTalentId && body.requestId) {
@@ -517,6 +612,28 @@ export async function POST(req: NextRequest) {
         summary: `Updated task unit price/status (${updated.taskUnitsCount} x $${updated.unitPriceUsd} = $${updated.totalAmountUsd}, ${updated.status}).`,
       });
       return NextResponse.json({ unit: updated });
+    }
+
+    if (action === "DELETE_CLIENT") {
+      const clientId = String(body.clientId || "").trim();
+      if (!clientId) {
+        return NextResponse.json({ error: "Client ID is required." }, { status: 400 });
+      }
+      const deleted = await deleteClientCompletely(clientId);
+      if (!deleted) {
+        return NextResponse.json({ error: "Client not found." }, { status: 404 });
+      }
+      await recordAuditLog({
+        actorId: session.userId,
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: "DELETE_CLIENT",
+        entityType: "ClientUser",
+        entityId: deleted.id,
+        entityLabel: deleted.companyName,
+        summary: `Permanently deleted client ${deleted.companyName} (${deleted.email}) and associated portal data.`,
+      });
+      return NextResponse.json({ ok: true, deleted });
     }
 
     return NextResponse.json({ error: "Unknown action." }, { status: 400 });

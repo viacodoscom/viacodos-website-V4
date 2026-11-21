@@ -6,6 +6,9 @@ import { recordAuditLog } from "@/lib/audit";
 import { updateEngineerAccountStatus } from "@/lib/engineer-store";
 import {
   ensurePipelineSignatureSuiteForRequest,
+  extractPipelineIdFromEngineerTag,
+  getEngineerContractForPipeline,
+  isEngineerContractTag,
   sortPipelineSignatureRequests,
 } from "@/lib/legal-templates";
 
@@ -93,7 +96,7 @@ export async function POST(
     }
 
     const createdByTag = String(sigReq.createdBy || "");
-    const isEngineerContract = createdByTag.startsWith("careers-registration:");
+    const isEngineerContract = isEngineerContractTag(createdByTag);
     const effectiveSignerTitle = isEngineerContract
       ? "Employee"
       : signerTitle
@@ -205,40 +208,64 @@ export async function POST(
       }
 
       if (allPipelineDocsSigned && pipe && pipe.stage !== "HIRED") {
-        await prisma.profileRequest.update({
-          where: { id: pipe.id },
-          data: { stage: "PAYMENT" },
-        });
+        const engContract = await getEngineerContractForPipeline(pipe.id);
+        if (engContract?.status === "SIGNED") {
+          await prisma.profileRequest.update({
+            where: { id: pipe.id },
+            data: { stage: "PAYMENT" },
+          });
+        }
       }
     }
 
-    // Handle Engineer Registration Contract of Employment execution
+    // Handle Engineer Employment Contract execution (post-meeting release or careers registration)
     if (isEngineerContract) {
-      const appId = createdByTag.replace("careers-registration:", "");
-      const existingApp = await prisma.jobApplication.findUnique({
-        where: { id: appId },
-        select: { id: true, screeningStatus: true, screeningNotes: true },
-      });
-      if (existingApp) {
-        const nextStatus =
-          existingApp.screeningStatus === "PENDING" ||
-          existingApp.screeningStatus === "CONTRACT_PENDING" ||
-          existingApp.screeningStatus === "NEW"
-            ? "APPROVED"
-            : existingApp.screeningStatus;
-        await prisma.jobApplication.update({
-          where: { id: existingApp.id },
-          data: {
-            screeningStatus: nextStatus,
-            screeningNotes: `${existingApp.screeningNotes ? `${existingApp.screeningNotes} | ` : ""}Employment Contract Signed ✓ (/api/sign/${token}/pdf · Hash: ${pdfResult.verificationHash})`,
-          },
+      const engagementPipeId = extractPipelineIdFromEngineerTag(createdByTag);
+      if (engagementPipeId) {
+        const pipe = await prisma.profileRequest.findUnique({
+          where: { id: engagementPipeId },
+        });
+        if (pipe && pipe.stage !== "HIRED") {
+          const clientDocs = await prisma.signatureRequest.findMany({
+            where: { pipelineRequestId: pipe.id },
+            select: { status: true },
+          });
+          const clientAllSigned =
+            clientDocs.length >= 3 && clientDocs.every((s) => s.status === "SIGNED");
+          if (clientAllSigned) {
+            await prisma.profileRequest.update({
+              where: { id: pipe.id },
+              data: { stage: "PAYMENT" },
+            });
+          }
+        }
+      } else if (createdByTag.startsWith("careers-registration:")) {
+        const appId = createdByTag.replace("careers-registration:", "");
+        const existingApp = await prisma.jobApplication.findUnique({
+          where: { id: appId },
+          select: { id: true, screeningStatus: true, screeningNotes: true },
+        });
+        if (existingApp) {
+          const nextStatus =
+            existingApp.screeningStatus === "PENDING" ||
+            existingApp.screeningStatus === "CONTRACT_PENDING" ||
+            existingApp.screeningStatus === "NEW"
+              ? "APPROVED"
+              : existingApp.screeningStatus;
+          await prisma.jobApplication.update({
+            where: { id: existingApp.id },
+            data: {
+              screeningStatus: nextStatus,
+              screeningNotes: `${existingApp.screeningNotes ? `${existingApp.screeningNotes} | ` : ""}Employment Contract Signed ✓ (/api/sign/${token}/pdf · Hash: ${pdfResult.verificationHash})`,
+            },
+          });
+        }
+        await updateEngineerAccountStatus({
+          applicationId: appId,
+          email: sigReq.clientEmail,
+          status: "ACTIVE",
         });
       }
-      await updateEngineerAccountStatus({
-        applicationId: appId,
-        email: sigReq.clientEmail,
-        status: "ACTIVE",
-      });
     }
 
     await recordAuditLog({

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   CheckCircle2,
   XCircle,
@@ -10,6 +10,7 @@ import {
   ExternalLink,
   FileText,
   Plus,
+  Trash2,
   Users,
 } from "lucide-react";
 
@@ -68,6 +69,61 @@ export function AdminTalentPipelinePanel({
   const [cvNotes, setCvNotes] = useState("");
   const [cvPdfFile, setCvPdfFile] = useState<File | null>(null);
   const [cvSubmitting, setCvSubmitting] = useState(false);
+
+  // Google Drive Recording Storage config state
+  const [driveFolderInput, setDriveFolderInput] = useState("");
+  const [driveSaJson, setDriveSaJson] = useState("");
+  const [driveStatusInfo, setDriveStatusInfo] = useState<{
+    folderId: string | null;
+    folderUrl: string | null;
+    hasCredentials: boolean;
+    authMode: string;
+    clientEmailHint: string | null;
+    source: string;
+  } | null>(null);
+  const [savingDriveConfig, setSavingDriveConfig] = useState(false);
+
+  useEffect(() => {
+    void fetch("/api/admin/integrations/google-drive")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d) {
+          setDriveStatusInfo(d);
+          if (d.folderUrl || d.folderId) {
+            setDriveFolderInput(d.folderUrl || d.folderId || "");
+          }
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const saveDriveConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingDriveConfig(true);
+    try {
+      const res = await fetch("/api/admin/integrations/google-drive", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          folderUrlOrId: driveFolderInput.trim(),
+          serviceAccountJson: driveSaJson.trim() || undefined,
+        }),
+      });
+      const d = await res.json();
+      if (res.ok) {
+        setDriveSaJson("");
+        notify("Saved Google Drive recording storage configuration!");
+        const refreshed = await fetch("/api/admin/integrations/google-drive").then((r) =>
+          r.json()
+        );
+        setDriveStatusInfo(refreshed);
+      } else {
+        notify(d.error || "Failed to save Google Drive config.");
+      }
+    } finally {
+      setSavingDriveConfig(false);
+    }
+  };
 
   const getPlanDraft = (p: any) =>
     planDrafts[p.id] ?? {
@@ -340,6 +396,25 @@ export function AdminTalentPipelinePanel({
     }
   };
 
+  const releaseEngineerContract = async (requestId: string) => {
+    const res = await fetch("/api/admin/pipeline", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "RELEASE_ENGINEER_CONTRACT", requestId }),
+    });
+    const d = await res.json();
+    if (res.ok) {
+      notify(
+        d.alreadyReleased
+          ? "Employment Agreement was already released to the engineer."
+          : "Released Employment Agreement to Engineer Portal & emailed signing link!"
+      );
+      onReload();
+    } else {
+      notify(d.error || "Failed to release Employment Agreement to engineer.");
+    }
+  };
+
   const updateInquiry = async (inquiryId: string, status: string) => {
     const res = await fetch("/api/admin/pipeline", {
       method: "POST",
@@ -417,6 +492,92 @@ export function AdminTalentPipelinePanel({
         </div>
       </div>
 
+      {/* 1.5 Google Drive AI Interview Recording Storage Config */}
+      <form
+        onSubmit={saveDriveConfig}
+        className="rounded-2xl border border-slate-200 bg-white p-6 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-heading text-base font-bold text-[#0A0F1A]">
+              Google Drive Recording Archive (AI Interviews)
+            </h3>
+            <p className="text-xs text-slate-500">
+              AI Interview videos are automatically named{" "}
+              <code>StaffID - Client Company - YYYY-MM-DD HH-mm-ss.webm</code> and uploaded to the configured Google Drive folder.
+            </p>
+          </div>
+          <span
+            className={`rounded-full px-3 py-1 text-[11px] font-bold ${
+              driveStatusInfo?.folderId && driveStatusInfo?.hasCredentials
+                ? "bg-emerald-100 text-emerald-800"
+                : "bg-amber-100 text-amber-800"
+            }`}
+          >
+            {driveStatusInfo?.folderId && driveStatusInfo?.hasCredentials
+              ? `Connected (${driveStatusInfo.authMode})`
+              : driveStatusInfo?.folderId
+                ? "Folder Set · Credentials Needed"
+                : "Configure Drive Folder & Credentials"}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">
+              Target Google Drive Folder URL or Folder ID
+            </label>
+            <input
+              type="text"
+              value={driveFolderInput}
+              onChange={(e) => setDriveFolderInput(e.target.value)}
+              placeholder="https://drive.google.com/drive/folders/..."
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+            />
+          </div>
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">
+              Google Service Account JSON (optional if set via .env)
+            </label>
+            <input
+              type="password"
+              value={driveSaJson}
+              onChange={(e) => setDriveSaJson(e.target.value)}
+              placeholder={
+                driveStatusInfo?.clientEmailHint
+                  ? `Configured (${driveStatusInfo.clientEmailHint}) — paste to replace`
+                  : '{"type":"service_account","client_email":...,"private_key":...}'
+              }
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          {driveStatusInfo?.folderUrl ? (
+            <a
+              href={driveStatusInfo.folderUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-xs font-bold text-[#1D4ED8] hover:underline"
+            >
+              Open Configured Google Drive Folder <ExternalLink className="h-3 w-3" />
+            </a>
+          ) : (
+            <span className="text-[11px] text-slate-500">
+              Share your target Drive folder with the Service Account email as Editor.
+            </span>
+          )}
+          <button
+            type="submit"
+            disabled={savingDriveConfig}
+            className="rounded-full bg-[#0A192F] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#1D4ED8] disabled:opacity-50"
+          >
+            {savingDriveConfig ? "Saving..." : "Save Google Drive Settings"}
+          </button>
+        </div>
+      </form>
+
       {/* 2. Client Profile Requests & Hiring Pipeline */}
       <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
         <h3 className="font-heading text-base font-bold text-[#0A0F1A]">
@@ -439,6 +600,16 @@ export function AdminTalentPipelinePanel({
                       PLACED
                     </span>
                   )}
+                  {r.engineerContract?.status === "SIGNED" && (
+                    <span className="rounded-full bg-emerald-100 text-emerald-800 px-2.5 py-0.5 font-bold">
+                      Engineer Agreement Signed
+                    </span>
+                  )}
+                  {r.engineerContract && r.engineerContract.status !== "SIGNED" && (
+                    <span className="rounded-full bg-amber-100 text-amber-800 px-2.5 py-0.5 font-bold">
+                      Engineer Agreement Pending Sign
+                    </span>
+                  )}
                 </div>
                 <div className="text-slate-500 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
                   <span>
@@ -459,6 +630,30 @@ export function AdminTalentPipelinePanel({
                       Join 3-Way Meeting →
                     </a>
                   )}
+                  {r.interviews?.find((iv: any) => iv.driveFileUrl || iv.recordingUrl) && (() => {
+                    const recIv = r.interviews.find(
+                      (iv: any) => iv.driveFileUrl || iv.recordingUrl
+                    );
+                    return recIv.driveFileUrl ? (
+                      <a
+                        href={recIv.driveFileUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-bold text-emerald-700 hover:underline"
+                      >
+                        Interview Video (Drive) →
+                      </a>
+                    ) : (
+                      <a
+                        href={recIv.recordingUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-semibold text-amber-700 hover:underline"
+                      >
+                        Interview Video ({recIv.driveUploadStatus || "Local"}) →
+                      </a>
+                    );
+                  })()}
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -499,6 +694,37 @@ export function AdminTalentPipelinePanel({
                   >
                     Mark Placed
                   </button>
+                )}
+                {!r.engineerContract &&
+                  (r.meetings?.some((m: any) => m.status === "COMPLETED") ||
+                    ["CONTRACT", "PAYMENT", "HIRED"].includes(r.stage)) && (
+                    <button
+                      type="button"
+                      onClick={() => void releaseEngineerContract(r.id)}
+                      className="inline-flex items-center gap-1 rounded-full bg-indigo-700 px-3.5 py-1.5 font-bold text-white hover:bg-indigo-800"
+                    >
+                      <FileText className="h-3.5 w-3.5" /> Release Employment Agreement to Engineer
+                    </button>
+                  )}
+                {r.engineerContract?.status === "SIGNED" && r.engineerContract.pdfUrl && (
+                  <a
+                    href={r.engineerContract.pdfUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-3 py-1.5 font-bold text-emerald-800 hover:bg-emerald-100"
+                  >
+                    <Download className="h-3 w-3" /> Engineer Agreement PDF
+                  </a>
+                )}
+                {r.engineerContract && r.engineerContract.status !== "SIGNED" && (
+                  <a
+                    href={`/sign/${r.engineerContract.token}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-3 py-1.5 font-semibold text-amber-800 hover:bg-amber-100"
+                  >
+                    <ExternalLink className="h-3 w-3" /> Engineer Sign Link
+                  </a>
                 )}
                 {r.talent.placementStatus === "PLACED" && (
                   <button
@@ -1040,20 +1266,50 @@ export function AdminTalentPipelinePanel({
                     <strong>Applicant:</strong> {cvModalReq.submittedCv.applicantName} (
                     {cvModalReq.submittedCv.applicantEmail}) · Exp:{" "}
                     {cvModalReq.submittedCv.yearsExperience} yrs
-                    {cvModalReq.submittedCv.portfolioUrl && (
+                    {cvModalReq.submittedCv.linkedinUrl && (
                       <>
                         {" "}
                         ·{" "}
                         <a
-                          href={cvModalReq.submittedCv.portfolioUrl}
+                          href={cvModalReq.submittedCv.linkedinUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="text-[#1D4ED8] underline"
                         >
-                          Portfolio Link
+                          LinkedIn
                         </a>
                       </>
                     )}
+                    {cvModalReq.submittedCv.githubUrl && (
+                      <>
+                        {" "}
+                        ·{" "}
+                        <a
+                          href={cvModalReq.submittedCv.githubUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[#1D4ED8] underline"
+                        >
+                          GitHub
+                        </a>
+                      </>
+                    )}
+                    {cvModalReq.submittedCv.portfolioUrl &&
+                      !cvModalReq.submittedCv.linkedinUrl &&
+                      !cvModalReq.submittedCv.githubUrl && (
+                        <>
+                          {" "}
+                          ·{" "}
+                          <a
+                            href={cvModalReq.submittedCv.portfolioUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[#1D4ED8] underline"
+                          >
+                            Portfolio Link
+                          </a>
+                        </>
+                      )}
                   </div>
                   {cvModalReq.submittedCv.summary && (
                     <div className="text-slate-600">
@@ -1420,8 +1676,8 @@ export function AdminCareersScreeningPanel({
     const d = await res.json();
     if (res.ok) {
       notify(
-        d.signUrl
-          ? `Accepted applicant and sent Contract of Employment E-Sign (${d.signUrl})`
+        d.application?.screeningStatus === "APPROVED"
+          ? "Applicant approved — Engineer Portal is now unlocked (Employment Agreement releases after client 3-way meeting)."
           : `Applicant moved to ${d.application?.screeningStatus || screeningStatus}`
       );
       onReload();
@@ -1430,20 +1686,20 @@ export function AdminCareersScreeningPanel({
     }
   };
 
-  const acceptAndSendContract = async (app: any) => {
+  const approveEngineerPortal = async (app: any) => {
     const res = await fetch("/api/admin/careers", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "ACCEPT_AND_SEND_CONTRACT", applicationId: app.id }),
+      body: JSON.stringify({ action: "APPROVE_ENGINEER", applicationId: app.id }),
     });
     const d = await res.json();
     if (res.ok) {
       notify(
-        `Accepted ${app.applicantName} and sent Contract of Employment E-Sign (${d.signUrl})!`
+        `${app.applicantName} approved — Engineer Portal login is now unlocked!`
       );
       onReload();
     } else {
-      notify(d.error || "Failed to send Employment Contract.");
+      notify(d.error || "Failed to approve engineer request.");
     }
   };
 
@@ -1625,6 +1881,40 @@ export function AdminCareersScreeningPanel({
                   <strong>{app.consentToProfile ? "YES" : "NO"}</strong> · Skills:{" "}
                   {JSON.parse(app.skillsJson || "[]").join(", ")}
                 </div>
+                {(app.linkedinUrl || app.githubUrl || app.portfolioUrl) && (
+                  <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                    {app.linkedinUrl && (
+                      <a
+                        href={app.linkedinUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-semibold text-[#1D4ED8] hover:underline"
+                      >
+                        LinkedIn <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                    {app.githubUrl && (
+                      <a
+                        href={app.githubUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-semibold text-[#1D4ED8] hover:underline"
+                      >
+                        GitHub <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                    {app.portfolioUrl && !app.linkedinUrl && !app.githubUrl && (
+                      <a
+                        href={app.portfolioUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-semibold text-[#1D4ED8] hover:underline"
+                      >
+                        Portfolio <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -1656,18 +1946,17 @@ export function AdminCareersScreeningPanel({
                     Pending Sign Link →
                   </a>
                 )}
-                {!app.employmentContract &&
-                  (app.screeningStatus === "PENDING" ||
-                    app.screeningStatus === "NEW" ||
-                    app.screeningStatus === "SCREENING") && (
-                    <button
-                      type="button"
-                      onClick={() => acceptAndSendContract(app)}
-                      className="inline-flex items-center gap-1 rounded-full bg-[#1D4ED8] px-3.5 py-1.5 font-bold text-white hover:bg-[#0A192F]"
-                    >
-                      <UserCheck className="h-3.5 w-3.5" /> Accept &amp; Send Contract
-                    </button>
-                  )}
+                {(app.screeningStatus === "PENDING" ||
+                  app.screeningStatus === "NEW" ||
+                  app.screeningStatus === "SCREENING") && (
+                  <button
+                    type="button"
+                    onClick={() => approveEngineerPortal(app)}
+                    className="inline-flex items-center gap-1 rounded-full bg-[#1D4ED8] px-3.5 py-1.5 font-bold text-white hover:bg-[#0A192F]"
+                  >
+                    <UserCheck className="h-3.5 w-3.5" /> Approve Request (Unlock Portal)
+                  </button>
+                )}
                 {app.screeningStatus !== "CONVERTED" && (
                   <>
                     <select
@@ -1676,7 +1965,6 @@ export function AdminCareersScreeningPanel({
                       className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-semibold"
                     >
                       <option value="PENDING">PENDING</option>
-                      <option value="CONTRACT_PENDING">CONTRACT_PENDING</option>
                       <option value="NEW">NEW</option>
                       <option value="SCREENING">SCREENING</option>
                       <option value="APPROVED">APPROVED</option>
@@ -1685,18 +1973,10 @@ export function AdminCareersScreeningPanel({
                     {app.consentToProfile && (
                       <button
                         type="button"
-                        disabled={
-                          app.screeningStatus === "PENDING" ||
-                          app.screeningStatus === "CONTRACT_PENDING" ||
-                          (Boolean(app.employmentContract) &&
-                            app.employmentContract.status !== "SIGNED")
-                        }
+                        disabled={!["APPROVED", "CONTRACT_PENDING"].includes(app.screeningStatus)}
                         title={
-                          app.screeningStatus === "PENDING" ||
-                          app.screeningStatus === "CONTRACT_PENDING" ||
-                          (Boolean(app.employmentContract) &&
-                            app.employmentContract.status !== "SIGNED")
-                            ? "Admin must accept and engineer must sign Contract of Employment before profile conversion"
+                          !["APPROVED", "CONTRACT_PENDING"].includes(app.screeningStatus)
+                            ? "Approve engineer request first before converting into a live Talent Bench profile"
                             : "Convert applicant into a live anonymized profile"
                         }
                         onClick={() => {
@@ -1711,6 +1991,32 @@ export function AdminCareersScreeningPanel({
                     )}
                   </>
                 )}
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (
+                      !window.confirm(
+                        `Permanently delete candidate "${app.applicantName}" and any linked portal account or profile?`
+                      )
+                    ) {
+                      return;
+                    }
+                    const res = await fetch("/api/admin/careers", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ action: "DELETE_APPLICATION", applicationId: app.id }),
+                    });
+                    if (res.ok) {
+                      notify(`Deleted candidate ${app.applicantName}.`);
+                      onReload();
+                    } else {
+                      notify("Failed to delete candidate.");
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full border border-red-300 bg-white px-3 py-1.5 font-bold text-red-700 hover:bg-red-600 hover:text-white transition"
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> Delete
+                </button>
               </div>
             </div>
           ))}

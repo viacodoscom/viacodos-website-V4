@@ -9,7 +9,9 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  Download,
   ExternalLink,
+  FileSignature,
   Lock,
   LogOut,
   MessageSquare,
@@ -45,6 +47,9 @@ interface TaskItem {
 interface InterviewItem {
   id: string;
   token: string;
+  interviewMode?: "AI" | "LIVE";
+  meetingCode?: string | null;
+  meetingUrl?: string | null;
   scheduledSlot: string;
   timezone: string;
   status: string;
@@ -91,6 +96,16 @@ interface MessageItem {
   createdAt: string;
 }
 
+interface EmploymentContractItem {
+  id: string;
+  token: string;
+  documentTitle: string;
+  status: string;
+  createdAt: string;
+  signedAt: string | null;
+  pdfUrl: string | null;
+}
+
 interface WorkspacePayload {
   engineer: {
     id: string;
@@ -103,6 +118,7 @@ interface WorkspacePayload {
     placementStatus: string;
     skills: string[];
   };
+  employmentContracts?: EmploymentContractItem[];
   engagements: EngagementItem[];
   tasks: TaskItem[];
   messages: MessageItem[];
@@ -398,6 +414,84 @@ export function EngineerPortalDashboard() {
           </div>
         )}
 
+        {/* Released Employment Agreements (Post-3-Way Meeting Signing) */}
+        {(data.employmentContracts?.length || 0) > 0 && (
+          <div className="rounded-2xl border border-[#1D4ED8]/30 bg-white p-5 shadow-sm space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <FileSignature className="h-4 w-4 text-[#1D4ED8]" />
+                <h2 className="font-heading text-sm font-bold text-[#0A0F1A]">
+                  Employment Agreements Released by Management
+                </h2>
+              </div>
+              <span className="text-[11px] text-slate-500">
+                Sign your Employment Agreement after your 3-way client meeting to unlock client payment &amp; onboarding.
+              </span>
+            </div>
+            <div className="space-y-2">
+              {data.employmentContracts?.map((ec) => (
+                <div
+                  key={ec.id}
+                  className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs ${
+                    ec.status === "SIGNED"
+                      ? "border-emerald-200 bg-emerald-50/50"
+                      : "border-amber-300 bg-amber-50/70"
+                  }`}
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-bold text-[#0A0F1A]">{ec.documentTitle}</span>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                          ec.status === "SIGNED"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-amber-200 text-amber-900"
+                        }`}
+                      >
+                        {ec.status === "SIGNED" ? "SIGNED ✓" : "ACTION REQUIRED — SIGN NOW"}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      Released {new Date(ec.createdAt).toLocaleDateString()}
+                      {ec.signedAt ? ` · Signed ${new Date(ec.signedAt).toLocaleString()}` : ""}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {ec.status !== "SIGNED" ? (
+                      <Link
+                        href={`/sign/${ec.token}`}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
+                      >
+                        <FileSignature className="h-3.5 w-3.5" />
+                        Review &amp; Sign Agreement →
+                      </Link>
+                    ) : (
+                      <>
+                        <Link
+                          href={`/sign/${ec.token}`}
+                          className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:border-[#0A192F]"
+                        >
+                          <ExternalLink className="h-3 w-3" /> View Agreement
+                        </Link>
+                        {ec.pdfUrl && (
+                          <a
+                            href={ec.pdfUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-full bg-emerald-700 px-3.5 py-1.5 font-bold text-white hover:bg-emerald-800"
+                          >
+                            <Download className="h-3 w-3" /> Signed PDF
+                          </a>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Quick Metric Navigation Cards */}
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
           {[
@@ -689,6 +783,11 @@ export function EngineerPortalDashboard() {
                           >
                             {iv.status}
                           </span>
+                          <span className="rounded-full bg-[#0A192F] px-2.5 py-0.5 text-[10px] font-bold uppercase text-sky-200">
+                            {iv.interviewMode === "LIVE"
+                              ? "LIVE INTERVIEW (VIA CODOS MEETING)"
+                              : "AI INTERVIEW (1-MIN VOICE & VIDEO)"}
+                          </span>
                           <span className="text-xs font-bold text-[#0A192F]">
                             {iv.engagement.client.companyName}
                           </span>
@@ -705,14 +804,25 @@ export function EngineerPortalDashboard() {
                       </div>
 
                       <div className="flex flex-wrap gap-2.5">
-                        <a
-                          href={`/interview/${iv.token}`}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
-                        >
-                          <Video className="h-3.5 w-3.5" />
-                          Join Live AI Video Room
-                          <ExternalLink className="h-3 w-3" />
-                        </a>
+                        {iv.interviewMode === "LIVE" && iv.meetingUrl ? (
+                          <a
+                            href={iv.meetingUrl}
+                            className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
+                          >
+                            <Video className="h-3.5 w-3.5" />
+                            Join Via Codos Live Meeting
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        ) : (
+                          <a
+                            href={`/interview/${iv.token}`}
+                            className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
+                          >
+                            <Video className="h-3.5 w-3.5" />
+                            Attend AI Interview Room
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
                       </div>
                     </div>
 
@@ -729,7 +839,9 @@ export function EngineerPortalDashboard() {
 
                     {iv.status !== "COMPLETED" && (
                       <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] px-4 py-3 text-xs text-slate-600">
-                        Questions are confidential until you enter the live video room and the hiring client clicks <strong>Start Interview</strong>. You can talk live via camera and microphone inside the room first.
+                        {iv.interviewMode === "LIVE"
+                          ? "This is a Live Interview conducted in real time inside Via Codos Meeting. Click Join Via Codos Live Meeting to meet directly with the client."
+                          : "Turn ON both your Camera and Voice (Microphone) before clicking Start Interview. Each question gives 1 minute to answer using voice while your video is recorded."}
                       </div>
                     )}
 

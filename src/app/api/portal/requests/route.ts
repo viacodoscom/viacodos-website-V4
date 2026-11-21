@@ -7,6 +7,7 @@ import {
   ensurePipelineSignatureSuiteForRequest,
   sortPipelineSignatureRequests,
 } from "@/lib/legal-templates";
+import { listInterviewMetaMap } from "@/lib/google-drive";
 
 export async function GET() {
   const session = await getClientSession();
@@ -48,6 +49,26 @@ export async function GET() {
   });
   const signatures = sortPipelineSignatureRequests(rawSignatures);
 
+  const engineerContracts = reqIds.length
+    ? await prisma.signatureRequest.findMany({
+        where: {
+          OR: reqIds.map((id) => ({
+            createdBy: { startsWith: `engineer-engagement:${id}:` },
+          })),
+        },
+        select: {
+          id: true,
+          status: true,
+          createdBy: true,
+          signedAt: true,
+        },
+        orderBy: { createdAt: "desc" },
+      })
+    : [];
+
+  const allInterviewIds = requests.flatMap((r) => r.interviews.map((iv) => iv.id));
+  const interviewMetaMap = await listInterviewMetaMap(allInterviewIds);
+
   return NextResponse.json({
     client: {
       id: client.id,
@@ -59,23 +80,44 @@ export async function GET() {
       verificationStatus: client.verificationStatus,
       verificationNotes: client.verificationNotes,
     },
-    requests: requests.map((r) => ({
-      id: r.id,
-      stage: r.stage,
-      requestNotes: r.requestNotes,
-      adminApprovalNotes: r.adminApprovalNotes,
-      approvedAt: r.approvedAt,
-      releasedDossier:
-        r.stage !== "REQUESTED" && r.stage !== "REJECTED" && r.releasedDossierJson
-          ? JSON.parse(r.releasedDossierJson)
-          : null,
-      createdAt: r.createdAt,
-      updatedAt: r.updatedAt,
-      talent: anonymizeTalentProfile(r.talent),
-      interviews: r.interviews,
-      meetings: r.meetings,
-      signatureRequests: signatures.filter((s) => s.pipelineRequestId === r.id),
-    })),
+    requests: requests.map((r) => {
+      const engContract = engineerContracts.find((ec) =>
+        String(ec.createdBy || "").startsWith(`engineer-engagement:${r.id}:`)
+      );
+      return {
+        id: r.id,
+        stage: r.stage,
+        requestNotes: r.requestNotes,
+        adminApprovalNotes: r.adminApprovalNotes,
+        approvedAt: r.approvedAt,
+        releasedDossier:
+          r.stage !== "REQUESTED" && r.stage !== "REJECTED" && r.releasedDossierJson
+            ? JSON.parse(r.releasedDossierJson)
+            : null,
+        createdAt: r.createdAt,
+        updatedAt: r.updatedAt,
+        talent: anonymizeTalentProfile(r.talent),
+        interviews: r.interviews.map((iv) => {
+          const m = interviewMetaMap.get(iv.id);
+          return {
+            ...iv,
+            interviewMode: m?.interviewMode || "AI",
+            meetingCode: m?.meetingCode || null,
+            meetingUrl: m?.meetingCode ? `/meeting/${m.meetingCode}` : null,
+            targetDriveFolderId: m?.targetDriveFolderId || null,
+            driveFileUrl: m?.driveFileUrl || null,
+            driveFileName: m?.driveFileName || null,
+            driveUploadStatus: m?.driveUploadStatus || "NOT_STARTED",
+            driveUploadError: m?.driveUploadError || null,
+          };
+        }),
+        meetings: r.meetings,
+        signatureRequests: signatures.filter((s) => s.pipelineRequestId === r.id),
+        engineerContractStatus: engContract ? engContract.status : "NOT_RELEASED",
+        engineerContractSigned: engContract?.status === "SIGNED",
+        engineerContractSignedAt: engContract?.signedAt || null,
+      };
+    }),
   });
 }
 

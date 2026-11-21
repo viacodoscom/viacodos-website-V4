@@ -5,6 +5,7 @@ import { PublicShell } from "@/components/SiteChrome";
 import { SignaturePadClient } from "@/components/SignaturePadClient";
 import {
   ensurePipelineSignatureSuiteForRequest,
+  isEngineerContractTag,
   sortPipelineSignatureRequests,
 } from "@/lib/legal-templates";
 
@@ -107,7 +108,7 @@ export default async function ClientSignPage({
               signedPdfPath: sigReq.signedPdfPath,
             }}
             initialPipelineDocs={pipelineDocs}
-            isEngineerContract={String(sigReq.createdBy || "").startsWith("careers-registration:")}
+            isEngineerContract={isEngineerContractTag(sigReq.createdBy)}
           />
         </div>
       </section>

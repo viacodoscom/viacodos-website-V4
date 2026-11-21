@@ -11,6 +11,7 @@ import {
   Mail,
   Phone,
   Search,
+  Trash2,
   UserCheck,
   XCircle,
 } from "lucide-react";
@@ -58,6 +59,28 @@ export function AdminClientManagementPanel({
       onReload();
     } else {
       notify("Failed to update client verification status.");
+    }
+  };
+
+  const deleteClient = async (clientId: string, companyName: string) => {
+    if (
+      !window.confirm(
+        `Permanently delete client "${companyName}"? This removes their account, pipeline requests, billing records, and rooms, and releases any engineers assigned solely to them.`
+      )
+    ) {
+      return;
+    }
+    const res = await fetch("/api/admin/pipeline", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "DELETE_CLIENT", clientId }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok) {
+      notify(`Deleted client "${companyName}".`);
+      onReload();
+    } else {
+      notify(d.error || "Failed to delete client.");
     }
   };
 
@@ -277,6 +300,13 @@ export function AdminClientManagementPanel({
                         className="rounded-full border border-[#0A192F] bg-white px-3.5 py-1.5 font-bold text-[#0A192F] hover:bg-[#0A192F] hover:text-white transition"
                       >
                         {isExpanded ? "Hide Details" : "View Full Details"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void deleteClient(client.id, client.companyName)}
+                        className="inline-flex items-center gap-1 rounded-full border border-red-300 bg-white px-3 py-1.5 font-bold text-red-700 hover:bg-red-600 hover:text-white transition"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Delete
                       </button>
                     </div>
                   </div>

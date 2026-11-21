@@ -168,3 +168,41 @@ export function validateOptionalHttpUrl(
   }
 }
 
+export function validateRequiredHttpUrl(
+  raw: string | null | undefined,
+  label = "URL",
+  allowedHostSuffixes?: string[],
+  example?: string
+): { valid: boolean; normalized: string; error?: string } {
+  const normalized = String(raw || "").trim();
+  if (!normalized) {
+    return { valid: false, normalized, error: `${label} is required.` };
+  }
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return { valid: false, normalized, error: `${label} must start with http:// or https://` };
+    }
+    if (allowedHostSuffixes && allowedHostSuffixes.length > 0) {
+      const host = parsed.hostname.toLowerCase();
+      const hostOk = allowedHostSuffixes.some(
+        (domain) => host === domain || host.endsWith(`.${domain}`)
+      );
+      if (!hostOk) {
+        return {
+          valid: false,
+          normalized,
+          error: `${label} must be a valid ${allowedHostSuffixes[0]} link${example ? ` (e.g. ${example})` : ""}.`,
+        };
+      }
+    }
+    return { valid: true, normalized: parsed.toString() };
+  } catch {
+    return {
+      valid: false,
+      normalized,
+      error: `Please enter a valid ${label}${example ? ` (e.g. ${example})` : " (e.g. https://...)"}.`,
+    };
+  }
+}
+

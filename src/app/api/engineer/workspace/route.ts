@@ -8,6 +8,7 @@ import {
   listEngineerTasks,
   listMessagesForTalent,
 } from "@/lib/engineer-store";
+import { listInterviewMetaMap } from "@/lib/google-drive";
 
 export async function GET() {
   const session = await getEngineerSession();
@@ -60,6 +61,38 @@ export async function GET() {
     return NextResponse.json({ error: "Talent profile not found." }, { status: 404 });
   }
 
+  const contractOrConditions: Array<Record<string, unknown>> = [
+    { createdBy: { endsWith: `:${session.talentId}` } },
+    ...engagements.map((e) => ({
+      createdBy: { startsWith: `engineer-engagement:${e.id}:` },
+    })),
+  ];
+  if (account.applicationId) {
+    contractOrConditions.push({
+      createdBy: `careers-registration:${account.applicationId}`,
+    });
+  }
+
+  const rawEmploymentContracts = await prisma.signatureRequest.findMany({
+    where: { OR: contractOrConditions as any },
+    orderBy: { createdAt: "desc" },
+  });
+
+  const interviewMetaMap = await listInterviewMetaMap(
+    engagements.flatMap((e) => e.interviews.map((iv) => iv.id))
+  );
+
+  const employmentContracts = rawEmploymentContracts.map((ec) => ({
+    id: ec.id,
+    token: ec.token,
+    documentTitle: ec.documentTitle,
+    status: ec.status,
+    createdBy: ec.createdBy,
+    createdAt: ec.createdAt,
+    signedAt: ec.signedAt,
+    pdfUrl: ec.status === "SIGNED" ? `/api/sign/${ec.token}/pdf` : null,
+  }));
+
   return NextResponse.json({
     engineer: {
       id: account.id,
@@ -72,31 +105,44 @@ export async function GET() {
       placementStatus: talent.placementStatus,
       skills: safeJsonParse<string[]>(talent.skillsJson, []),
     },
-    engagements: engagements.map((e) => ({
-      id: e.id,
-      stage: e.stage,
-      requestNotes: e.requestNotes,
-      client: e.client,
-      interviews: e.interviews.map((iv) => {
-        const parsedQuestions = safeJsonParse<string[]>(iv.questionsJson, []);
-        return {
-          id: iv.id,
-          token: iv.token,
-          scheduledSlot: iv.scheduledSlot,
-          timezone: iv.timezone,
-          status: iv.status,
-          // Hide interview questions and count from the portal until the interview is completed
-          questions: iv.status === "COMPLETED" ? parsedQuestions : [],
-          transcript: safeJsonParse<
-            Array<{ question: string; answer: string; timestamp: string; aiEvaluation?: string }>
-          >(iv.transcriptJson, []),
-          aiSummary: iv.aiSummary,
-          overallScore: iv.overallScore,
-        };
-      }),
-      meetings: e.meetings,
-      updatedAt: e.updatedAt,
-    })),
+    employmentContracts,
+    engagements: engagements.map((e) => {
+      const engContract = employmentContracts.find((ec) =>
+        String(ec.createdBy || "").startsWith(`engineer-engagement:${e.id}:`)
+      );
+      return {
+        id: e.id,
+        stage: e.stage,
+        requestNotes: e.requestNotes,
+        client: e.client,
+        employmentContract: engContract || null,
+        interviews: e.interviews.map((iv) => {
+          const parsedQuestions = safeJsonParse<string[]>(iv.questionsJson, []);
+          const ivMeta = interviewMetaMap.get(iv.id);
+          return {
+            id: iv.id,
+            token: iv.token,
+            interviewMode: ivMeta?.interviewMode || "AI",
+            meetingCode: ivMeta?.meetingCode || null,
+            meetingUrl: ivMeta?.meetingCode ? `/meeting/${ivMeta.meetingCode}` : null,
+            scheduledSlot: iv.scheduledSlot,
+            timezone: iv.timezone,
+            status: iv.status,
+            // Hide interview questions and count from the portal until the interview is completed
+            questions: iv.status === "COMPLETED" ? parsedQuestions : [],
+            transcript: safeJsonParse<
+              Array<{ question: string; answer: string; timestamp: string; aiEvaluation?: string }>
+            >(iv.transcriptJson, []),
+            aiSummary: iv.aiSummary,
+            overallScore: iv.overallScore,
+            driveFileName: ivMeta?.driveFileName || null,
+            driveUploadStatus: ivMeta?.driveUploadStatus || "NOT_STARTED",
+          };
+        }),
+        meetings: e.meetings,
+        updatedAt: e.updatedAt,
+      };
+    }),
     tasks,
     messages,
   });

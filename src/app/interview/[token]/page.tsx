@@ -5,6 +5,7 @@ import { ShieldAlert } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { getClientSession, getEngineerSession } from "@/lib/auth";
 import { areInterviewQuestionsStarted } from "@/lib/live-interview";
+import { getInterviewMetaById } from "@/lib/google-drive";
 import { safeJsonParse } from "@/lib/sanitize";
 import { PublicShell } from "@/components/SiteChrome";
 import { AiInterviewerRoom } from "@/components/AiInterviewerRoom";
@@ -96,6 +97,11 @@ export default async function InterviewPage({
         ? "candidate"
         : "client";
 
+  const meta = await getInterviewMetaById(session.id);
+  if (meta?.interviewMode === "LIVE" && meta.meetingCode && session.status !== "COMPLETED") {
+    redirect(`/meeting/${meta.meetingCode}`);
+  }
+
   const questions = safeJsonParse<string[]>(session.questionsJson, []);
   const questionsStarted =
     areInterviewQuestionsStarted(session.token) ||
@@ -134,6 +140,14 @@ export default async function InterviewPage({
             profileCode={session.pipelineRequest.talent.profileCode}
             roleTitle={session.pipelineRequest.talent.roleTitle}
             companyName={session.pipelineRequest.client.companyName}
+            interviewMode={meta?.interviewMode || "AI"}
+            initialDriveInfo={{
+              driveFileUrl: meta?.driveFileUrl ?? null,
+              driveFileName: meta?.driveFileName ?? null,
+              driveUploadStatus: meta?.driveUploadStatus ?? "NOT_STARTED",
+              driveUploadError: meta?.driveUploadError ?? null,
+              targetDriveFolderId: meta?.targetDriveFolderId ?? null,
+            }}
             questions={initialVisibleQuestions}
             initialQuestionCount={viewerRole === "client" ? questions.length : 0}
             initialQuestionsStarted={questionsStarted}

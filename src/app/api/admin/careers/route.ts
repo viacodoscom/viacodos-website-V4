@@ -4,7 +4,7 @@ import { getAdminSession, hasAdminRole } from "@/lib/auth";
 import { dispatchEmail } from "@/lib/email";
 import { recordAuditLog } from "@/lib/audit";
 import { slugify } from "@/lib/sanitize";
-import { createApplicationEmploymentSignatureRequest } from "@/lib/legal-templates";
+import { deleteApplicationCompletely } from "@/lib/admin-cleanup";
 import {
   listEngineerPortalAccounts,
   updateEngineerAccountStatus,
@@ -143,46 +143,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ job });
     }
 
-    async function acceptApplicantAndSendContract(applicationId: string) {
+    async function approveApplicantForPortal(applicationId: string) {
       const app = await prisma.jobApplication.findUnique({ where: { id: applicationId } });
       if (!app) {
         return { error: "Application not found.", status: 404 as const };
       }
 
-      let sigReq = await prisma.signatureRequest.findFirst({
-        where: { createdBy: `careers-registration:${app.id}` },
-      });
-
-      if (!sigReq) {
-        const { nicNumber, residentialAddress } = parseApplicantContractFields(app.screeningNotes);
-        const jobRow = app.jobPostingId
-          ? await prisma.jobPosting.findUnique({
-              where: { id: app.jobPostingId },
-              select: { title: true },
-            })
-          : null;
-
-        sigReq = await createApplicationEmploymentSignatureRequest({
-          applicationId: app.id,
-          applicantName: app.applicantName,
-          applicantEmail: app.applicantEmail,
-          applicantPhone: app.applicantPhone,
-          nicNumber,
-          residentialAddress,
-          domainName: app.domainName,
-          jobTitle: jobRow?.title || `${app.domainName} Engineer`,
-          expectedMonthlyRateUsd: app.expectedMonthlyRateUsd,
-        });
-      }
-
-      const nextStatus = sigReq.status === "SIGNED" ? "APPROVED" : "CONTRACT_PENDING";
-      const nextPortalStatus = sigReq.status === "SIGNED" ? "ACTIVE" : "CONTRACT_PENDING";
-
       const baseNotes = String(app.screeningNotes || "").trim();
-      const noteAddition =
-        sigReq.status === "SIGNED"
-          ? "Employment Contract already signed"
-          : `Admin Accepted — Employment Contract E-Sign Sent (/sign/${sigReq.token})`;
+      const noteAddition = "Admin Approved — Employer / Engineer Portal Access Unlocked";
       const updatedNotes = baseNotes.includes(noteAddition)
         ? baseNotes
         : `${baseNotes ? `${baseNotes} | ` : ""}${noteAddition}`;
@@ -190,7 +158,7 @@ export async function POST(req: NextRequest) {
       const updatedApp = await prisma.jobApplication.update({
         where: { id: app.id },
         data: {
-          screeningStatus: nextStatus,
+          screeningStatus: "APPROVED",
           screeningNotes: updatedNotes,
         },
       });
@@ -198,19 +166,17 @@ export async function POST(req: NextRequest) {
       await updateEngineerAccountStatus({
         applicationId: app.id,
         email: app.applicantEmail,
-        status: nextPortalStatus,
+        status: "ACTIVE",
       });
 
-      if (sigReq.status !== "SIGNED") {
-        const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || "").replace(/\/$/, "");
-        const signLink = siteUrl ? `${siteUrl}/sign/${sigReq.token}` : `/sign/${sigReq.token}`;
-        await dispatchEmail({
-          toEmail: app.applicantEmail,
-          subject: `Via Codos Accepted Your Application — Sign Your Contract of Employment`,
-          bodyText: `Dear ${app.applicantName},\n\nCongratulations! Via Codos Admin has accepted your ${app.domainName} registration.\n\nBefore entering your Employer / Engineer Portal, please review and electronically sign your Contract of Employment (06_Employment_Contract.docx) at:\n${signLink}\n\nOnce executed, your Employer / Engineer Portal access (/engineer) will unlock automatically and a stamped dual-party PDF copy will be emailed to you.\n\nRegards,\nVia Codos Talent & Operations`,
-          relatedEntity: `SignatureRequest:${sigReq.id}`,
-        });
-      }
+      const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || "").replace(/\/$/, "");
+      const portalUrl = siteUrl ? `${siteUrl}/engineer` : "/engineer";
+      await dispatchEmail({
+        toEmail: app.applicantEmail,
+        subject: "Via Codos Approved Your Application — Engineer Portal Now Active",
+        bodyText: `Dear ${app.applicantName},\n\nCongratulations! Via Codos Admin has approved your ${app.domainName} registration.\n\nYour Employer / Engineer Portal access is now ACTIVE and unlocked. Sign in at:\n${portalUrl}\n\nNote: Once you complete your client interviews and Management meeting, Management will release your Employment Contract for electronic signature inside the portal.\n\nRegards,\nVia Codos Talent & Operations`,
+        relatedEntity: `JobApplication:${app.id}`,
+      });
 
       await recordAuditLog({
         actorId: session!.userId,
@@ -220,14 +186,14 @@ export async function POST(req: NextRequest) {
         entityType: "JobApplication",
         entityId: app.id,
         entityLabel: `${app.applicantName} (${app.applicantEmail})`,
-        summary: `Admin accepted applicant and dispatched Employment Contract E-Sign (/sign/${sigReq.token}).`,
+        summary: `Admin approved engineer application and unlocked Employer/Engineer Portal login (${app.applicantEmail}).`,
       });
 
-      return { application: updatedApp, signatureRequest: sigReq, signUrl: `/sign/${sigReq.token}` };
+      return { application: updatedApp };
     }
 
-    if (action === "ACCEPT_AND_SEND_CONTRACT") {
-      const result = await acceptApplicantAndSendContract(String(body.applicationId || ""));
+    if (action === "ACCEPT_AND_SEND_CONTRACT" || action === "APPROVE_ENGINEER") {
+      const result = await approveApplicantForPortal(String(body.applicationId || ""));
       if ("error" in result) {
         return NextResponse.json({ error: result.error }, { status: result.status });
       }
@@ -236,17 +202,11 @@ export async function POST(req: NextRequest) {
 
     if (action === "UPDATE_SCREENING") {
       if (body.screeningStatus === "APPROVED") {
-        const existingSig = await prisma.signatureRequest.findFirst({
-          where: { createdBy: `careers-registration:${body.applicationId}` },
-          select: { status: true },
-        });
-        if (!existingSig || existingSig.status !== "SIGNED") {
-          const result = await acceptApplicantAndSendContract(String(body.applicationId || ""));
-          if ("error" in result) {
-            return NextResponse.json({ error: result.error }, { status: result.status });
-          }
-          return NextResponse.json(result);
+        const result = await approveApplicantForPortal(String(body.applicationId || ""));
+        if ("error" in result) {
+          return NextResponse.json({ error: result.error }, { status: result.status });
         }
+        return NextResponse.json(result);
       }
 
       const app = await prisma.jobApplication.update({
@@ -266,23 +226,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ application: app });
     }
 
-    // Convert Approved Applicant (with Consent & Signed Contract) into Live Anonymized Real Talent Profile + optionally replace a Sample Profile!
+    // Convert Approved Consented Applicant into Live Anonymized Real Talent Profile + optionally replace a Sample Profile!
     if (action === "CONVERT_TO_PROFILE") {
       const app = await prisma.jobApplication.findUnique({ where: { id: body.applicationId } });
       if (!app) return NextResponse.json({ error: "Application not found." }, { status: 404 });
-      if (app.screeningStatus === "PENDING" || app.screeningStatus === "CONTRACT_PENDING") {
+      if (app.screeningStatus === "PENDING" || app.screeningStatus === "REJECTED") {
         return NextResponse.json(
-          { error: "Applicant must be accepted and sign the Contract of Employment before conversion." },
-          { status: 400 }
-        );
-      }
-      const empContract = await prisma.signatureRequest.findFirst({
-        where: { createdBy: `careers-registration:${app.id}` },
-        select: { status: true },
-      });
-      if (empContract && empContract.status !== "SIGNED") {
-        return NextResponse.json(
-          { error: "Applicant must electronically sign the Contract of Employment before conversion." },
+          { error: "Applicant must be approved by Admin before conversion to a live profile." },
           { status: 400 }
         );
       }
@@ -384,6 +334,28 @@ export async function POST(req: NextRequest) {
       });
 
       return NextResponse.json({ profile: newProfile });
+    }
+
+    if (action === "DELETE_APPLICATION") {
+      const applicationId = String(body.applicationId || "").trim();
+      if (!applicationId) {
+        return NextResponse.json({ error: "Application ID is required." }, { status: 400 });
+      }
+      const deleted = await deleteApplicationCompletely(applicationId);
+      if (!deleted) {
+        return NextResponse.json({ error: "Application not found." }, { status: 404 });
+      }
+      await recordAuditLog({
+        actorId: session.userId,
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: "DELETE_APPLICATION",
+        entityType: "JobApplication",
+        entityId: deleted.id,
+        entityLabel: deleted.applicantName,
+        summary: `Permanently deleted candidate application ${deleted.applicantName} (${deleted.applicantEmail}).`,
+      });
+      return NextResponse.json({ ok: true, deleted });
     }
 
     return NextResponse.json({ error: "Unknown career action." }, { status: 400 });
