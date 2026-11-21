@@ -50,6 +50,7 @@ interface InterviewItem {
   interviewMode?: "AI" | "LIVE";
   meetingCode?: string | null;
   meetingUrl?: string | null;
+  meetingAgenda?: string | null;
   scheduledSlot: string;
   timezone: string;
   status: string;
@@ -354,6 +355,8 @@ export function EngineerPortalDashboard() {
   const allMeetings = data.engagements.flatMap((eng) =>
     eng.meetings.map((m) => ({ ...m, engagement: eng }))
   );
+  const upcomingInterviews = allInterviews.filter((iv) => iv.status !== "COMPLETED");
+  const liveInterviewMeetings = allInterviews.filter((iv) => iv.interviewMode === "LIVE");
   const filteredTasks = data.tasks.filter(
     (t) => taskFilter === "ALL" || t.status === taskFilter
   );
@@ -492,6 +495,75 @@ export function EngineerPortalDashboard() {
           </div>
         )}
 
+        {/* Scheduled & Active Live Meetings / AI Interviews Notification Banner */}
+        {upcomingInterviews.length > 0 && (
+          <div className="rounded-2xl border-2 border-[#1D4ED8]/30 bg-white p-5 shadow-sm space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Video className="h-4 w-4 text-[#1D4ED8]" />
+                <h2 className="font-heading text-sm font-bold text-[#0A0F1A]">
+                  Scheduled Live Meetings &amp; Client Interviews ({upcomingInterviews.length})
+                </h2>
+              </div>
+              <span className="text-[11px] text-slate-500">
+                Join directly at the scheduled slot or whenever the hiring client starts the meeting.
+              </span>
+            </div>
+            <div className="space-y-2.5">
+              {upcomingInterviews.map((iv) => (
+                <div
+                  key={iv.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50/50 px-4 py-3 text-xs"
+                >
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-full bg-[#0A192F] px-2.5 py-0.5 text-[10px] font-bold uppercase text-sky-200">
+                        {iv.interviewMode === "LIVE"
+                          ? "LIVE MEETING (VIA CODOS)"
+                          : "AI INTERVIEW (1-MIN VOICE & VIDEO)"}
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                          iv.status === "IN_PROGRESS"
+                            ? "bg-rose-100 text-rose-700"
+                            : "bg-sky-100 text-[#1D4ED8]"
+                        }`}
+                      >
+                        {iv.status === "IN_PROGRESS" ? "LIVE NOW" : iv.status}
+                      </span>
+                      <strong className="text-[#0A0F1A]">
+                        {iv.engagement.client.companyName}
+                      </strong>
+                    </div>
+                    <MeetingTimeWithAllTimezones
+                      scheduledSlot={iv.scheduledSlot}
+                      timezone={iv.timezone}
+                    />
+                    {iv.meetingAgenda && (
+                      <div className="text-[11px] text-slate-600">
+                        <strong>Agenda:</strong> {iv.meetingAgenda}
+                      </div>
+                    )}
+                  </div>
+                  <a
+                    href={
+                      iv.interviewMode === "LIVE" && iv.meetingUrl
+                        ? iv.meetingUrl
+                        : `/interview/${iv.token}`
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition shrink-0"
+                  >
+                    <Video className="h-3.5 w-3.5" />
+                    {iv.interviewMode === "LIVE"
+                      ? "Join Via Codos Live Meeting →"
+                      : "Attend AI Interview Room →"}
+                  </a>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Quick Metric Navigation Cards */}
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
           {[
@@ -521,9 +593,9 @@ export function EngineerPortalDashboard() {
             },
             {
               id: "meetings" as const,
-              label: "3-Way Client Calls",
-              count: allMeetings.length,
-              sub: "Client + Manager sessions",
+              label: "Client Meetings & Calls",
+              count: allMeetings.length + liveInterviewMeetings.length,
+              sub: "Live Interviews + 3-Way calls",
               icon: Calendar,
             },
             {
@@ -828,20 +900,22 @@ export function EngineerPortalDashboard() {
 
                     {iv.aiSummary && (
                       <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3.5 text-xs text-emerald-900 flex flex-wrap items-center justify-between gap-2">
-                        <span>{iv.aiSummary}</span>
-                        {iv.overallScore != null && (
-                          <span className="rounded-full bg-emerald-700 px-3 py-0.5 text-[11px] font-bold text-white">
-                            Score: {iv.overallScore}/100
-                          </span>
-                        )}
+                        <span>{iv.aiSummary.replace(/\s*\(Score:\s*\d+\/100\)/gi, "")}</span>
                       </div>
                     )}
 
                     {iv.status !== "COMPLETED" && (
-                      <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] px-4 py-3 text-xs text-slate-600">
-                        {iv.interviewMode === "LIVE"
-                          ? "This is a Live Interview conducted in real time inside Via Codos Meeting. Click Join Via Codos Live Meeting to meet directly with the client."
-                          : "Turn ON both your Camera and Voice (Microphone) before clicking Start Interview. Each question gives 1 minute to answer using voice while your video is recorded."}
+                      <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] px-4 py-3 text-xs text-slate-600 space-y-1">
+                        {iv.meetingAgenda && (
+                          <div>
+                            <strong>Agenda:</strong> {iv.meetingAgenda}
+                          </div>
+                        )}
+                        <div>
+                          {iv.interviewMode === "LIVE"
+                            ? "This is a Live Interview conducted in real time inside Via Codos Meeting. Click Join Via Codos Live Meeting at the scheduled time (or when live)."
+                            : "Turn ON both your Camera and Voice (Microphone) before clicking Start Interview. Each question gives 1 minute to answer using voice while your video is recorded."}
+                        </div>
                       </div>
                     )}
 
@@ -996,12 +1070,63 @@ export function EngineerPortalDashboard() {
         )}
 
         {/* ==================================================================
-            TAB 4: 3-WAY MANAGEMENT MEETINGS
+            TAB 4: SCHEDULED LIVE CLIENT INTERVIEWS & 3-WAY MANAGEMENT MEETINGS
            ================================================================== */}
         {activeTab === "meetings" && (
-          <div className="space-y-4">
+          <div className="space-y-5">
+            {liveInterviewMeetings.length > 0 && (
+              <div className="space-y-3">
+                <h2 className="font-heading text-lg font-bold text-[#0A0F1A]">
+                  Scheduled Live Client Interviews ({liveInterviewMeetings.length})
+                </h2>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {liveInterviewMeetings.map((iv) => (
+                    <div
+                      key={iv.id}
+                      className="rounded-2xl border border-sky-200 bg-white p-5 shadow-sm space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-[#0A192F]">
+                          {iv.engagement.client.companyName}
+                        </span>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                            iv.status === "COMPLETED"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : iv.status === "IN_PROGRESS"
+                                ? "bg-rose-100 text-rose-700"
+                                : "bg-sky-100 text-[#1D4ED8]"
+                          }`}
+                        >
+                          {iv.status}
+                        </span>
+                      </div>
+                      <MeetingTimeWithAllTimezones
+                        scheduledSlot={iv.scheduledSlot}
+                        timezone={iv.timezone}
+                      />
+                      {iv.meetingAgenda && (
+                        <div className="rounded-lg bg-[#F8FAFC] border border-slate-200 p-2.5 text-xs text-slate-600">
+                          <strong>Agenda:</strong> {iv.meetingAgenda}
+                        </div>
+                      )}
+                      {iv.meetingUrl && (
+                        <a
+                          href={iv.meetingUrl}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
+                        >
+                          <Video className="h-3.5 w-3.5" />
+                          Join Via Codos Live Meeting →
+                        </a>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <h2 className="font-heading text-lg font-bold text-[#0A0F1A]">
-              3-Way Management Meetings
+              3-Way Management Meetings ({allMeetings.length})
             </h2>
             {allMeetings.length === 0 ? (
               <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">

@@ -30,7 +30,7 @@ export async function GET(
   }
   const auth = authResult.participant;
 
-  // Transition a scheduled 3-way pipeline meeting to IN_PROGRESS as soon as the live room opens
+  // Transition a scheduled 3-way pipeline meeting or Live Interview to IN_PROGRESS as soon as the live room opens
   let currentStatus = auth.meta.meetingStatus;
   if (auth.meta.isThreeWay && auth.meta.pipelineMeetingId && currentStatus === "SCHEDULED") {
     await prisma.managementMeeting.update({
@@ -38,6 +38,15 @@ export async function GET(
       data: { status: "IN_PROGRESS" },
     });
     currentStatus = "IN_PROGRESS";
+  } else if (auth.role === "client") {
+    const linkedInterviewMeta = await getInterviewMetaByMeetingCode(code);
+    if (linkedInterviewMeta) {
+      await prisma.aiInterviewSession.updateMany({
+        where: { id: linkedInterviewMeta.interviewId, status: "SCHEDULED" },
+        data: { status: "IN_PROGRESS" },
+      });
+      if (currentStatus === "SCHEDULED") currentStatus = "IN_PROGRESS";
+    }
   }
 
   const { searchParams } = new URL(req.url);

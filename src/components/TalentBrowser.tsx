@@ -741,15 +741,18 @@ export function TalentBrowser({
                     />
                     {requestStatusMsg && (
                       <div
-                        className={`rounded-lg px-3 py-2 text-xs font-medium ${
+                        className={`rounded-xl px-4 py-3.5 text-sm sm:text-base font-semibold flex flex-wrap items-center justify-between gap-3 ${
                           requestStatusMsg.type === "success"
-                            ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                            ? "bg-emerald-50 text-emerald-900 border-2 border-emerald-300"
                             : "bg-red-50 text-red-800 border border-red-200"
                         }`}
                       >
-                        {requestStatusMsg.text}
+                        <span>{requestStatusMsg.text}</span>
                         {requestStatusMsg.type === "success" && (
-                          <Link href="/portal" className="ml-2 underline font-bold">
+                          <Link
+                            href="/portal"
+                            className="inline-flex items-center gap-1.5 rounded-full bg-emerald-700 px-5 py-2 text-sm font-bold text-white hover:bg-emerald-800 shadow-sm transition shrink-0"
+                          >
                             View Pipeline →
                           </Link>
                         )}
@@ -881,16 +884,19 @@ export function TalentBrowser({
                 />
                 {batchStatusMsg && (
                   <div
-                    className={`rounded-lg px-3 py-2 text-xs font-medium ${
+                    className={`rounded-xl px-4 py-3.5 text-sm sm:text-base font-semibold flex flex-wrap items-center justify-between gap-3 ${
                       batchStatusMsg.type === "success"
-                        ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                        ? "bg-emerald-50 text-emerald-900 border-2 border-emerald-300"
                         : "bg-red-50 text-red-800 border border-red-200"
                     }`}
                   >
-                    {batchStatusMsg.text}
+                    <span>{batchStatusMsg.text}</span>
                     {batchStatusMsg.type === "success" && (
-                      <Link href="/portal" className="ml-2 underline font-bold">
-                        Open Client Portal →
+                      <Link
+                        href="/portal"
+                        className="inline-flex items-center gap-1.5 rounded-full bg-emerald-700 px-5 py-2 text-sm font-bold text-white hover:bg-emerald-800 shadow-sm transition shrink-0"
+                      >
+                        View Pipeline →
                       </Link>
                     )}
                   </div>

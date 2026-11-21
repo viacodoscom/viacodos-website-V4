@@ -157,26 +157,30 @@ export async function POST(
       await fs.writeFile(absPath, buffer, { mode: 0o644 });
       recordingUrl = `/api/interview/recording/${fileName}`;
 
-      const driveUpload = await uploadRecordingToGoogleDrive({
-        buffer,
-        mimeType: scan.mimeType || "video/webm",
-        fileName: driveName,
-        targetFolderId: existingMeta?.targetDriveFolderId,
-      });
+      try {
+        const driveUpload = await uploadRecordingToGoogleDrive({
+          buffer,
+          mimeType: scan.mimeType || "video/webm",
+          fileName: driveName,
+          targetFolderId: existingMeta?.targetDriveFolderId,
+        });
 
-      updatedMeta = await upsertInterviewMeta({
-        interviewId: session.id,
-        token: session.token,
-        interviewMode,
-        meetingCode: existingMeta?.meetingCode ?? null,
-        targetDriveFolderId: existingMeta?.targetDriveFolderId ?? null,
-        driveFileId: driveUpload.fileId ?? null,
-        driveFileUrl: driveUpload.webViewLink ?? null,
-        driveFileName: driveUpload.fileName,
-        driveUploadStatus: driveUpload.status,
-        driveUploadError: driveUpload.error ?? null,
-        recordedAt: now.toISOString(),
-      });
+        updatedMeta = await upsertInterviewMeta({
+          interviewId: session.id,
+          token: session.token,
+          interviewMode,
+          meetingCode: existingMeta?.meetingCode ?? null,
+          targetDriveFolderId: existingMeta?.targetDriveFolderId ?? null,
+          driveFileId: driveUpload.fileId ?? null,
+          driveFileUrl: driveUpload.webViewLink ?? null,
+          driveFileName: driveUpload.fileName,
+          driveUploadStatus: driveUpload.status,
+          driveUploadError: driveUpload.error ?? null,
+          recordedAt: now.toISOString(),
+        });
+      } catch (driveErr) {
+        console.error("Google Drive metadata/upload warning:", driveErr);
+      }
     }
 
     if (recordingOnly) {
@@ -213,6 +217,14 @@ export async function POST(
     });
   } catch (err) {
     console.error("Save AI interview error:", err);
-    return NextResponse.json({ error: "Failed to save interview." }, { status: 500 });
+    return NextResponse.json(
+      {
+        error:
+          process.env.NODE_ENV !== "production" && err instanceof Error
+            ? `Failed to save interview: ${err.message}`
+            : "Failed to save interview.",
+      },
+      { status: 500 }
+    );
   }
 }

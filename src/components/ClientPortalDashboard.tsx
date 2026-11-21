@@ -209,6 +209,17 @@ interface ClientInfo {
   verificationNotes: string | null;
 }
 
+async function safeReadJson(res: Response): Promise<Record<string, any>> {
+  try {
+    const raw = await res.text();
+    if (!raw || !raw.trim()) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 export function ClientPortalDashboard() {
   const router = useRouter();
   const [client, setClient] = useState<ClientInfo | null>(null);
@@ -220,6 +231,7 @@ export function ClientPortalDashboard() {
   const [interviewModeChoice, setInterviewModeChoice] = useState<"LIVE" | "AI">("AI");
   const [interviewSlot, setInterviewSlot] = useState("");
   const [interviewTz, setInterviewTz] = useState("UTC");
+  const [liveInterviewNotes, setLiveInterviewNotes] = useState("");
   const [driveFolderInput, setDriveFolderInput] = useState("");
   const [questions, setQuestions] = useState<string[]>(DEFAULT_AI_QUESTIONS);
   const [newQuestion, setNewQuestion] = useState("");
@@ -634,14 +646,16 @@ export function ClientPortalDashboard() {
             ? new Date().toISOString()
             : localSlotToUtcIso(interviewSlot, interviewTz),
         timezone: interviewTz || "UTC",
+        notes: interviewModeChoice === "LIVE" ? liveInterviewNotes.trim() || undefined : undefined,
         questions,
         driveFolderUrl: driveFolderInput.trim() || undefined,
       }),
     });
-    const data = await res.json();
+    const data = await safeReadJson(res);
     if (res.ok) {
       setInterviewModalPipe(null);
       setDriveFolderInput("");
+      setLiveInterviewNotes("");
       if ((instantLive || interviewModeChoice === "LIVE") && data.meetingUrl) {
         if (instantLive) {
           router.push(data.meetingUrl);
@@ -674,7 +688,7 @@ export function ClientPortalDashboard() {
           timezone: interviewTz || "UTC",
         }),
       });
-      const data = await res.json();
+      const data = await safeReadJson(res);
       if (res.ok && data.meetingUrl) {
         router.push(data.meetingUrl);
       } else {
@@ -698,7 +712,7 @@ export function ClientPortalDashboard() {
         notes: meetingNotes,
       }),
     });
-    const data = await res.json();
+    const data = await safeReadJson(res);
     if (res.ok) {
       const link = String(data.meeting?.meetingLink || "");
       const match = link.match(/(3way-[a-z0-9-]+|mgmt-[a-z0-9-]+)$/i);
@@ -737,7 +751,7 @@ export function ClientPortalDashboard() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ pipelineRequestId: pipeId }),
     });
-    const data = await res.json();
+    const data = await safeReadJson(res);
     if (res.ok && data.signUrl) {
       router.push(data.signUrl);
     } else {
@@ -1407,18 +1421,30 @@ export function ClientPortalDashboard() {
                               <Video className="h-3.5 w-3.5" />
                               {startingLivePipeId === pipe.id
                                 ? "Opening Meeting Room..."
-                                : "Start Live Meeting (Via Codos)"}
+                                : "Start Live Meeting Now"}
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setInterviewModeChoice("AI");
-                                setInterviewModalPipe(pipe);
-                              }}
-                              className="w-full rounded-full border border-[#0A192F] py-2 text-xs font-semibold text-[#0A192F] hover:bg-[#0A192F] hover:text-white transition"
-                            >
-                              Schedule AI Interview / Live Slot
-                            </button>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setInterviewModeChoice("LIVE");
+                                  setInterviewModalPipe(pipe);
+                                }}
+                                className="rounded-full border border-[#1D4ED8] py-1.5 px-2 text-[11px] font-bold text-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white transition"
+                              >
+                                Schedule Live
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setInterviewModeChoice("AI");
+                                  setInterviewModalPipe(pipe);
+                                }}
+                                className="rounded-full border border-[#0A192F] py-1.5 px-2 text-[11px] font-bold text-[#0A0F1A] hover:bg-[#0A192F] hover:text-white transition"
+                              >
+                                Schedule AI
+                              </button>
+                            </div>
                           </div>
                         </div>
 
@@ -1715,12 +1741,11 @@ export function ClientPortalDashboard() {
                           <Video className="h-4 w-4" />
                           AI Interview Recording &amp; Verified Transcript
                         </div>
-                        <span className="rounded-full bg-emerald-700 px-3 py-0.5 text-[11px] font-bold text-white">
-                          AI Score: {latestInterview.overallScore}/100
-                        </span>
                       </div>
                       {latestInterview.aiSummary && (
-                        <p className="text-xs text-slate-700">{latestInterview.aiSummary}</p>
+                        <p className="text-xs text-slate-700">
+                          {latestInterview.aiSummary.replace(/\s*\(Score:\s*\d+\/100\)/gi, "")}
+                        </p>
                       )}
                       {latestInterview.recordingUrl && (
                         <div className="space-y-2.5">
@@ -1804,7 +1829,7 @@ export function ClientPortalDashboard() {
                               <div className="text-slate-700">{item.answer}</div>
                               {item.aiEvaluation && (
                                 <div className="text-[11px] text-[#1D4ED8] font-medium">
-                                  AI Note: {item.aiEvaluation}
+                                  AI Note: {item.aiEvaluation.replace(/\s*\(\d+\/100\)/g, "")}
                                 </div>
                               )}
                             </div>
@@ -2780,11 +2805,26 @@ export function ClientPortalDashboard() {
               onTimezoneChange={setInterviewTz}
               slotLabel={
                 interviewModeChoice === "LIVE"
-                  ? "Pick Live Interview Slot (or click Start Meeting Now below)"
+                  ? "Pick Live Meeting Date & Time"
                   : "Pick AI Interview Slot"
               }
-              required={interviewModeChoice === "AI"}
+              required
             />
+
+            {interviewModeChoice === "LIVE" && (
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-[#0A0F1A]">
+                  Live Meeting Agenda / Notes (optional — visible to invited engineer)
+                </label>
+                <textarea
+                  rows={2}
+                  value={liveInterviewNotes}
+                  onChange={(e) => setLiveInterviewNotes(e.target.value)}
+                  placeholder="e.g. Live system architecture walkthrough & Q&A with engineering team"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+            )}
 
             {interviewModeChoice === "AI" && (
               <>

@@ -8,17 +8,19 @@ import { extractGoogleDriveFolderId, upsertInterviewMeta } from "@/lib/google-dr
 import { formatInstantInTimezone, isValidIanaTimezone, localSlotToUtcIso } from "@/lib/timezone";
 
 export async function POST(req: NextRequest) {
-  const session = await getClientSession();
-  if (!session) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+  try {
+    const session = await getClientSession();
+    if (!session) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
 
-  const body = await req.json();
+    const body = await req.json();
   const pipelineRequestId = String(body.pipelineRequestId || "").trim();
   const interviewMode = body.interviewMode === "LIVE" ? "LIVE" : "AI";
   const startNow = Boolean(body.startNow);
   const rawSlot = body.scheduledSlot ? String(body.scheduledSlot) : "";
   const timezone = body.timezone ? String(body.timezone) : "UTC";
+  const liveAgenda = body.notes ? String(body.notes).trim() : "";
   const questions = Array.isArray(body.questions)
     ? body.questions.map((q: unknown) => String(q || "").trim()).filter(Boolean)
     : [];
@@ -97,7 +99,8 @@ export async function POST(req: NextRequest) {
   const finalQuestions =
     interviewMode === "LIVE"
       ? [
-          questions[0] ||
+          liveAgenda ||
+            questions[0] ||
             "Real-time Live Client Interview conducted inside Via Codos Meeting Room.",
         ]
       : questions;
@@ -145,23 +148,39 @@ export async function POST(req: NextRequest) {
       ? "Live Real-Time Interview (Via Codos Meeting)"
       : "AI Timed Voice & Video Interview (1 min per question)";
 
-  await dispatchEmail({
-    toEmail: engineerEmail || process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
-    ccEmail: [process.env.ADMIN_NOTIFY_EMAIL, session.email].filter(Boolean).join(", "),
-    subject: `New ${interviewMode === "LIVE" ? "Live Meeting" : "AI"} Interview Scheduled: ${pipe.talent.profileCode} with ${session.companyName}`,
-    bodyText: `${session.companyName} scheduled a ${modeLabel} for ${formatInstantInTimezone(slotIso, safeTz)} (${safeTz} · UTC: ${formatInstantInTimezone(slotIso, "UTC")}).\nOpen your Employer / Engineer Portal (/engineer) → AI & Live Interviews tab or join directly at:\n${joinPath}`,
-    relatedEntity: `AiInterviewSession:${interview.id}`,
-  });
+    try {
+      await dispatchEmail({
+        toEmail: engineerEmail || process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
+        ccEmail: [process.env.ADMIN_NOTIFY_EMAIL, session.email].filter(Boolean).join(", "),
+        subject: `New ${interviewMode === "LIVE" ? "Live Meeting" : "AI"} Interview Scheduled: ${pipe.talent.profileCode} with ${session.companyName}`,
+        bodyText: `${session.companyName} scheduled a ${modeLabel} for ${formatInstantInTimezone(slotIso, safeTz)} (${safeTz} · UTC: ${formatInstantInTimezone(slotIso, "UTC")}).\nOpen your Employer / Engineer Portal (/engineer) → AI & Live Interviews tab or join directly at:\n${joinPath}`,
+        relatedEntity: `AiInterviewSession:${interview.id}`,
+      });
+    } catch (emailErr) {
+      console.error("Interview invite email dispatch warning:", emailErr);
+    }
 
-  return NextResponse.json({
-    interview: {
-      ...interview,
-      interviewMode: meta.interviewMode,
-      meetingCode: meta.meetingCode,
-      meetingUrl: meta.meetingCode ? `/meeting/${meta.meetingCode}` : null,
-      targetDriveFolderId: meta.targetDriveFolderId,
-    },
-    meetingCode,
-    meetingUrl: meetingCode ? `/meeting/${meetingCode}` : null,
-  });
+    return NextResponse.json({
+      interview: {
+        ...interview,
+        interviewMode: meta.interviewMode,
+        meetingCode: meta.meetingCode,
+        meetingUrl: meta.meetingCode ? `/meeting/${meta.meetingCode}` : null,
+        targetDriveFolderId: meta.targetDriveFolderId,
+      },
+      meetingCode,
+      meetingUrl: meetingCode ? `/meeting/${meetingCode}` : null,
+    });
+  } catch (err) {
+    console.error("Schedule interview error:", err);
+    return NextResponse.json(
+      {
+        error:
+          process.env.NODE_ENV !== "production" && err instanceof Error
+            ? `Failed to schedule interview: ${err.message}`
+            : "Failed to schedule interview.",
+      },
+      { status: 500 }
+    );
+  }
 }
