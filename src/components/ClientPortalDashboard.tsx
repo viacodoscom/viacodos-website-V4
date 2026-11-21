@@ -131,9 +131,24 @@ interface PipelineItem {
   adminApprovalNotes: string | null;
   releasedDossier: {
     profileCode?: string;
+    headline?: string;
+    executiveSummary?: string;
+    yearsExperience?: number;
     architectureStrengths?: string[];
     timezoneOverlap?: string;
+    availability?: string;
+    industries?: string[];
     vettingScores?: Record<string, string>;
+    projects?: Array<{
+      title: string;
+      scope: string;
+      outcome: string;
+      stack?: string[];
+    }>;
+    educationAndCertifications?: string;
+    customHighlights?: string;
+    uploadedCustomCvName?: string | null;
+    releasedAt?: string;
   } | null;
   talent: {
     id: string;
@@ -202,6 +217,28 @@ export function ClientPortalDashboard() {
   const [meetingTz, setMeetingTz] = useState("UTC");
   const [meetingNotes, setMeetingNotes] = useState("");
   const [editingNoteMap, setEditingNoteMap] = useState<Record<string, string>>({});
+
+  // Multi-engineer request modal inside Client Portal
+  const [requestEngineersModalOpen, setRequestEngineersModalOpen] = useState(false);
+  const [benchProfiles, setBenchProfiles] = useState<
+    Array<{
+      id: string;
+      profileCode: string;
+      category: string;
+      domainName: string;
+      roleTitle: string;
+      yearsExperience: number;
+      monthlyRateUsd: number;
+      availability: string;
+      placementStatus: string;
+      skills: string[];
+    }>
+  >([]);
+  const [loadingBench, setLoadingBench] = useState(false);
+  const [benchSearch, setBenchSearch] = useState("");
+  const [selectedRequestTalentIds, setSelectedRequestTalentIds] = useState<string[]>([]);
+  const [batchRequestNotes, setBatchRequestNotes] = useState("");
+  const [submittingBatchRequest, setSubmittingBatchRequest] = useState(false);
 
   const e2ee = useE2eePortalChannel("client");
   const [actionMsg, setActionMsg] = useState<string | null>(null);
@@ -506,6 +543,65 @@ export function ClientPortalDashboard() {
     await fetch("/api/portal/auth/logout", { method: "POST" });
     router.push("/portal/login");
     router.refresh();
+  };
+
+  const openMultiRequestModal = async () => {
+    setRequestEngineersModalOpen(true);
+    setSelectedRequestTalentIds([]);
+    setBatchRequestNotes("");
+    if (benchProfiles.length === 0) {
+      setLoadingBench(true);
+      try {
+        const res = await fetch("/api/talent", { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          setBenchProfiles(data.profiles || []);
+        }
+      } finally {
+        setLoadingBench(false);
+      }
+    }
+  };
+
+  const toggleRequestTalent = (id: string) => {
+    setSelectedRequestTalentIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleSubmitBatchEngineerRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (selectedRequestTalentIds.length === 0) return;
+    setSubmittingBatchRequest(true);
+    try {
+      const res = await fetch("/api/portal/requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          talentIds: selectedRequestTalentIds,
+          requestNotes: batchRequestNotes.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        const createdCount = Array.isArray(data.requests) ? data.requests.length : 1;
+        const skippedMsg =
+          Array.isArray(data.skippedProfileCodes) && data.skippedProfileCodes.length > 0
+            ? ` (Skipped already active: ${data.skippedProfileCodes.join(", ")})`
+            : "";
+        setRequestEngineersModalOpen(false);
+        setSelectedRequestTalentIds([]);
+        setBatchRequestNotes("");
+        setActionMsg(
+          `Submitted request for ${createdCount} engineer(s)! Now awaiting Admin approval & CV release.${skippedMsg}`
+        );
+        await loadData();
+      } else {
+        alert(data.error || "Unable to submit engineer request.");
+      }
+    } finally {
+      setSubmittingBatchRequest(false);
+    }
   };
 
   const handleScheduleInterview = async (e: React.FormEvent) => {
@@ -816,21 +912,51 @@ export function ClientPortalDashboard() {
       )}
 
       {/* Track 1: Staff Augmentation Pipeline */}
-      {portalTab === "staff" && (requests.length === 0 ? (
+      {portalTab === "staff" && (
+        <div className="space-y-5">
+          <div className="rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="font-heading text-sm font-extrabold text-[#0A0F1A]">
+                Staff Augmentation Requests ({requests.length})
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Request one or multiple anonymized engineers to start Stage 1 (Requested) -&gt; Admin CV Release -&gt; Interview -&gt; Placement.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void openMultiRequestModal()}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Request One or More Engineers
+              </button>
+              <Link
+                href="/talent"
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-[#0A0F1A] hover:border-[#0A192F] transition"
+              >
+                Browse Full Talent Bench →
+              </Link>
+            </div>
+          </div>
+
+          {requests.length === 0 ? (
         <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center space-y-4">
           <Users className="h-10 w-10 text-slate-400 mx-auto" />
           <h3 className="font-heading text-lg font-bold text-[#0A0F1A]">
             No Talent Requests in Your Pipeline Yet
           </h3>
           <p className="text-sm text-slate-600 max-w-md mx-auto">
-            Browse our anonymized IT, legacy mainframe, and management bench and click &ldquo;Request Full Profile&rdquo; to start your hiring pipeline.
+            Click <strong>Request One or More Engineers</strong> above or browse our anonymized bench to initiate your hiring pipeline.
           </p>
-          <Link
-            href="/talent"
+          <button
+            type="button"
+            onClick={() => void openMultiRequestModal()}
             className="inline-flex rounded-full bg-[#0A192F] px-6 py-2.5 text-xs font-bold text-white hover:bg-[#1E3A8A]"
           >
-            Browse Talent Bench →
-          </Link>
+            Select &amp; Request Engineers →
+          </button>
         </div>
       ) : (
         <div className="space-y-6">
@@ -970,16 +1096,109 @@ export function ClientPortalDashboard() {
                     );
                   })()}
 
-                  {/* Released Dossier */}
+                  {/* Released Dossier & Custom Anonymized CV */}
                   {isApprovedOrLater && pipe.releasedDossier && (
-                    <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-5 space-y-2">
-                      <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#1D4ED8]">
-                        <ShieldCheck className="h-4 w-4" /> Approved Anonymized Full Dossier
+                    <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-5 space-y-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#1D4ED8]">
+                          <ShieldCheck className="h-4 w-4" /> Approved Anonymized Full Dossier &amp; CV
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <a
+                            href={`/api/portal/requests/${pipe.id}/cv`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-3.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#0A192F] transition"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                            View CV (PDF)
+                          </a>
+                          <a
+                            href={`/api/portal/requests/${pipe.id}/cv?download=1`}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-[#0A192F] bg-white px-3.5 py-1.5 text-[11px] font-bold text-[#0A192F] hover:bg-[#0A192F] hover:text-white transition"
+                          >
+                            <Download className="h-3 w-3" />
+                            Download CV
+                          </a>
+                        </div>
                       </div>
-                      {pipe.adminApprovalNotes && (
-                        <p className="text-xs text-slate-600">{pipe.adminApprovalNotes}</p>
+
+                      {pipe.releasedDossier.headline && (
+                        <div className="text-sm font-bold text-[#0A0F1A]">
+                          {pipe.talent.profileCode} — {pipe.releasedDossier.headline}
+                          {pipe.releasedDossier.yearsExperience
+                            ? ` (${pipe.releasedDossier.yearsExperience}+ years experience)`
+                            : ""}
+                        </div>
                       )}
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 text-xs">
+
+                      {pipe.releasedDossier.executiveSummary && (
+                        <p className="text-xs text-slate-700 leading-relaxed bg-white border border-slate-200 rounded-lg p-3">
+                          {pipe.releasedDossier.executiveSummary}
+                        </p>
+                      )}
+
+                      {pipe.releasedDossier.architectureStrengths &&
+                        pipe.releasedDossier.architectureStrengths.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {pipe.releasedDossier.architectureStrengths.map((skill) => (
+                              <span
+                                key={skill}
+                                className="rounded-md bg-white border border-slate-200 px-2 py-0.5 text-[11px] font-semibold text-[#0A192F]"
+                              >
+                                {skill}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                      {pipe.releasedDossier.projects &&
+                        pipe.releasedDossier.projects.length > 0 && (
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                            {pipe.releasedDossier.projects.map((proj, pIdx) => (
+                              <div
+                                key={pIdx}
+                                className="rounded-lg border border-slate-200 bg-white p-3 text-xs space-y-1"
+                              >
+                                <div className="font-bold text-[#0A0F1A]">{proj.title}</div>
+                                {proj.scope && (
+                                  <div className="text-[11px] text-slate-600">{proj.scope}</div>
+                                )}
+                                {proj.outcome && (
+                                  <div className="text-[11px] font-medium text-emerald-700">
+                                    Outcome: {proj.outcome}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                      {(pipe.releasedDossier.educationAndCertifications ||
+                        pipe.releasedDossier.customHighlights) && (
+                        <div className="rounded-lg border border-slate-200 bg-white p-3 text-xs space-y-1.5">
+                          {pipe.releasedDossier.educationAndCertifications && (
+                            <div>
+                              <strong>Education &amp; Certifications:</strong>{" "}
+                              {pipe.releasedDossier.educationAndCertifications}
+                            </div>
+                          )}
+                          {pipe.releasedDossier.customHighlights && (
+                            <div>
+                              <strong>Tailored Highlights:</strong>{" "}
+                              {pipe.releasedDossier.customHighlights}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {pipe.adminApprovalNotes && (
+                        <p className="text-xs text-slate-600">
+                          <strong>Via Codos Release Note:</strong> {pipe.adminApprovalNotes}
+                        </p>
+                      )}
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 text-xs">
                         <div>
                           <strong>Timezone Overlap:</strong>{" "}
                           {pipe.releasedDossier.timezoneOverlap || "4–8 Hours"}
@@ -1619,7 +1838,9 @@ export function ClientPortalDashboard() {
             );
           })}
         </div>
-      ))}
+      )}
+        </div>
+      )}
 
       {/* Track 2: Project-Only Outsourcing (Pay Per Task Unit — Completely Separate from Monthly Staff Augmentation) */}
       {portalTab === "project" && (
@@ -1637,10 +1858,10 @@ export function ClientPortalDashboard() {
               </p>
             </div>
             <Link
-              href="/staff-augmentation/request?mode=project"
+              href="/contact"
               className="shrink-0 rounded-full bg-white text-[#0A192F] px-4 py-2 text-xs font-bold hover:bg-sky-50 transition"
             >
-              Submit Formal Project Scope →
+              Contact Delivery Desk →
             </Link>
           </div>
 
@@ -2145,6 +2366,166 @@ export function ClientPortalDashboard() {
           viewerRole="client"
           portalLabel="Client Portal"
         />
+      )}
+
+      {/* Modal: Request One or More Engineers */}
+      {requestEngineersModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto">
+          <form
+            onSubmit={handleSubmitBatchEngineerRequest}
+            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl space-y-4 text-xs"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
+              <div>
+                <h3 className="font-heading text-lg font-bold text-[#0A0F1A]">
+                  Request One or More Engineers
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Select one or multiple specialists from our anonymized bench to initiate Stage 1 (Requested). Admin will review and release tailored CVs for each.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRequestEngineersModalOpen(false)}
+                className="rounded-full border border-slate-300 px-3 py-1 font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                Close
+              </button>
+            </div>
+
+            <input
+              type="text"
+              value={benchSearch}
+              onChange={(e) => setBenchSearch(e.target.value)}
+              placeholder="Search by Profile ID (VC-IT-104), role title, domain, or tech stack..."
+              className="w-full rounded-xl border border-slate-300 bg-[#F8FAFC] px-3.5 py-2 text-xs focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
+            />
+
+            {selectedRequestTalentIds.length > 0 && (
+              <div className="rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 flex flex-wrap items-center gap-1.5">
+                <span className="font-bold text-[#0A192F] mr-1">
+                  Selected ({selectedRequestTalentIds.length}):
+                </span>
+                {benchProfiles
+                  .filter((bp) => selectedRequestTalentIds.includes(bp.id))
+                  .map((bp) => (
+                    <span
+                      key={bp.id}
+                      className="inline-flex items-center gap-1 rounded-full bg-[#0A192F] text-white px-2.5 py-0.5 text-[10px] font-bold"
+                    >
+                      {bp.profileCode}
+                      <button
+                        type="button"
+                        onClick={() => toggleRequestTalent(bp.id)}
+                        className="text-sky-300 hover:text-white ml-0.5"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+              </div>
+            )}
+
+            <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
+              {loadingBench ? (
+                <div className="py-8 text-center text-slate-500">Loading available specialists...</div>
+              ) : (
+                benchProfiles
+                  .filter((bp) => {
+                    const q = benchSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    const hay = `${bp.profileCode} ${bp.roleTitle} ${bp.domainName} ${bp.skills.join(" ")}`.toLowerCase();
+                    return hay.includes(q);
+                  })
+                  .map((bp) => {
+                    const checked = selectedRequestTalentIds.includes(bp.id);
+                    const isAlreadyAssigned = bp.placementStatus === "PLACED";
+                    const hasOpenRequest = requests.some(
+                      (r) => r.talent.id === bp.id && r.stage === "REQUESTED"
+                    );
+                    return (
+                      <label
+                        key={bp.id}
+                        className={`flex items-start gap-3 rounded-xl border p-3 transition ${
+                          isAlreadyAssigned
+                            ? "border-amber-200 bg-amber-50/50 opacity-75 cursor-not-allowed"
+                            : checked
+                              ? "border-[#1D4ED8] bg-sky-50/60 cursor-pointer"
+                              : "border-slate-200 bg-[#F8FAFC] hover:border-slate-300 cursor-pointer"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          disabled={isAlreadyAssigned}
+                          checked={checked}
+                          onChange={() => {
+                            if (!isAlreadyAssigned) toggleRequestTalent(bp.id);
+                          }}
+                          className="mt-1 rounded border-slate-300 text-[#1D4ED8] disabled:opacity-50"
+                        />
+                        <div className="flex-1 min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono font-bold bg-[#0A192F] text-white px-2 py-0.5 rounded text-[10px]">
+                              {bp.profileCode}
+                            </span>
+                            <span className="font-bold text-[#0A0F1A]">{bp.roleTitle}</span>
+                            <span className="text-[11px] text-slate-500">({bp.domainName})</span>
+                            {isAlreadyAssigned ? (
+                              <span className="rounded-full bg-amber-100 text-amber-800 px-2 py-0.5 text-[10px] font-bold">
+                                Already Assigned · Blocked Until Released
+                              </span>
+                            ) : hasOpenRequest ? (
+                              <span className="rounded-full bg-amber-100 text-amber-800 px-2 py-0.5 text-[10px] font-bold">
+                                Already Requested
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="text-[11px] text-slate-600">
+                            {bp.yearsExperience}+ yrs exp · ${bp.monthlyRateUsd.toLocaleString()}/mo ·{" "}
+                            {bp.skills.slice(0, 5).join(", ")}
+                          </div>
+                        </div>
+                      </label>
+                    );
+                  })
+              )}
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Shared Project Notes / Team Requirements (Optional)
+              </label>
+              <textarea
+                rows={2}
+                value={batchRequestNotes}
+                onChange={(e) => setBatchRequestNotes(e.target.value)}
+                placeholder="Describe your stack, target start date, or preferred timezone overlap..."
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setRequestEngineersModalOpen(false)}
+                className="rounded-full border border-slate-300 px-4 py-2 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submittingBatchRequest || selectedRequestTalentIds.length === 0}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F] disabled:opacity-50"
+              >
+                {submittingBatchRequest
+                  ? "Submitting..."
+                  : `Submit Request (${selectedRequestTalentIds.length} Engineer${
+                      selectedRequestTalentIds.length === 1 ? "" : "s"
+                    }) →`}
+              </button>
+            </div>
+          </form>
+        </div>
       )}
 
       {/* Modal: Schedule AI Interview */}

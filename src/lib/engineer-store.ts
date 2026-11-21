@@ -11,6 +11,8 @@ export interface EngineerAccountRow {
   passwordHash: string;
   status: string;
   applicationId?: string | null;
+  cvFileUrl?: string | null;
+  cvOriginalName?: string | null;
   createdAt: string;
 }
 
@@ -56,6 +58,8 @@ async function initEngineerTablesAndSeed(): Promise<void> {
       "passwordHash" TEXT NOT NULL,
       "status" TEXT NOT NULL DEFAULT 'ACTIVE',
       "applicationId" TEXT,
+      "cvFileUrl" TEXT,
+      "cvOriginalName" TEXT,
       "createdAt" TEXT NOT NULL,
       "updatedAt" TEXT NOT NULL
     )
@@ -67,6 +71,12 @@ async function initEngineerTablesAndSeed(): Promise<void> {
     );
     if (!cols.some((c) => c.name === "applicationId")) {
       await prisma.$executeRawUnsafe(`ALTER TABLE "EngineerAccount" ADD COLUMN "applicationId" TEXT`);
+    }
+    if (!cols.some((c) => c.name === "cvFileUrl")) {
+      await prisma.$executeRawUnsafe(`ALTER TABLE "EngineerAccount" ADD COLUMN "cvFileUrl" TEXT`);
+    }
+    if (!cols.some((c) => c.name === "cvOriginalName")) {
+      await prisma.$executeRawUnsafe(`ALTER TABLE "EngineerAccount" ADD COLUMN "cvOriginalName" TEXT`);
     }
   } catch {
     // Column migration ignored if unsupported or already applied

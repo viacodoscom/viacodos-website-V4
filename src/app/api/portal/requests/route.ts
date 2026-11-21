@@ -88,9 +88,20 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const { talentId, requestNotes } = await req.json();
-  if (!talentId) {
-    return NextResponse.json({ error: "talentId is required." }, { status: 400 });
+  const body = await req.json();
+  const rawIds: string[] = Array.isArray(body.talentIds)
+    ? body.talentIds.map((x: unknown) => String(x || "").trim()).filter(Boolean)
+    : body.talentId
+      ? [String(body.talentId).trim()]
+      : [];
+  const requestedTalentIds = Array.from(new Set(rawIds));
+  const requestNotes = body.requestNotes ? String(body.requestNotes).trim() : null;
+
+  if (requestedTalentIds.length === 0) {
+    return NextResponse.json(
+      { error: "Select at least one engineer (talentId or talentIds required)." },
+      { status: 400 }
+    );
   }
 
   const client = await prisma.clientUser.findUnique({ where: { id: session.clientId } });
@@ -101,66 +112,111 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const talent = await prisma.talentProfile.findUnique({ where: { id: String(talentId) } });
-  if (!talent || talent.status !== "PUBLISHED") {
+  const talents = await prisma.talentProfile.findMany({
+    where: { id: { in: requestedTalentIds }, status: "PUBLISHED" },
+  });
+  if (talents.length === 0) {
     return NextResponse.json(
       { error: "This talent profile is not available." },
       { status: 400 }
     );
   }
 
-  const existingList = await prisma.profileRequest.findMany({
+  const existingAll = await prisma.profileRequest.findMany({
     where: {
       clientId: session.clientId,
-      talentId: talent.id,
+      talentId: { in: talents.map((t) => t.id) },
       stage: { notIn: ["REJECTED"] },
     },
     include: { interviews: true },
     orderBy: { createdAt: "desc" },
   });
 
-  const openPendingRound = existingList.find(
-    (r) =>
-      r.stage === "REQUESTED" ||
-      (r.stage === "APPROVED" && r.interviews.length === 0) ||
-      r.interviews.some((iv) => iv.status === "SCHEDULED" || iv.status === "IN_PROGRESS")
-  );
-  if (openPendingRound) {
+  const createdRequests = [];
+  const skippedProfileCodes: string[] = [];
+  const skippedAssignedCodes: string[] = [];
+  let anyReRequest = false;
+
+  for (const talent of talents) {
+    if (talent.placementStatus === "PLACED") {
+      skippedAssignedCodes.push(talent.profileCode);
+      continue;
+    }
+
+    const existingList = existingAll.filter((r) => r.talentId === talent.id);
+    const openPendingRound = existingList.find(
+      (r) =>
+        r.stage === "REQUESTED" ||
+        (r.stage === "APPROVED" && r.interviews.length === 0) ||
+        r.interviews.some((iv) => iv.status === "SCHEDULED" || iv.status === "IN_PROGRESS")
+    );
+    if (openPendingRound) {
+      skippedProfileCodes.push(talent.profileCode);
+      continue;
+    }
+
+    // If this client already had an approved dossier for this specialist (e.g. re-requesting an assigned engineer),
+    // start the new round at APPROVED so they can schedule the new client interview right away.
+    const priorApproved = existingList.find((r) => Boolean(r.releasedDossierJson));
+    if (priorApproved) anyReRequest = true;
+
+    const created = await prisma.profileRequest.create({
+      data: {
+        clientId: session.clientId,
+        talentId: talent.id,
+        stage: priorApproved ? "APPROVED" : "REQUESTED",
+        approvedAt: priorApproved ? new Date() : null,
+        approvedBy: priorApproved ? priorApproved.approvedBy : null,
+        releasedDossierJson: priorApproved ? priorApproved.releasedDossierJson : null,
+        adminApprovalNotes: priorApproved
+          ? "Re-engagement / follow-up client interview round opened."
+          : null,
+        requestNotes,
+      },
+    });
+    createdRequests.push({
+      ...created,
+      profileCode: talent.profileCode,
+      roleTitle: talent.roleTitle,
+    });
+  }
+
+  if (createdRequests.length === 0) {
+    if (skippedAssignedCodes.length > 0 && skippedProfileCodes.length === 0) {
+      return NextResponse.json(
+        {
+          error: `${skippedAssignedCodes.join(", ")} already assigned to a client. Request is temporarily blocked until that engineer is released.`,
+        },
+        { status: 409 }
+      );
+    }
     return NextResponse.json(
-      { error: "You already have an active interview/profile request open for this specialist in your Client Portal." },
+      {
+        error: `You already have an active interview/profile request open for ${skippedProfileCodes.join(", ") || "this specialist"} in your Client Portal.`,
+      },
       { status: 409 }
     );
   }
 
-  // If this client already had an approved dossier for this specialist (e.g. re-requesting an assigned engineer),
-  // start the new round at APPROVED so they can schedule the new client interview right away.
-  const priorApproved = existingList.find((r) => Boolean(r.releasedDossierJson));
-
-  const created = await prisma.profileRequest.create({
-    data: {
-      clientId: session.clientId,
-      talentId: talent.id,
-      stage: priorApproved ? "APPROVED" : "REQUESTED",
-      approvedAt: priorApproved ? new Date() : null,
-      approvedBy: priorApproved ? priorApproved.approvedBy : null,
-      releasedDossierJson: priorApproved ? priorApproved.releasedDossierJson : null,
-      adminApprovalNotes: priorApproved
-        ? "Re-engagement / follow-up client interview round opened."
-        : null,
-      requestNotes: requestNotes ? String(requestNotes) : null,
-    },
-  });
+  const summaryList = createdRequests
+    .map((r) => `${r.profileCode} (${r.roleTitle})`)
+    .join(", ");
 
   await dispatchEmail({
     toEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
-    subject: `Profile Request [${talent.profileCode}] from ${session.companyName}`,
-    bodyText: `Client ${session.name} (${session.companyName}) ${priorApproved ? "requested a new interview round" : "requested full profile"} for ${talent.profileCode} (${talent.roleTitle}). Review & manage in /admin.`,
-    relatedEntity: `ProfileRequest:${created.id}`,
+    subject:
+      createdRequests.length === 1
+        ? `Profile Request [${createdRequests[0].profileCode}] from ${session.companyName}`
+        : `Multi-Engineer Request (${createdRequests.length}) from ${session.companyName}`,
+    bodyText: `Client ${session.name} (${session.companyName}) requested ${createdRequests.length} specialist(s):\n${summaryList}\n\nNotes: ${requestNotes || "None"}\n\nReview & manage in /admin.`,
+    relatedEntity: `ProfileRequest:${createdRequests[0].id}`,
   });
 
   return NextResponse.json({
-    request: created,
-    isReRequest: Boolean(priorApproved),
+    request: createdRequests[0],
+    requests: createdRequests,
+    skippedProfileCodes,
+    isReRequest: anyReRequest,
   });
 }
 

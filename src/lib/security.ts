@@ -260,7 +260,9 @@ const UPLOAD_LIMIT_BYTES: Record<"media" | "cv" | "recording", number> = {
   recording: 25 * 1024 * 1024,
 };
 
-export function resolveUploadStorageDir(bucket: "uploads" | "cvs" | "interviews"): string {
+export function resolveUploadStorageDir(
+  bucket: "uploads" | "cvs" | "interviews" | "custom-cvs"
+): string {
   const baseDir = process.env.UPLOAD_STORAGE_DIR
     ? path.resolve(process.env.UPLOAD_STORAGE_DIR)
     : path.resolve(process.cwd(), "storage");

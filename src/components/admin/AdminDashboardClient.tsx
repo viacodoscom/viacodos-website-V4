@@ -15,6 +15,8 @@ import {
   LogOut,
   ExternalLink,
   Video,
+  Building2,
+  UserCheck,
 } from "lucide-react";
 import { ViaCodosLogo } from "@/components/ViaCodosLogo";
 import { ManagementPortalClient } from "@/components/ManagementPortalClient";
@@ -26,6 +28,8 @@ import {
   AdminMenusMediaPanel,
 } from "./AdminCmsPanels";
 import { AdminLegalPanel } from "./AdminLegalPanel";
+import { AdminClientManagementPanel } from "./AdminClientManagementPanel";
+import { AdminEmployeeManagementPanel } from "./AdminEmployeeManagementPanel";
 import {
   AdminTalentPipelinePanel,
   AdminCareersScreeningPanel,
@@ -38,6 +42,8 @@ type AdminTab =
   | "MENUS_MEDIA"
   | "LEGAL"
   | "PIPELINE"
+  | "CLIENTS"
+  | "EMPLOYEES"
   | "MANAGEMENT"
   | "CAREERS"
   | "AUDIT";
@@ -49,6 +55,8 @@ const VALID_TABS: AdminTab[] = [
   "MENUS_MEDIA",
   "LEGAL",
   "PIPELINE",
+  "CLIENTS",
+  "EMPLOYEES",
   "MANAGEMENT",
   "CAREERS",
   "AUDIT",
@@ -165,6 +173,8 @@ export function AdminDashboardClient({
     { id: "MENUS_MEDIA", label: "Menus, Hero & Media", icon: Menu },
     { id: "LEGAL", label: "Legal & E-Sign", icon: Scale },
     { id: "PIPELINE", label: "Client Pipeline & Talent", icon: Users },
+    { id: "CLIENTS", label: "Client Management", icon: Building2 },
+    { id: "EMPLOYEES", label: "Employee Management", icon: UserCheck },
     { id: "MANAGEMENT", label: "Management Portal", icon: Video },
     { id: "CAREERS", label: "Careers & Screening", icon: Briefcase },
     { id: "AUDIT", label: "Audit Log & Emails", icon: History },
@@ -584,6 +594,28 @@ export function AdminDashboardClient({
                   projectUnits={pipelineData.projectUnits || []}
                   engineers={engineersData.engineers || []}
                   talentData={talentData}
+                  onReload={loadAll}
+                  notify={notify}
+                />
+              )}
+
+              {tab === "CLIENTS" && (
+                <AdminClientManagementPanel
+                  clients={pipelineData.clients}
+                  requests={pipelineData.requests}
+                  inquiries={pipelineData.inquiries}
+                  billingPlans={pipelineData.billingPlans || []}
+                  projectUnits={pipelineData.projectUnits || []}
+                  invoices={pipelineData.invoices || []}
+                  paymentTransactions={pipelineData.paymentTransactions || []}
+                  onReload={loadAll}
+                  notify={notify}
+                />
+              )}
+
+              {tab === "EMPLOYEES" && (
+                <AdminEmployeeManagementPanel
+                  engineers={engineersData.engineers || []}
                   onReload={loadAll}
                   notify={notify}
                 />

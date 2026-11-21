@@ -54,6 +54,7 @@ import {
   getExternalMeetingPlatformLabel,
   localSlotToUtcIso,
 } from "../src/lib/timezone";
+import { generateAnonymizedCustomCvPdf } from "../src/lib/custom-cv-pdf";
 
 test("Authentication: scrypt password hashing uses random salt and rejects bad passwords", () => {
   const pw = `Test-${crypto.randomBytes(12).toString("hex")}!`;
@@ -275,6 +276,7 @@ test("API Authorization Policy: privileged admin, management, portal, and engine
   const protectedChecks: Array<{ relPath: string; requiredCall: string }> = [
     { relPath: "admin/careers/route.ts", requiredCall: "getAdminSession" },
     { relPath: "admin/engineers/route.ts", requiredCall: "getAdminSession" },
+    { relPath: "admin/engineers/[talentId]/cv/route.ts", requiredCall: "getAdminSession" },
     { relPath: "admin/engineers/[talentId]/report/route.ts", requiredCall: "getAdminSession" },
     { relPath: "admin/talent/route.ts", requiredCall: "getAdminSession" },
     { relPath: "admin/pipeline/route.ts", requiredCall: "getAdminSession" },
@@ -285,6 +287,7 @@ test("API Authorization Policy: privileged admin, management, portal, and engine
     { relPath: "portal/contracts/route.ts", requiredCall: "getClientSession" },
     { relPath: "portal/payments/route.ts", requiredCall: "getClientSession" },
     { relPath: "portal/meetings/route.ts", requiredCall: "getClientSession" },
+    { relPath: "portal/requests/[id]/cv/route.ts", requiredCall: "getClientSession" },
     { relPath: "engineer/management/route.ts", requiredCall: "getEngineerSession" },
     { relPath: "engineer/workspace/route.ts", requiredCall: "getEngineerSession" },
     { relPath: "engineer/tasks/route.ts", requiredCall: "getEngineerSession" },
@@ -439,5 +442,36 @@ test("Timezone & External Meeting Helpers: converts any IANA timezone accurately
   assert.equal(getExternalMeetingPlatformLabel("https://teams.microsoft.com/l/meetup-join/1"), "Microsoft Teams");
   assert.equal(getExternalMeetingPlatformLabel("/meeting/mgmt-1234abcd"), null);
   assert.equal(validateOptionalHttpUrl("javascript:alert(1)").valid, false);
+});
+
+test("Custom Anonymized CV PDF: generates a valid branded PDF buffer from dossier fields", async () => {
+  const bytes = await generateAnonymizedCustomCvPdf({
+    profileCode: "VC-IT-110",
+    headline: "Senior Data Engineer & Analytics Architect",
+    executiveSummary: "9+ years architecting lakehouse pipelines on AWS, Snowflake, and dbt.",
+    yearsExperience: 9,
+    architectureStrengths: ["Python", "Spark", "Snowflake", "dbt", "Airflow"],
+    timezoneOverlap: "4–8 hours overlap with US / UK / EU",
+    availability: "IMMEDIATE",
+    industries: ["Aerospace Logistics", "FinTech"],
+    vettingScores: {
+      technicalScreening: "96/100",
+      systemDesign: "94/100",
+      communication: "95/100",
+    },
+    projects: [
+      {
+        title: "Real-Time Telemetry Lakehouse",
+        scope: "Multi-region streaming ingestion from fleet sensors",
+        outcome: "Cut analytics latency from 4h to 90s",
+      },
+    ],
+    educationAndCertifications: "B.Sc. Computer Science · AWS Certified Data Engineer",
+    customHighlights: "Tailored for NorthStar Aerospace & Logistics.",
+  });
+
+  assert.ok(bytes.length > 1000, "Generated PDF must not be empty");
+  const header = Buffer.from(bytes.slice(0, 5)).toString("ascii");
+  assert.equal(header, "%PDF-");
 });
 

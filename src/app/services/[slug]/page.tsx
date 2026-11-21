@@ -106,7 +106,7 @@ export default async function ServiceDetailPage({
                   <Link
                     href={
                       service.slug === "it-outsourcing"
-                        ? "/staff-augmentation/request"
+                        ? "/talent"
                         : "/contact"
                     }
                     className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-white px-5 py-3 text-sm font-bold text-[#0A0F1A] hover:bg-sky-50 transition"

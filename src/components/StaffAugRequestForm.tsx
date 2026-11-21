@@ -3,51 +3,29 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { CheckCircle2, ArrowRight, Users, CreditCard } from "lucide-react";
+import { CheckCircle2, ArrowRight } from "lucide-react";
 import { validateEmailAddress, validatePhoneNumber } from "@/lib/sanitize";
 
 export function StaffAugRequestForm() {
   const searchParams = useSearchParams();
   const prefillProfile = searchParams.get("profile") || "";
-  const initialMode = searchParams.get("mode") === "project" ? "project" : "staff";
-
-  const [engagementTrack, setEngagementTrack] = useState<"staff" | "project">(initialMode);
 
   const [form, setForm] = useState({
     name: "",
     email: "",
     company: "",
     phone: "",
-    serviceLine:
-      initialMode === "project"
-        ? "Project-Based Outsourcing (Pay Per Task Unit)"
-        : "IT Outsourcing & Staff Augmentation",
+    serviceLine: "IT Outsourcing & Staff Augmentation",
     domain: "Software Engineering",
     roleNeeded: prefillProfile ? `Inquiry regarding Profile ${prefillProfile}` : "",
     skillsText: "",
-    headcount: initialMode === "project" ? 4 : 1,
-    engagementModel:
-      initialMode === "project" ? "Project-Only · Pay Per Task Unit" : "Dedicated Full-Time",
+    headcount: 1,
+    engagementModel: "Dedicated Full-Time",
     timeline: "Immediate (1–2 weeks)",
     timezoneOverlap: "4–8 Hours UK / EU / US Overlap",
-    taskUnitRateUsd: "250",
     message: "",
     ndaRequired: true,
   });
-
-  const handleSelectTrack = (nextTrack: "staff" | "project") => {
-    setEngagementTrack(nextTrack);
-    setForm((prev) => ({
-      ...prev,
-      serviceLine:
-        nextTrack === "project"
-          ? "Project-Based Outsourcing (Pay Per Task Unit)"
-          : "IT Outsourcing & Staff Augmentation",
-      engagementModel:
-        nextTrack === "project" ? "Project-Only · Pay Per Task Unit" : "Dedicated Full-Time",
-      headcount: nextTrack === "project" ? Math.max(2, prev.headcount) : 1,
-    }));
-  };
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -78,23 +56,12 @@ export function StaffAugRequestForm() {
 
     setSubmitting(true);
     try {
-      const sanitizedForm = {
+      const payload = {
         ...form,
         name: form.name.trim(),
         email: emailCheck.normalized,
         phone: phoneCheck.normalized,
       };
-      const payload =
-        engagementTrack === "project"
-          ? {
-              ...sanitizedForm,
-              serviceLine: "Project-Based Outsourcing (Pay Per Task Unit)",
-              engagementModel: `Project-Only · Pay Per Task Unit (~$${form.taskUnitRateUsd || "250"}/unit)`,
-              roleNeeded: form.roleNeeded
-                ? `[PROJECT TASK-UNIT] ${form.roleNeeded}`
-                : "[PROJECT TASK-UNIT] Scoped Project Deliverables",
-            }
-          : sanitizedForm;
 
       const res = await fetch("/api/staffing-inquiries", {
         method: "POST",
@@ -124,34 +91,17 @@ export function StaffAugRequestForm() {
           Reference: {referenceCode}
         </div>
         <h2 className="font-heading text-2xl font-extrabold text-[#0A0F1A]">
-          {engagementTrack === "project"
-            ? "Project Task-Unit Outsourcing Request Confirmed"
-            : "Staff Augmentation Request Confirmed"}
+          Inquiry Request Confirmed
         </h2>
         <p className="text-sm text-slate-600 leading-relaxed">
-          Thank you, <strong>{form.name}</strong>.{" "}
-          {engagementTrack === "project"
-            ? `Your project-only brief (${form.headcount} estimated Task Units at ~$${form.taskUnitRateUsd}/unit) has been logged for scoped delivery without ongoing staff augmentation commitment.`
-            : "The Via Codos delivery team has logged your staffing requirements and will contact you shortly with matching vetted specialists."}
+          Thank you, <strong>{form.name}</strong>. The Via Codos delivery team has logged your requirements and will contact you shortly with matching vetted specialists.
         </p>
         <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-xs text-emerald-950 text-left">
-          {engagementTrack === "project" ? (
-            <>
-              <strong>Next Step → Pay Per Task Unit:</strong> Sign in to your{" "}
-              <Link href="/portal/login" className="font-bold underline">
-                Client Portal
-              </Link>{" "}
-              to create or approve project task units and pay only per completed unit.
-            </>
-          ) : (
-            <>
-              <strong>Next Step → After Hiring &amp; Payment:</strong> Log in to your{" "}
-              <Link href="/portal/login" className="font-bold underline">
-                Client Portal
-              </Link>{" "}
-              to manage your placed engineer — remaining monthly retainer billing settles at the end of the month.
-            </>
-          )}
+          <strong>Next Step → After Hiring &amp; Payment:</strong> Log in to your{" "}
+          <Link href="/portal/login" className="font-bold underline">
+            Client Portal
+          </Link>{" "}
+          to manage your placed engineer — remaining monthly retainer billing settles at the end of the month.
         </div>
         <div className="pt-2 flex flex-wrap justify-center gap-3">
           <Link
@@ -182,70 +132,12 @@ export function StaffAugRequestForm() {
       onSubmit={handleSubmit}
       className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm space-y-6"
     >
-      {/* Clear Two-Track Engagement Selector (Prevents Mixing Monthly Staff Augmentation vs Project-Only Outsourcing) */}
-      <div className="space-y-2.5">
-        <div className="text-xs font-bold uppercase tracking-wider text-[#1D4ED8]">
-          Step 1 · Select Your Engagement Track
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <button
-            type="button"
-            onClick={() => handleSelectTrack("staff")}
-            className={`text-left rounded-xl border-2 p-4 transition ${
-              engagementTrack === "staff"
-                ? "border-[#0A192F] bg-[#0A192F]/5"
-                : "border-slate-200 bg-white hover:border-slate-300"
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#0A0F1A]">
-                <Users className="h-4 w-4 text-[#0A192F]" />
-                Staff Augmentation
-              </span>
-              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
-                Monthly · End of Month
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-600 mt-1.5 leading-relaxed">
-              Hire dedicated engineers/managers, complete SOW &amp; onboarding payment, then log into Client Portal to manage them directly. Rest settles at month-end.
-            </p>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleSelectTrack("project")}
-            className={`text-left rounded-xl border-2 p-4 transition ${
-              engagementTrack === "project"
-                ? "border-[#1D4ED8] bg-sky-50"
-                : "border-slate-200 bg-white hover:border-slate-300"
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-sm font-bold text-[#0A0F1A]">
-                <CreditCard className="h-4 w-4 text-[#1D4ED8]" />
-                Project Outsourcing Only
-              </span>
-              <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-[#1D4ED8]">
-                Pay Per Task Unit
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-600 mt-1.5 leading-relaxed">
-              Skip monthly hiring — outsource scoped project deliverables only and pay per completed Task Unit inside the Client Portal.
-            </p>
-          </button>
-        </div>
-      </div>
-
       <div className="border-b border-slate-100 pb-4">
         <h2 className="font-heading text-xl font-bold text-[#0A0F1A]">
-          {engagementTrack === "project"
-            ? "Project-Only Outsourcing Brief (Pay Per Task Unit)"
-            : "Structured Engineer & Specialist Request"}
+          Request Consultation or Delivery Brief
         </h2>
         <p className="text-xs text-slate-500 mt-1">
-          {engagementTrack === "project"
-            ? "Define your project deliverables, estimated task units, and target per-unit budget — no full-time headcount contract needed."
-            : "Specify your required stack, seniority, timezone overlap, and monthly engagement structure."}
+          Specify your project requirements, stack, seniority, or browse our Talent Bench directly.
         </p>
       </div>
 
@@ -322,40 +214,22 @@ export function StaffAugRequestForm() {
         </div>
         <div>
           <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">
-            {engagementTrack === "project" ? "Project Billing Basis" : "Engagement Model"}
+            Engagement Model
           </label>
-          {engagementTrack === "project" ? (
-            <div className="grid grid-cols-2 gap-2">
-              <div className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2.5 text-xs font-bold text-[#1D4ED8] flex items-center">
-                Pay Per Task Unit
-              </div>
-              <input
-                type="number"
-                min={50}
-                max={25000}
-                value={form.taskUnitRateUsd}
-                onChange={(e) => setForm({ ...form, taskUnitRateUsd: e.target.value })}
-                placeholder="$/unit"
-                title="Target USD per Task Unit"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm focus:border-[#0A192F] focus:outline-none"
-              />
-            </div>
-          ) : (
-            <select
-              value={form.engagementModel}
-              onChange={(e) => setForm({ ...form, engagementModel: e.target.value })}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm focus:border-[#0A192F] focus:outline-none"
-            >
-              <option>Dedicated Full-Time</option>
-              <option>Self-Contained Pod (Lead + Devs + QA)</option>
-              <option>Fractional / Part-Time Specialist</option>
-              <option>Fixed-Scope Delivery</option>
-            </select>
-          )}
+          <select
+            value={form.engagementModel}
+            onChange={(e) => setForm({ ...form, engagementModel: e.target.value })}
+            className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm focus:border-[#0A192F] focus:outline-none"
+          >
+            <option>Dedicated Full-Time</option>
+            <option>Self-Contained Pod (Lead + Devs + QA)</option>
+            <option>Fractional / Part-Time Specialist</option>
+            <option>Fixed-Scope Delivery</option>
+          </select>
         </div>
         <div>
           <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">
-            {engagementTrack === "project" ? "Estimated Task Units" : "Headcount Needed"}
+            Headcount Needed
           </label>
           <input
             type="number"
@@ -371,17 +245,13 @@ export function StaffAugRequestForm() {
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
           <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">
-            {engagementTrack === "project" ? "Project / Deliverable Title" : "Target Role Title(s)"}
+            Target Role Title(s)
           </label>
           <input
             type="text"
             value={form.roleNeeded}
             onChange={(e) => setForm({ ...form, roleNeeded: e.target.value })}
-            placeholder={
-              engagementTrack === "project"
-                ? "e.g. Stripe Billing Module, EDI Migration Phase 1"
-                : "e.g. Senior Next.js Engineer, COBOL Analyst, Logistics Manager"
-            }
+            placeholder="e.g. Senior Next.js Engineer, COBOL Analyst, Logistics Manager"
             className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-[#0A192F] focus:outline-none"
           />
         </div>
@@ -451,11 +321,7 @@ export function StaffAugRequestForm() {
         disabled={submitting}
         className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#0A192F] px-6 py-3.5 text-sm font-bold text-white hover:bg-[#1E3A8A] disabled:opacity-50 transition"
       >
-        {submitting
-          ? "Submitting Request..."
-          : engagementTrack === "project"
-            ? "Submit Project Task-Unit Outsourcing Request"
-            : "Submit Staff Augmentation Request"}
+        {submitting ? "Submitting Request..." : "Submit Request"}
         <ArrowRight className="h-4 w-4" />
       </button>
     </form>

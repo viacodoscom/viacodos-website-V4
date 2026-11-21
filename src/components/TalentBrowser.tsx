@@ -55,6 +55,14 @@ export function TalentBrowser({
   const [availabilityFilter, setAvailabilityFilter] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedProfile, setSelectedProfile] = useState<PublicTalentProfile | null>(null);
+  const [shortlistIds, setShortlistIds] = useState<string[]>([]);
+  const [batchModalOpen, setBatchModalOpen] = useState(false);
+  const [batchNotes, setBatchNotes] = useState("");
+  const [submittingBatch, setSubmittingBatch] = useState(false);
+  const [batchStatusMsg, setBatchStatusMsg] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
 
   // Request Full Profile state
   const [requestNotes, setRequestNotes] = useState("");
@@ -143,6 +151,51 @@ export function TalentBrowser({
     }
   };
 
+  const toggleShortlist = (id: string) => {
+    setShortlistIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const handleBatchRequest = async () => {
+    if (shortlistIds.length === 0) return;
+    setSubmittingBatch(true);
+    setBatchStatusMsg(null);
+    try {
+      const res = await fetch("/api/portal/requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          talentIds: shortlistIds,
+          requestNotes: batchNotes.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setBatchStatusMsg({
+          type: "error",
+          text: data.error || "Unable to submit multi-engineer request.",
+        });
+      } else {
+        const count = Array.isArray(data.requests) ? data.requests.length : shortlistIds.length;
+        const skipped =
+          Array.isArray(data.skippedProfileCodes) && data.skippedProfileCodes.length > 0
+            ? ` (Skipped already active: ${data.skippedProfileCodes.join(", ")})`
+            : "";
+        setBatchStatusMsg({
+          type: "success",
+          text: `Requested ${count} engineer(s)! Now in your Client Portal pipeline awaiting Admin approval.${skipped}`,
+        });
+        setShortlistIds([]);
+        setBatchNotes("");
+      }
+    } catch {
+      setBatchStatusMsg({ type: "error", text: "Network error submitting request." });
+    } finally {
+      setSubmittingBatch(false);
+    }
+  };
+
   return (
     <div className="space-y-8">
       {/* Privacy & Anonymization Notice */}
@@ -160,10 +213,10 @@ export function TalentBrowser({
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <Link
-            href="/staff-augmentation/request"
+            href="/contact"
             className="rounded-full bg-[#0A192F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E3A8A] transition"
           >
-            Custom Team Request →
+            Custom Team Inquiry →
           </Link>
         </div>
       </div>
@@ -327,8 +380,9 @@ export function TalentBrowser({
                   {p.profileCode}
                 </span>
                 {p.placementStatus === "PLACED" && (
-                  <span className="rounded-full bg-amber-100 text-amber-800 px-2.5 py-0.5 text-[10px] font-bold uppercase">
-                    Placed
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 text-amber-800 px-2.5 py-0.5 text-[10px] font-bold uppercase">
+                    <Lock className="h-2.5 w-2.5" />
+                    Already Assigned
                   </span>
                 )}
               </div>
@@ -367,28 +421,57 @@ export function TalentBrowser({
               </div>
             </div>
 
-            <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between gap-3">
-              <span className="text-[11px] font-medium text-slate-500">
-                Protected CV Preview
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedProfile(p);
-                  setRequestStatusMsg(null);
-                }}
-                className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition ${
-                  p.placementStatus === "PLACED"
-                    ? "border border-[#0A192F] bg-white text-[#0A192F] hover:bg-[#0A192F] hover:text-white"
-                    : "bg-[#0A192F] text-white hover:bg-[#1E3A8A]"
-                }`}
-              >
-                {p.placementStatus === "PLACED"
-                  ? "Request Client Interview"
-                  : "Request Full Profile"}
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
+            {p.placementStatus === "PLACED" ? (
+              <div className="mt-5 pt-4 border-t border-slate-100 space-y-2">
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-medium text-amber-900">
+                  Engineer already assigned — temporarily blocked until released.
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    disabled
+                    title="Engineer already assigned — temporarily blocked until released"
+                    className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-100 px-3 py-1.5 text-[11px] font-bold text-slate-400 cursor-not-allowed"
+                  >
+                    + Select
+                  </button>
+                  <button
+                    type="button"
+                    disabled
+                    title="Already assigned — temporarily blocked until released"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-700 cursor-not-allowed"
+                  >
+                    <Lock className="h-3 w-3" />
+                    Already Assigned (Blocked)
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => toggleShortlist(p.id)}
+                  className={`inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-[11px] font-bold transition ${
+                    shortlistIds.includes(p.id)
+                      ? "border-[#1D4ED8] bg-[#1D4ED8] text-white"
+                      : "border-slate-300 bg-white text-slate-700 hover:border-[#0A192F]"
+                  }`}
+                >
+                  {shortlistIds.includes(p.id) ? "✓ Selected" : "+ Select"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedProfile(p);
+                    setRequestStatusMsg(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#0A192F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E3A8A] transition"
+                >
+                  Request Full Profile
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
           </div>
         ))}
       </div>
@@ -632,7 +715,17 @@ export function TalentBrowser({
                   <ShieldCheck className="h-4 w-4 text-[#1D4ED8]" />
                   Request Full Profile &amp; Start Client Pipeline
                 </div>
-                {isClientLoggedIn ? (
+                {selectedProfile.placementStatus === "PLACED" ? (
+                  <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900 space-y-1">
+                    <div className="font-bold inline-flex items-center gap-1.5">
+                      <Lock className="h-3.5 w-3.5" />
+                      Engineer Already Assigned — Temporarily Blocked
+                    </div>
+                    <p>
+                      Specialist <strong>{selectedProfile.profileCode}</strong> is currently assigned to an active client engagement. New profile requests are temporarily blocked until an administrator releases this engineer back to the available bench.
+                    </p>
+                  </div>
+                ) : isClientLoggedIn ? (
                   <>
                     {clientVerificationStatus !== "VERIFIED" && (
                       <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800">
@@ -693,7 +786,7 @@ export function TalentBrowser({
                         Register &amp; Verify Company
                       </Link>
                       <Link
-                        href={`/staff-augmentation/request?profile=${selectedProfile.profileCode}`}
+                        href={`/contact?profile=${selectedProfile.profileCode}`}
                         className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-white"
                       >
                         Quick Guest Inquiry
@@ -703,6 +796,146 @@ export function TalentBrowser({
                 )}
               </div>
             </div>
+          </div>
+        </div>
+      )}
+      {/* Sticky Shortlist Bar for requesting 1 or more selected engineers */}
+      {shortlistIds.length > 0 && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-2xl rounded-2xl bg-[#0A192F] text-white px-5 py-3.5 shadow-2xl border border-sky-400/30 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs">
+            <div className="font-bold text-sky-300">
+              {shortlistIds.length} Engineer(s) Selected
+            </div>
+            <div className="text-[11px] text-slate-300 truncate max-w-sm">
+              {initialProfiles
+                .filter((p) => shortlistIds.includes(p.id))
+                .map((p) => p.profileCode)
+                .join(", ")}
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShortlistIds([])}
+              className="rounded-full border border-white/25 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10"
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setBatchStatusMsg(null);
+                setBatchModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-1.5 text-xs font-bold text-white hover:bg-sky-500 transition"
+            >
+              Request Selected ({shortlistIds.length}) →
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Multi-Engineer Batch Request Modal */}
+      {batchModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-heading text-lg font-bold text-[#0A0F1A]">
+                Request {shortlistIds.length} Selected Engineer(s)
+              </h3>
+              <button
+                type="button"
+                onClick={() => setBatchModalOpen(false)}
+                className="rounded-full p-1 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {initialProfiles
+                .filter((p) => shortlistIds.includes(p.id))
+                .map((p) => (
+                  <span
+                    key={p.id}
+                    className="inline-flex items-center gap-1 rounded-full bg-[#0A192F] text-white px-3 py-1 text-[11px] font-bold"
+                  >
+                    {p.profileCode} · {p.roleTitle}
+                    <button
+                      type="button"
+                      onClick={() => toggleShortlist(p.id)}
+                      className="text-sky-300 hover:text-white ml-1"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+            </div>
+            {isClientLoggedIn ? (
+              <>
+                <textarea
+                  value={batchNotes}
+                  onChange={(e) => setBatchNotes(e.target.value)}
+                  rows={3}
+                  placeholder="Optional: project scope, target start date, or preferred team structure..."
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+                {batchStatusMsg && (
+                  <div
+                    className={`rounded-lg px-3 py-2 text-xs font-medium ${
+                      batchStatusMsg.type === "success"
+                        ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                        : "bg-red-50 text-red-800 border border-red-200"
+                    }`}
+                  >
+                    {batchStatusMsg.text}
+                    {batchStatusMsg.type === "success" && (
+                      <Link href="/portal" className="ml-2 underline font-bold">
+                        Open Client Portal →
+                      </Link>
+                    )}
+                  </div>
+                )}
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setBatchModalOpen(false)}
+                    className="rounded-full border border-slate-300 px-4 py-2 text-xs font-semibold"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submittingBatch || shortlistIds.length === 0}
+                    onClick={() => void handleBatchRequest()}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F] disabled:opacity-50"
+                  >
+                    {submittingBatch
+                      ? "Submitting..."
+                      : `Confirm Request (${shortlistIds.length})`}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="space-y-3">
+                <p className="text-xs text-slate-600">
+                  Please sign in to the Client Portal to request multiple selected specialists directly into your hiring pipeline.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Link
+                    href="/portal/login?next=/talent"
+                    className="rounded-full bg-[#0A192F] px-4 py-2 text-xs font-semibold text-white"
+                  >
+                    Client Login
+                  </Link>
+                  <Link
+                    href="/portal/register"
+                    className="rounded-full border border-[#0A192F] px-4 py-2 text-xs font-semibold text-[#0A192F]"
+                  >
+                    Register Company
+                  </Link>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

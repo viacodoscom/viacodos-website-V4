@@ -1,14 +1,19 @@
+import fs from "node:fs/promises";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAdminSession, hasAdminRole } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { dispatchEmail } from "@/lib/email";
+import { safeJsonParse } from "@/lib/sanitize";
+import { resolveUploadStorageDir, validateAndScanUploadBuffer } from "@/lib/security";
+import type { CustomCvDossierData } from "@/lib/custom-cv-pdf";
 import {
   ensureCycleInvoiceForPlan,
   getCycleDueDetails,
   listAllBillingPlansForAdmin,
   listAllInvoicesForAdmin,
+  listAllPaymentTransactionsForAdmin,
   markBillingReminderSent,
   updateBillingPlanByAdmin,
 } from "@/lib/payment-store";
@@ -16,6 +21,7 @@ import {
   listAllProjectTaskUnitsForAdmin,
   updateProjectTaskUnitByAdmin,
 } from "@/lib/project-task-store";
+import { listEngineerPortalAccounts } from "@/lib/engineer-store";
 
 const PIPELINE_ROLES = ["SUPER_ADMIN", "RECRUITER"];
 
@@ -26,12 +32,48 @@ export async function GET() {
     return NextResponse.json({ error: "Forbidden: insufficient permissions." }, { status: 403 });
   }
 
-  const [clients, requests, inquiries, rawPlans, projectUnits] = await Promise.all([
+  const [
+    clients,
+    rawRequests,
+    inquiries,
+    rawPlans,
+    projectUnits,
+    rawInvoices,
+    paymentTransactions,
+    applications,
+    pipelineSignatures,
+    engineerAccounts,
+  ] = await Promise.all([
     prisma.clientUser.findMany({ orderBy: { createdAt: "desc" } }),
     prisma.profileRequest.findMany({
       include: {
-        client: { select: { id: true, name: true, email: true, companyName: true, verificationStatus: true } },
-        talent: { select: { id: true, profileCode: true, roleTitle: true, domainName: true, placementStatus: true, monthlyRateUsd: true } },
+        client: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            companyName: true,
+            verificationStatus: true,
+          },
+        },
+        talent: {
+          select: {
+            id: true,
+            profileCode: true,
+            displayName: true,
+            roleTitle: true,
+            domainName: true,
+            summary: true,
+            skillsJson: true,
+            yearsExperience: true,
+            projectsJson: true,
+            industriesJson: true,
+            availability: true,
+            placementStatus: true,
+            monthlyRateUsd: true,
+            internalCandidateId: true,
+          },
+        },
         interviews: true,
         meetings: true,
       },
@@ -40,10 +82,66 @@ export async function GET() {
     prisma.staffingInquiry.findMany({ orderBy: { createdAt: "desc" } }),
     listAllBillingPlansForAdmin(),
     listAllProjectTaskUnitsForAdmin(),
+    listAllInvoicesForAdmin(),
+    listAllPaymentTransactionsForAdmin(),
+    prisma.jobApplication.findMany({ orderBy: { createdAt: "desc" } }),
+    prisma.signatureRequest.findMany({
+      where: { pipelineRequestId: { not: null } },
+      select: {
+        id: true,
+        pipelineRequestId: true,
+        documentTitle: true,
+        status: true,
+        token: true,
+        signedAt: true,
+      },
+      orderBy: { createdAt: "asc" },
+    }),
+    listEngineerPortalAccounts(),
   ]);
 
+  const accByTalentId = new Map(engineerAccounts.map((a) => [a.talentId, a]));
+  const appById = new Map(applications.map((a) => [a.id, a]));
+  const appByConvertedTalent = new Map(
+    applications
+      .filter((a) => Boolean(a.convertedProfileId))
+      .map((a) => [String(a.convertedProfileId), a])
+  );
+
+  const requests = rawRequests.map((r) => {
+    const matchedApp =
+      (r.talent.internalCandidateId ? appById.get(r.talent.internalCandidateId) : undefined) ??
+      appByConvertedTalent.get(r.talent.id) ??
+      null;
+    const matchedAcc = accByTalentId.get(r.talent.id) ?? null;
+    const resolvedCvUrl = matchedAcc?.cvFileUrl || matchedApp?.cvFileUrl || null;
+    const resolvedCvName = matchedAcc?.cvOriginalName || matchedApp?.cvOriginalName || null;
+    const reqSignatures = pipelineSignatures.filter((s) => s.pipelineRequestId === r.id);
+    return {
+      ...r,
+      releasedDossier: safeJsonParse<CustomCvDossierData | null>(r.releasedDossierJson, null),
+      signatureRequests: reqSignatures,
+      submittedCv: matchedApp || resolvedCvUrl
+        ? {
+            applicationId: matchedApp?.id || null,
+            applicantName: matchedApp?.applicantName || matchedAcc?.name || r.talent.displayName || r.talent.profileCode,
+            applicantEmail: matchedApp?.applicantEmail || matchedAcc?.email || "",
+            applicantPhone: matchedApp?.applicantPhone || null,
+            portfolioUrl: matchedApp?.portfolioUrl || null,
+            cvFileUrl: resolvedCvUrl,
+            cvOriginalName: resolvedCvName,
+            summary: matchedApp?.summary || r.talent.summary,
+            yearsExperience: matchedApp?.yearsExperience || r.talent.yearsExperience,
+            skills: matchedApp
+              ? safeJsonParse<string[]>(matchedApp.skillsJson, [])
+              : safeJsonParse<string[]>(r.talent.skillsJson, []),
+            expectedMonthlyRateUsd: matchedApp?.expectedMonthlyRateUsd || r.talent.monthlyRateUsd,
+          }
+        : null,
+    };
+  });
+
   const clientMap = new Map(clients.map((c) => [c.id, c]));
-  const rawInvoices = await listAllInvoicesForAdmin();
   const billingPlans = rawPlans.map((plan) => {
     const due = getCycleDueDetails(plan);
     const c = clientMap.get(plan.clientId);
@@ -76,6 +174,8 @@ export async function GET() {
     inquiries,
     billingPlans,
     projectUnits: enrichedProjectUnits,
+    invoices: rawInvoices,
+    paymentTransactions,
   });
 }
 
@@ -87,7 +187,24 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const body = await req.json();
+    const contentType = req.headers.get("content-type") || "";
+    let body: Record<string, any>;
+    let uploadedCustomCvFile: File | null = null;
+
+    if (contentType.includes("multipart/form-data")) {
+      const fd = await req.formData();
+      const rawJson = String(fd.get("payload") || "{}");
+      body = safeJsonParse<Record<string, any>>(rawJson, {});
+      body.action = String(fd.get("action") || body.action || "");
+      body.requestId = String(fd.get("requestId") || body.requestId || "");
+      const maybeFile = fd.get("customCvFile");
+      if (maybeFile && typeof maybeFile === "object" && "arrayBuffer" in maybeFile && (maybeFile as File).size > 0) {
+        uploadedCustomCvFile = maybeFile as File;
+      }
+    } else {
+      body = await req.json();
+    }
+
     const { action } = body;
 
     if (action === "VERIFY_CLIENT") {
@@ -112,53 +229,135 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ client: updated });
     }
 
-    if (action === "APPROVE_PROFILE_REQUEST") {
+    if (action === "APPROVE_PROFILE_REQUEST" || action === "UPDATE_RELEASED_CUSTOM_CV") {
       const pipe = await prisma.profileRequest.findUnique({
-        where: { id: body.requestId },
+        where: { id: String(body.requestId || "") },
         include: { client: true, talent: true },
       });
       if (!pipe) return NextResponse.json({ error: "Request not found." }, { status: 404 });
 
-      const dossier = {
+      const existingDossier = safeJsonParse<CustomCvDossierData | null>(
+        pipe.releasedDossierJson,
+        null
+      );
+      let uploadedCustomCvPath: string | null = existingDossier?.uploadedCustomCvPath ?? null;
+      let uploadedCustomCvName: string | null = existingDossier?.uploadedCustomCvName ?? null;
+
+      if (uploadedCustomCvFile) {
+        const buffer = Buffer.from(await uploadedCustomCvFile.arrayBuffer());
+        const scan = await validateAndScanUploadBuffer(
+          uploadedCustomCvFile.name,
+          uploadedCustomCvFile.type,
+          buffer,
+          "cv"
+        );
+        if (!scan.ok) {
+          return NextResponse.json(
+            { error: scan.error || "Invalid custom CV file." },
+            { status: 400 }
+          );
+        }
+        if (scan.mimeType !== "application/pdf") {
+          return NextResponse.json(
+            { error: "Custom CV file upload must be a clean PDF document." },
+            { status: 400 }
+          );
+        }
+        const dir = resolveUploadStorageDir("custom-cvs");
+        await fs.mkdir(dir, { recursive: true });
+        await fs.writeFile(path.join(dir, scan.safeFilename), buffer, { mode: 0o640 });
+        uploadedCustomCvPath = scan.safeFilename;
+        uploadedCustomCvName = uploadedCustomCvFile.name;
+      } else if (body.clearUploadedCustomCv) {
+        uploadedCustomCvPath = null;
+        uploadedCustomCvName = null;
+      }
+
+      const cvInput = (body.customCv || {}) as Partial<CustomCvDossierData>;
+      const defaultSkills = safeJsonParse<string[]>(pipe.talent.skillsJson, []);
+      const defaultProjects = safeJsonParse<
+        Array<{ title: string; scope: string; outcome: string; stack?: string[] }>
+      >(pipe.talent.projectsJson, []);
+      const defaultIndustries = safeJsonParse<string[]>(pipe.talent.industriesJson, []);
+
+      const skillsList = Array.isArray(cvInput.architectureStrengths)
+        ? cvInput.architectureStrengths.map((s) => String(s).trim()).filter(Boolean)
+        : defaultSkills;
+      const approvalNotes =
+        String(body.notes ?? cvInput.adminNotes ?? "").trim() ||
+        pipe.adminApprovalNotes ||
+        "Approved for full anonymized CV dossier release and AI interview scheduling.";
+
+      const dossier: CustomCvDossierData = {
         profileCode: pipe.talent.profileCode,
-        architectureStrengths: JSON.parse(pipe.talent.skillsJson).slice(0, 4),
-        timezoneOverlap: "4–8 hours overlap with US / UK / EU / AU",
-        vettingScores: {
+        headline: String(cvInput.headline || pipe.talent.roleTitle).trim(),
+        executiveSummary: String(cvInput.executiveSummary || pipe.talent.summary).trim(),
+        yearsExperience: Number(cvInput.yearsExperience || pipe.talent.yearsExperience || 5),
+        architectureStrengths: skillsList.length > 0 ? skillsList : defaultSkills.slice(0, 6),
+        timezoneOverlap:
+          String(cvInput.timezoneOverlap || "").trim() ||
+          "4–8 hours overlap with US / UK / EU / AU",
+        availability: String(cvInput.availability || pipe.talent.availability).trim(),
+        industries:
+          Array.isArray(cvInput.industries) && cvInput.industries.length > 0
+            ? cvInput.industries.map((i) => String(i).trim()).filter(Boolean)
+            : defaultIndustries,
+        vettingScores: cvInput.vettingScores || {
           technicalScreening: "95/100",
           systemDesign: "93/100",
           communication: "96/100",
         },
+        projects:
+          Array.isArray(cvInput.projects) && cvInput.projects.length > 0
+            ? cvInput.projects
+            : defaultProjects,
+        educationAndCertifications: cvInput.educationAndCertifications
+          ? String(cvInput.educationAndCertifications).trim()
+          : undefined,
+        customHighlights: cvInput.customHighlights
+          ? String(cvInput.customHighlights).trim()
+          : undefined,
+        adminNotes: approvalNotes,
+        uploadedCustomCvPath,
+        uploadedCustomCvName,
+        releasedAt: new Date().toISOString(),
+        releasedBy: session.email,
       };
+
+      const isInitialApprove =
+        action === "APPROVE_PROFILE_REQUEST" || pipe.stage === "REQUESTED";
 
       const updated = await prisma.profileRequest.update({
         where: { id: pipe.id },
         data: {
-          stage: "APPROVED",
-          adminApprovalNotes: body.notes || "Approved for full anonymized dossier release and AI interview scheduling.",
-          approvedAt: new Date(),
+          stage: isInitialApprove ? "APPROVED" : pipe.stage,
+          adminApprovalNotes: approvalNotes,
+          approvedAt: pipe.approvedAt ?? new Date(),
           approvedBy: session.email,
           releasedDossierJson: JSON.stringify(dossier),
         },
       });
 
-      await dispatchEmail({
-        toEmail: pipe.client.email,
-        subject: `Profile Approved: ${pipe.talent.profileCode} — Via Codos Client Portal`,
-        bodyText: `Dear ${pipe.client.name},\n\nYour request for Profile ${pipe.talent.profileCode} (${pipe.talent.roleTitle}) has been approved! Log in to /portal to inspect the released dossier and schedule your AI interview.`,
-        relatedEntity: `ProfileRequest:${pipe.id}`,
-      });
+      if (isInitialApprove) {
+        await dispatchEmail({
+          toEmail: pipe.client.email,
+          subject: `Profile & Custom CV Released: ${pipe.talent.profileCode} — Via Codos Client Portal`,
+          bodyText: `Dear ${pipe.client.name},\n\nYour request for Profile ${pipe.talent.profileCode} (${dossier.headline || pipe.talent.roleTitle}) has been approved! Log in to /portal to inspect and download the custom anonymized CV dossier and schedule your AI interview.`,
+          relatedEntity: `ProfileRequest:${pipe.id}`,
+        });
+      }
 
       await recordAuditLog({
         actorId: session.userId,
         actorEmail: session.email,
         actorRole: session.role,
-        action: "APPROVE",
+        action: isInitialApprove ? "APPROVE" : "UPDATE_CUSTOM_CV",
         entityType: "ProfileRequest",
         entityId: pipe.id,
         entityLabel: `${pipe.client.companyName} -> ${pipe.talent.profileCode}`,
-        summary: `Approved full profile release for ${pipe.talent.profileCode} to ${pipe.client.companyName}`,
+        summary: `${isInitialApprove ? "Approved & released" : "Updated"} custom anonymized CV dossier for ${pipe.talent.profileCode} to ${pipe.client.companyName}`,
       });
-      return NextResponse.json({ request: updated });
+      return NextResponse.json({ request: updated, dossier });
     }
 
     if (action === "UPDATE_INQUIRY_STATUS") {
@@ -188,6 +387,35 @@ export async function POST(req: NextRequest) {
         summary: `Marked talent profile Placed via pipeline request ${pipe.id}`,
       });
       return NextResponse.json({ ok: true });
+    }
+
+    if (action === "RELEASE_ENGINEER") {
+      let targetTalentId = body.talentId ? String(body.talentId).trim() : "";
+      if (!targetTalentId && body.requestId) {
+        const pipe = await prisma.profileRequest.findUnique({
+          where: { id: String(body.requestId) },
+          select: { talentId: true },
+        });
+        targetTalentId = pipe?.talentId || "";
+      }
+      if (!targetTalentId) {
+        return NextResponse.json({ error: "talentId or requestId is required." }, { status: 400 });
+      }
+      const releasedTalent = await prisma.talentProfile.update({
+        where: { id: targetTalentId },
+        data: { placementStatus: "AVAILABLE" },
+      });
+      await recordAuditLog({
+        actorId: session.userId,
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: "RELEASE_ENGINEER",
+        entityType: "TalentProfile",
+        entityId: releasedTalent.id,
+        entityLabel: releasedTalent.profileCode,
+        summary: `Released engineer ${releasedTalent.profileCode} back to AVAILABLE on Talent Bench`,
+      });
+      return NextResponse.json({ ok: true, talent: releasedTalent });
     }
 
     if (action === "UPDATE_BILLING_PLAN") {

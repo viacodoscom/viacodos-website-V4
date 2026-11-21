@@ -52,7 +52,7 @@ export function ParallaxLogoHero({
   headline = "Precision Engineering & Global Talent, Delivered.",
   subheadline = "Scale with vetted IT, legacy mainframe, and management specialists alongside our Codos Console SaaS suite — built on NDA-first governance and 40–70% cost efficiency.",
   primaryCtaLabel = "Request Talent or Consultation",
-  primaryCtaHref = "/staff-augmentation/request",
+  primaryCtaHref = "/talent",
   secondaryCtaLabel = "Explore Codos Console",
   secondaryCtaHref = "/codos-console",
   callouts = [

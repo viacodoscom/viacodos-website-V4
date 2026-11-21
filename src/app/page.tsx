@@ -111,7 +111,61 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {/* 3. Codos Console SaaS Products Section (Skybeak, Thumbs Up APIs, Call Colleague) */}
+      {/* 3. Staff Augmentation & Anonymized Talent Bench Highlight */}
+      <section className="py-20 bg-white border-b border-slate-200 overflow-hidden">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
+            <Reveal direction="right" className="lg:col-span-6 space-y-5">
+              <span className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-[0.18em] text-[#1D4ED8]">
+                <Users className="h-4 w-4" />
+                Staff Augmentation &amp; Talent Bench
+              </span>
+              <h2 className="font-heading text-3xl sm:text-4xl font-extrabold text-[#0A0F1A] tracking-tight">
+                Pre-Vetted IT, Legacy &amp; Management Talent — Anonymized Until Approved
+              </h2>
+              <p className="text-slate-600 leading-relaxed">
+                Browse {itCount} specialized IT profiles (including Full-Stack, DevOps, AI/ML, Cybersecurity, Data Science, plus rare COBOL, PL/I, IBM Mainframe, AS/400, and Pick/UniVerse engineers) alongside {mgmtCount} senior Management profiles in Logistics, Accounting, Project Management, and Operations.
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                {[
+                  "Request Full Profile with Admin Approval",
+                  "In-Browser AI Interviewer + Transcripts",
+                  "3-Way Meet via Codos Management",
+                  "Integrated PDF E-Sign & Placement",
+                ].map((item) => (
+                  <div key={item} className="flex items-start gap-2.5 text-sm text-[#0A0F1A] font-medium">
+                    <CheckCircle2 className="h-4 w-4 text-[#1D4ED8] mt-0.5 shrink-0" />
+                    <span>{item}</span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="pt-4 flex flex-wrap gap-3">
+                <Link
+                  href="/talent"
+                  className="inline-flex items-center gap-2 rounded-full bg-[#0A192F] px-6 py-3 text-sm font-semibold text-white hover:bg-[#1E3A8A] transition"
+                >
+                  Browse Talent Bench
+                  <ArrowRight className="h-4 w-4" />
+                </Link>
+                <Link
+                  href="/contact"
+                  className="inline-flex items-center gap-2 rounded-full border border-slate-300 px-6 py-3 text-sm font-semibold text-[#0A0F1A] hover:border-[#0A192F] transition"
+                >
+                  Book a Consultation
+                </Link>
+              </div>
+            </Reveal>
+
+            <Reveal direction="left" delay={120} className="lg:col-span-6">
+              <HiringWorkflowDiagram />
+            </Reveal>
+          </div>
+        </div>
+      </section>
+
+      {/* 4. Codos Console SaaS Products Section (Skybeak, Thumbs Up APIs, Call Colleague) */}
       <section className="py-20 bg-[#F8FAFC] border-b border-slate-200 overflow-hidden">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <Reveal>
@@ -211,66 +265,6 @@ export default async function HomePage() {
                 </Reveal>
               );
             })}
-          </div>
-        </div>
-      </section>
-
-      {/* 4. Staff Augmentation & Anonymized Talent Bench Highlight */}
-      <section className="py-20 bg-white border-b border-slate-200 overflow-hidden">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
-            <Reveal direction="right" className="lg:col-span-6 space-y-5">
-              <span className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-[0.18em] text-[#1D4ED8]">
-                <Users className="h-4 w-4" />
-                Staff Augmentation &amp; Talent Bench
-              </span>
-              <h2 className="font-heading text-3xl sm:text-4xl font-extrabold text-[#0A0F1A] tracking-tight">
-                Pre-Vetted IT, Legacy &amp; Management Talent — Anonymized Until Approved
-              </h2>
-              <p className="text-slate-600 leading-relaxed">
-                Browse {itCount} specialized IT profiles (including Full-Stack, DevOps, AI/ML, Cybersecurity, Data Science, plus rare COBOL, PL/I, IBM Mainframe, AS/400, and Pick/UniVerse engineers) alongside {mgmtCount} senior Management profiles in Logistics, Accounting, Project Management, and Operations.
-              </p>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-                {[
-                  "Request Full Profile with Admin Approval",
-                  "In-Browser AI Interviewer + Transcripts",
-                  "3-Way Meet via Codos Management",
-                  "Integrated PDF E-Sign & Placement",
-                ].map((item) => (
-                  <div key={item} className="flex items-start gap-2.5 text-sm text-[#0A0F1A] font-medium">
-                    <CheckCircle2 className="h-4 w-4 text-[#1D4ED8] mt-0.5 shrink-0" />
-                    <span>{item}</span>
-                  </div>
-                ))}
-              </div>
-
-              <div className="pt-4 flex flex-wrap gap-3">
-                <Link
-                  href="/talent"
-                  className="inline-flex items-center gap-2 rounded-full bg-[#0A192F] px-6 py-3 text-sm font-semibold text-white hover:bg-[#1E3A8A] transition"
-                >
-                  Browse Talent Bench
-                  <ArrowRight className="h-4 w-4" />
-                </Link>
-                <Link
-                  href="/staff-augmentation/request"
-                  className="inline-flex items-center gap-2 rounded-full border border-slate-300 px-6 py-3 text-sm font-semibold text-[#0A0F1A] hover:border-[#0A192F] transition"
-                >
-                  Submit Engineer Request
-                </Link>
-                <Link
-                  href="/staff-augmentation/request?mode=project"
-                  className="inline-flex items-center gap-2 rounded-full border border-[#1D4ED8]/40 bg-sky-50 px-5 py-3 text-sm font-semibold text-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white transition"
-                >
-                  Outsource Project (Pay Per Task Unit)
-                </Link>
-              </div>
-            </Reveal>
-
-            <Reveal direction="left" delay={120} className="lg:col-span-6">
-              <HiringWorkflowDiagram />
-            </Reveal>
           </div>
         </div>
       </section>
@@ -487,7 +481,7 @@ export default async function HomePage() {
             </p>
             <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
               <Link
-                href="/staff-augmentation/request"
+                href="/talent"
                 className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 text-sm font-bold text-[#0A0F1A] hover:bg-sky-50 transition"
               >
                 Request Engineers Now

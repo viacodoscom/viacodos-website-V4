@@ -69,7 +69,7 @@ export default async function IndustryDetailPage({
 
           <div className="mt-12 text-center">
             <Link
-              href="/staff-augmentation/request"
+              href="/talent"
               className="inline-flex items-center gap-2 rounded-full bg-[#0A192F] px-6 py-3 text-sm font-bold text-white hover:bg-[#1E3A8A] transition"
             >
               Request {industry.name} Specialists

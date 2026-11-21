@@ -1,9 +1,23 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAdminSession, hasAdminRole } from "@/lib/auth";
-import { ensureEngineerStore, listEngineerPortalAccounts } from "@/lib/engineer-store";
+import { safeJsonParse } from "@/lib/sanitize";
+import {
+  ensureEngineerStore,
+  listEngineerPortalAccounts,
+  type EngineerTaskRow,
+} from "@/lib/engineer-store";
+import { listAllBillingPlansForAdmin } from "@/lib/payment-store";
 
 const PIPELINE_ROLES = ["SUPER_ADMIN", "RECRUITER"];
+
+function parseApplicantContractFields(screeningNotes: string | null) {
+  const match = String(screeningNotes || "").match(/NIC:\s*([^|]+)\s*\|\s*Address:\s*([^|]+)/i);
+  return {
+    nicNumber: match?.[1]?.trim() || null,
+    residentialAddress: match?.[2]?.trim() || null,
+  };
+}
 
 export async function GET() {
   const session = await getAdminSession();
@@ -13,50 +27,94 @@ export async function GET() {
   }
 
   await ensureEngineerStore();
-  const [accounts, talents, requests, taskRows, regContracts] = await Promise.all([
-    listEngineerPortalAccounts(),
-    prisma.talentProfile.findMany({
-      orderBy: [{ placementStatus: "asc" }, { profileCode: "asc" }],
-    }),
-    prisma.profileRequest.findMany({
-      where: { stage: { notIn: ["REJECTED"] } },
-      include: {
-        client: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            companyName: true,
-            companyWebsite: true,
-            companyCountry: true,
+  const [accounts, talents, requests, taskRows, regContracts, applications, billingPlans] =
+    await Promise.all([
+      listEngineerPortalAccounts(),
+      prisma.talentProfile.findMany({
+        orderBy: [{ placementStatus: "asc" }, { profileCode: "asc" }],
+      }),
+      prisma.profileRequest.findMany({
+        where: { stage: { notIn: ["REJECTED"] } },
+        include: {
+          client: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              companyName: true,
+              companyWebsite: true,
+              companyCountry: true,
+            },
+          },
+          interviews: {
+            select: {
+              id: true,
+              status: true,
+              overallScore: true,
+              aiSummary: true,
+              scheduledSlot: true,
+              timezone: true,
+            },
+            orderBy: { createdAt: "desc" },
+          },
+          meetings: {
+            select: {
+              id: true,
+              status: true,
+              scheduledSlot: true,
+              timezone: true,
+              meetingLink: true,
+            },
+            orderBy: { createdAt: "desc" },
           },
         },
-        interviews: { select: { id: true, status: true, overallScore: true } },
-        meetings: { select: { id: true, status: true } },
-      },
-      orderBy: { updatedAt: "desc" },
-    }),
-    prisma.$queryRaw<Array<{ talentId: string; status: string }>>`
-      SELECT "talentId", "status" FROM "EngineerTask"
-    `,
-    prisma.signatureRequest.findMany({
-      where: { createdBy: { startsWith: "careers-registration:" } },
-      select: { createdBy: true, status: true, token: true },
-    }),
-  ]);
+        orderBy: { updatedAt: "desc" },
+      }),
+      prisma.$queryRaw<EngineerTaskRow[]>`
+        SELECT * FROM "EngineerTask" ORDER BY "updatedAt" DESC
+      `,
+      prisma.signatureRequest.findMany({
+        where: { createdBy: { startsWith: "careers-registration:" } },
+        select: { createdBy: true, status: true, token: true, signedAt: true },
+      }),
+      prisma.jobApplication.findMany({
+        orderBy: { createdAt: "desc" },
+      }),
+      listAllBillingPlansForAdmin(),
+    ]);
 
   const accountByTalentId = new Map(accounts.map((a) => [a.talentId, a]));
   const contractByAppId = new Map(
     regContracts.map((c) => [
       String(c.createdBy || "").replace("careers-registration:", ""),
-      { status: c.status, token: c.token },
+      {
+        status: c.status,
+        token: c.token,
+        signedAt: c.signedAt,
+        pdfUrl: c.status === "SIGNED" ? `/api/sign/${c.token}/pdf` : `/sign/${c.token}`,
+      },
     ])
   );
 
-  // Include every talent that has a Portal Account OR an active client assignment
+  const applicationById = new Map(applications.map((a) => [a.id, a]));
+  const applicationByConvertedTalentId = new Map(
+    applications
+      .filter((a) => Boolean(a.convertedProfileId))
+      .map((a) => [String(a.convertedProfileId), a])
+  );
+  const applicationByEmail = new Map(
+    applications.map((a) => [a.applicantEmail.toLowerCase(), a])
+  );
+
+  // Include every talent that has a Portal Account, an active client assignment, or is a REAL engineer profile
   const assignedTalentIds = new Set(requests.map((r) => r.talentId));
   const engineers = talents
-    .filter((t) => accountByTalentId.has(t.id) || assignedTalentIds.has(t.id))
+    .filter(
+      (t) =>
+        accountByTalentId.has(t.id) ||
+        assignedTalentIds.has(t.id) ||
+        t.visibilityFlag === "REAL"
+    )
     .map((t) => {
       const acc = accountByTalentId.get(t.id) ?? null;
       const empTasks = taskRows.filter((row) => row.talentId === t.id);
@@ -65,28 +123,88 @@ export async function GET() {
         .map((r) => ({
           pipelineRequestId: r.id,
           stage: r.stage,
+          requestNotes: r.requestNotes,
+          approvedAt: r.approvedAt,
+          hasReleasedCustomCv: Boolean(r.releasedDossierJson),
           clientName: r.client.name,
           clientEmail: r.client.email,
           clientCompany: r.client.companyName,
           clientWebsite: r.client.companyWebsite,
           clientCountry: r.client.companyCountry,
           interviewsCount: r.interviews.length,
+          interviews: r.interviews,
           meetingsCount: r.meetings.length,
+          meetings: r.meetings,
         }));
-      const appId = acc?.applicationId || t.internalCandidateId;
+
+      const linkedApp =
+        (acc?.applicationId ? applicationById.get(acc.applicationId) : undefined) ??
+        (t.internalCandidateId ? applicationById.get(t.internalCandidateId) : undefined) ??
+        applicationByConvertedTalentId.get(t.id) ??
+        (acc?.email ? applicationByEmail.get(acc.email.toLowerCase()) : undefined) ??
+        null;
+
+      const appId = linkedApp?.id || acc?.applicationId || t.internalCandidateId;
       const contract = appId ? contractByAppId.get(appId) ?? null : null;
+      const contractFields = parseApplicantContractFields(linkedApp?.screeningNotes ?? null);
+      const skills = safeJsonParse<string[]>(t.skillsJson, []);
+      const projects = safeJsonParse<
+        Array<{ title: string; scope: string; outcome: string; stack?: string[] }>
+      >(t.projectsJson, []);
+      const industries = safeJsonParse<string[]>(t.industriesJson, []);
+      const plans = billingPlans.filter((bp) => bp.talentId === t.id);
+      const uploadedCvUrl = acc?.cvFileUrl || linkedApp?.cvFileUrl || null;
+      const uploadedCvName = acc?.cvOriginalName || linkedApp?.cvOriginalName || null;
 
       return {
         talentId: t.id,
         profileCode: t.profileCode,
-        name: acc?.name || t.displayName || t.profileCode,
-        email: acc?.email || "No portal email",
+        name: linkedApp?.applicantName || acc?.name || t.displayName || t.profileCode,
+        displayName: t.displayName,
+        email: acc?.email || linkedApp?.applicantEmail || "No portal email",
         portalStatus: acc?.status || "UNPROVISIONED",
-        roleTitle: t.roleTitle,
+        accountCreatedAt: acc?.createdAt ?? null,
+        uploadedCvUrl,
+        uploadedCvName,
+        category: t.category,
+        domainSlug: t.domainSlug,
         domainName: t.domainName,
+        roleTitle: t.roleTitle,
+        summary: t.summary,
+        skills,
+        yearsExperience: t.yearsExperience,
+        projects,
+        industries,
+        availability: t.availability,
+        hourlyRateUsd: t.hourlyRateUsd,
+        monthlyRateUsd: t.monthlyRateUsd,
         placementStatus: t.placementStatus,
         visibilityFlag: t.visibilityFlag,
+        profileStatus: t.status,
+        createdAt: t.createdAt,
+        updatedAt: t.updatedAt,
         contractStatus: contract?.status ?? null,
+        employmentContract: contract,
+        application: linkedApp
+          ? {
+              id: linkedApp.id,
+              applicantName: linkedApp.applicantName,
+              applicantEmail: linkedApp.applicantEmail,
+              applicantPhone: linkedApp.applicantPhone,
+              portfolioUrl: linkedApp.portfolioUrl,
+              expectedMonthlyRateUsd: linkedApp.expectedMonthlyRateUsd,
+              summary: linkedApp.summary,
+              yearsExperience: linkedApp.yearsExperience,
+              screeningStatus: linkedApp.screeningStatus,
+              screeningNotes: linkedApp.screeningNotes,
+              nicNumber: contractFields.nicNumber,
+              residentialAddress: contractFields.residentialAddress,
+              cvFileUrl: linkedApp.cvFileUrl,
+              cvOriginalName: linkedApp.cvOriginalName,
+              consentToProfile: linkedApp.consentToProfile,
+              createdAt: linkedApp.createdAt,
+            }
+          : null,
         taskStats: {
           total: empTasks.length,
           done: empTasks.filter((x) => x.status === "DONE").length,
@@ -95,10 +213,11 @@ export async function GET() {
           ).length,
           todo: empTasks.filter((x) => x.status === "TODO").length,
         },
+        tasks: empTasks,
         assignments,
+        billingPlans: plans,
       };
     });
 
   return NextResponse.json({ engineers });
 }
-

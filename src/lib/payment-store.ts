@@ -683,6 +683,15 @@ export async function listClientPaymentTransactions(
   `;
 }
 
+export async function listAllPaymentTransactionsForAdmin(): Promise<PaymentTransactionRow[]> {
+  await ensurePaymentSchema();
+  return prisma.$queryRaw<PaymentTransactionRow[]>`
+    SELECT * FROM "PaymentTransaction"
+    ORDER BY "createdAt" DESC
+    LIMIT 250
+  `;
+}
+
 export async function getPaymentTransactionByOrderRef(
   orderRef: string
 ): Promise<PaymentTransactionRow | null> {

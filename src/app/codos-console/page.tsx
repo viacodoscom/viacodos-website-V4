@@ -112,7 +112,7 @@ export default async function CodosConsolePage({
                   Need dedicated DevOps, API engineers, or custom AI workflows to extend Codos Console?
                 </p>
                 <Link
-                  href="/staff-augmentation/request"
+                  href="/talent"
                   className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0A192F] hover:text-[#1D4ED8]"
                 >
                   Request Dedicated Engineers →

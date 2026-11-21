@@ -7,9 +7,21 @@ import {
   UserCheck,
   Sparkles,
   Download,
+  ExternalLink,
+  FileText,
   Plus,
   Users,
 } from "lucide-react";
+
+function safeParseArray<T>(raw: string | null | undefined, fallback: T[]): T[] {
+  if (!raw) return fallback;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 export function AdminTalentPipelinePanel({
   clients,
@@ -35,6 +47,27 @@ export function AdminTalentPipelinePanel({
   const [planDrafts, setPlanDrafts] = useState<Record<string, any>>({});
   const [unitDrafts, setUnitDrafts] = useState<Record<string, any>>({});
   const [reportMonth, setReportMonth] = useState(() => new Date().toISOString().slice(0, 7));
+
+  // Approve & Create Custom CV modal state
+  const [cvModalReq, setCvModalReq] = useState<any | null>(null);
+  const [cvHeadline, setCvHeadline] = useState("");
+  const [cvYearsExp, setCvYearsExp] = useState("5");
+  const [cvAvailability, setCvAvailability] = useState("IMMEDIATE");
+  const [cvTimezone, setCvTimezone] = useState("4–8 hours overlap with US / UK / EU / AU");
+  const [cvSummary, setCvSummary] = useState("");
+  const [cvSkillsText, setCvSkillsText] = useState("");
+  const [cvIndustriesText, setCvIndustriesText] = useState("");
+  const [cvProjects, setCvProjects] = useState<
+    Array<{ title: string; scope: string; outcome: string }>
+  >([]);
+  const [cvEduText, setCvEduText] = useState("");
+  const [cvCustomHighlights, setCvCustomHighlights] = useState("");
+  const [cvScoreTech, setCvScoreTech] = useState("95/100");
+  const [cvScoreDesign, setCvScoreDesign] = useState("93/100");
+  const [cvScoreComm, setCvScoreComm] = useState("96/100");
+  const [cvNotes, setCvNotes] = useState("");
+  const [cvPdfFile, setCvPdfFile] = useState<File | null>(null);
+  const [cvSubmitting, setCvSubmitting] = useState(false);
 
   const getPlanDraft = (p: any) =>
     planDrafts[p.id] ?? {
@@ -128,18 +161,156 @@ export function AdminTalentPipelinePanel({
     }
   };
 
-  const approveRequest = async (requestId: string) => {
-    const res = await fetch("/api/admin/pipeline", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "APPROVE_PROFILE_REQUEST",
-        requestId,
-      }),
-    });
-    if (res.ok) {
-      notify("Approved full profile dossier release & enabled AI interview scheduling.");
-      onReload();
+  const openCustomCvModal = (r: any) => {
+    const released = r.releasedDossier || null;
+    const talentSkills = safeParseArray<string>(r.talent?.skillsJson, []);
+    const talentProjects = safeParseArray<{ title: string; scope: string; outcome: string }>(
+      r.talent?.projectsJson,
+      []
+    );
+    const talentIndustries = safeParseArray<string>(r.talent?.industriesJson, []);
+    const submittedSkills: string[] = Array.isArray(r.submittedCv?.skills)
+      ? r.submittedCv.skills
+      : [];
+
+    setCvModalReq(r);
+    setCvHeadline(released?.headline || r.talent?.roleTitle || "");
+    setCvYearsExp(
+      String(
+        released?.yearsExperience ??
+          r.submittedCv?.yearsExperience ??
+          r.talent?.yearsExperience ??
+          5
+      )
+    );
+    setCvAvailability(released?.availability || r.talent?.availability || "IMMEDIATE");
+    setCvTimezone(
+      released?.timezoneOverlap || "4–8 hours overlap with US / UK / EU / AU"
+    );
+    setCvSummary(
+      released?.executiveSummary ||
+        r.talent?.summary ||
+        r.submittedCv?.summary ||
+        ""
+    );
+    const combinedSkills =
+      released?.architectureStrengths && released.architectureStrengths.length > 0
+        ? released.architectureStrengths
+        : talentSkills.length > 0
+          ? talentSkills
+          : submittedSkills;
+    setCvSkillsText(combinedSkills.join(", "));
+    setCvIndustriesText(
+      (released?.industries && released.industries.length > 0
+        ? released.industries
+        : talentIndustries
+      ).join(", ")
+    );
+    setCvProjects(
+      released?.projects && released.projects.length > 0
+        ? released.projects.map((p: any) => ({
+            title: String(p.title || ""),
+            scope: String(p.scope || ""),
+            outcome: String(p.outcome || ""),
+          }))
+        : talentProjects.length > 0
+          ? talentProjects
+          : [
+              {
+                title: `${r.talent?.domainName || "Enterprise"} Production Architecture`,
+                scope: `End-to-end delivery across ${r.talent?.yearsExperience || 5}+ years of commercial software engagements.`,
+                outcome: "Delivered production-grade system with automated QA & CI/CD.",
+              },
+            ]
+    );
+    setCvEduText(released?.educationAndCertifications || "");
+    setCvCustomHighlights(released?.customHighlights || "");
+    setCvScoreTech(released?.vettingScores?.technicalScreening || "95/100");
+    setCvScoreDesign(released?.vettingScores?.systemDesign || "93/100");
+    setCvScoreComm(released?.vettingScores?.communication || "96/100");
+    setCvNotes(
+      r.adminApprovalNotes ||
+        "Approved for full anonymized Custom CV release and AI interview scheduling."
+    );
+    setCvPdfFile(null);
+  };
+
+  const handleReleaseCustomCv = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cvModalReq) return;
+    setCvSubmitting(true);
+    try {
+      const action =
+        cvModalReq.stage === "REQUESTED"
+          ? "APPROVE_PROFILE_REQUEST"
+          : "UPDATE_RELEASED_CUSTOM_CV";
+
+      const payload = {
+        action,
+        requestId: cvModalReq.id,
+        notes: cvNotes.trim(),
+        customCv: {
+          headline: cvHeadline.trim(),
+          executiveSummary: cvSummary.trim(),
+          yearsExperience: Number(cvYearsExp) || 5,
+          availability: cvAvailability.trim() || "IMMEDIATE",
+          timezoneOverlap: cvTimezone.trim(),
+          architectureStrengths: cvSkillsText
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean),
+          industries: cvIndustriesText
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean),
+          projects: cvProjects
+            .filter((p) => p.title.trim() || p.scope.trim())
+            .map((p) => ({
+              title: p.title.trim(),
+              scope: p.scope.trim(),
+              outcome: p.outcome.trim(),
+            })),
+          educationAndCertifications: cvEduText.trim(),
+          customHighlights: cvCustomHighlights.trim(),
+          vettingScores: {
+            technicalScreening: cvScoreTech.trim() || "95/100",
+            systemDesign: cvScoreDesign.trim() || "93/100",
+            communication: cvScoreComm.trim() || "96/100",
+          },
+          adminNotes: cvNotes.trim(),
+        },
+      };
+
+      let res: Response;
+      if (cvPdfFile) {
+        const fd = new FormData();
+        fd.append("action", action);
+        fd.append("requestId", cvModalReq.id);
+        fd.append("payload", JSON.stringify(payload));
+        fd.append("customCvFile", cvPdfFile);
+        res = await fetch("/api/admin/pipeline", { method: "POST", body: fd });
+      } else {
+        res = await fetch("/api/admin/pipeline", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+      }
+
+      const data = await res.json();
+      if (res.ok) {
+        setCvModalReq(null);
+        notify(
+          action === "APPROVE_PROFILE_REQUEST"
+            ? "Approved profile & released Custom CV to Client Portal!"
+            : "Updated released Custom CV for Client Portal!"
+        );
+        onReload();
+      } else {
+        notify(data.error || "Failed to release custom CV.");
+      }
+    } finally {
+      setCvSubmitting(false);
     }
   };
 
@@ -152,6 +323,20 @@ export function AdminTalentPipelinePanel({
     if (res.ok) {
       notify("Engineer marked PLACED.");
       onReload();
+    }
+  };
+
+  const releaseEngineer = async (talentId: string, profileCode: string) => {
+    const res = await fetch("/api/admin/pipeline", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "RELEASE_ENGINEER", talentId }),
+    });
+    if (res.ok) {
+      notify(`Released ${profileCode} back to Available on Talent Bench.`);
+      onReload();
+    } else {
+      notify("Failed to release engineer.");
     }
   };
 
@@ -276,16 +461,36 @@ export function AdminTalentPipelinePanel({
                   )}
                 </div>
               </div>
-              <div className="flex items-center gap-2">
-                {r.stage === "REQUESTED" && (
+              <div className="flex flex-wrap items-center gap-2">
+                {r.stage === "REQUESTED" ? (
                   <button
                     type="button"
-                    onClick={() => approveRequest(r.id)}
-                    className="inline-flex items-center gap-1 rounded-full bg-[#0A192F] px-4 py-1.5 font-bold text-white"
+                    onClick={() => openCustomCvModal(r)}
+                    className="inline-flex items-center gap-1 rounded-full bg-[#0A192F] px-4 py-1.5 font-bold text-white hover:bg-[#1D4ED8] transition"
                   >
-                    <UserCheck className="h-3.5 w-3.5" /> Approve Profile Release
+                    <UserCheck className="h-3.5 w-3.5" /> Approve Profile Release &amp; Create CV
                   </button>
-                )}
+                ) : r.stage !== "REJECTED" ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => openCustomCvModal(r)}
+                      className="inline-flex items-center gap-1 rounded-full border border-[#1D4ED8] bg-white px-3 py-1.5 font-bold text-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white transition"
+                    >
+                      <FileText className="h-3.5 w-3.5" /> Edit / Release Custom CV
+                    </button>
+                    {r.releasedDossierJson && (
+                      <a
+                        href={`/api/portal/requests/${r.id}/cv`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:border-[#0A192F]"
+                      >
+                        <ExternalLink className="h-3 w-3" /> View Client CV
+                      </a>
+                    )}
+                  </>
+                ) : null}
                 {r.stage !== "HIRED" && r.stage !== "REQUESTED" && (
                   <button
                     type="button"
@@ -293,6 +498,15 @@ export function AdminTalentPipelinePanel({
                     className="rounded-full border border-emerald-700 px-3.5 py-1.5 font-bold text-emerald-800 hover:bg-emerald-50"
                   >
                     Mark Placed
+                  </button>
+                )}
+                {r.talent.placementStatus === "PLACED" && (
+                  <button
+                    type="button"
+                    onClick={() => void releaseEngineer(r.talentId, r.talent.profileCode)}
+                    className="rounded-full border border-amber-600 bg-amber-50 px-3.5 py-1.5 font-bold text-amber-800 hover:bg-amber-100"
+                  >
+                    Release Engineer
                   </button>
                 )}
                 <a
@@ -767,6 +981,371 @@ export function AdminTalentPipelinePanel({
           </div>
         )}
       </div>
+
+      {/* Modal: Approve Profile Release & Create / Edit Custom CV */}
+      {cvModalReq && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 overflow-y-auto">
+          <form
+            onSubmit={handleReleaseCustomCv}
+            className="w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl space-y-4 text-xs"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-3">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]">
+                  Anonymized Client Release &amp; Custom CV Builder
+                </div>
+                <h3 className="font-heading text-lg font-extrabold text-[#0A0F1A] mt-0.5">
+                  {cvModalReq.talent?.profileCode} — Custom CV for{" "}
+                  {cvModalReq.client?.companyName}
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Craft or upload an anonymized Custom CV according to the engineer&apos;s submitted CV. The client will immediately see &amp; download this Custom CV upon release.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCvModalReq(null)}
+                className="rounded-full border border-slate-300 px-3 py-1 font-semibold text-slate-600 hover:bg-slate-100"
+              >
+                Close
+              </button>
+            </div>
+
+            {/* Internal Reference: Submitted Engineer CV */}
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold text-[#0A192F] text-xs">
+                  Admin-Only Reference: Submitted Engineer CV &amp; Application
+                </div>
+                {cvModalReq.submittedCv?.cvFileUrl ? (
+                  <a
+                    href={cvModalReq.submittedCv.cvFileUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#0A192F] px-3.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#1D4ED8]"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download Submitted CV (
+                    {cvModalReq.submittedCv.cvOriginalName || "CV File"})
+                  </a>
+                ) : (
+                  <span className="text-[11px] text-amber-800 font-semibold">
+                    No raw CV file attached on application
+                  </span>
+                )}
+              </div>
+              {cvModalReq.submittedCv ? (
+                <div className="text-[11px] text-slate-700 space-y-1">
+                  <div>
+                    <strong>Applicant:</strong> {cvModalReq.submittedCv.applicantName} (
+                    {cvModalReq.submittedCv.applicantEmail}) · Exp:{" "}
+                    {cvModalReq.submittedCv.yearsExperience} yrs
+                    {cvModalReq.submittedCv.portfolioUrl && (
+                      <>
+                        {" "}
+                        ·{" "}
+                        <a
+                          href={cvModalReq.submittedCv.portfolioUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[#1D4ED8] underline"
+                        >
+                          Portfolio Link
+                        </a>
+                      </>
+                    )}
+                  </div>
+                  {cvModalReq.submittedCv.summary && (
+                    <div className="text-slate-600">
+                      <strong>Submitted Summary:</strong> {cvModalReq.submittedCv.summary}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="text-[11px] text-slate-600">
+                  Pre-populated from bench profile <strong>{cvModalReq.talent?.profileCode}</strong>. Customize any section below before releasing to the client.
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Custom CV Role / Headline (Anonymized) *
+                </label>
+                <input
+                  required
+                  type="text"
+                  value={cvHeadline}
+                  onChange={(e) => setCvHeadline(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Years Experience
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={cvYearsExp}
+                  onChange={(e) => setCvYearsExp(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Timezone Overlap
+                </label>
+                <input
+                  type="text"
+                  value={cvTimezone}
+                  onChange={(e) => setCvTimezone(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Availability Status
+                </label>
+                <input
+                  type="text"
+                  value={cvAvailability}
+                  onChange={(e) => setCvAvailability(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">
+                Executive Profile Summary (Shown in Client Portal &amp; Custom CV PDF) *
+              </label>
+              <textarea
+                required
+                rows={3}
+                value={cvSummary}
+                onChange={(e) => setCvSummary(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Core Technical Stack (comma-separated)
+                </label>
+                <input
+                  type="text"
+                  value={cvSkillsText}
+                  onChange={(e) => setCvSkillsText(e.target.value)}
+                  placeholder="TypeScript, Next.js, AWS, Kubernetes, PostgreSQL"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Industry Experience (comma-separated)
+                </label>
+                <input
+                  type="text"
+                  value={cvIndustriesText}
+                  onChange={(e) => setCvIndustriesText(e.target.value)}
+                  placeholder="FinTech, Aerospace Logistics, SaaS"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+
+            {/* Key Projects */}
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5">
+              <div className="flex items-center justify-between">
+                <label className="font-bold text-[#0A192F]">
+                  Key Delivery Projects / Experience
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCvProjects([...cvProjects, { title: "", scope: "", outcome: "" }])
+                  }
+                  className="inline-flex items-center gap-1 rounded-full bg-white border border-slate-300 px-2.5 py-1 text-[11px] font-semibold hover:border-[#0A192F]"
+                >
+                  <Plus className="h-3 w-3" /> Add Project
+                </button>
+              </div>
+              {cvProjects.map((proj, idx) => (
+                <div
+                  key={idx}
+                  className="rounded-lg bg-white border border-slate-200 p-2.5 space-y-2"
+                >
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      placeholder="Project / Engagement Title"
+                      value={proj.title}
+                      onChange={(e) => {
+                        const next = [...cvProjects];
+                        next[idx] = { ...next[idx], title: e.target.value };
+                        setCvProjects(next);
+                      }}
+                      className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setCvProjects(cvProjects.filter((_, i) => i !== idx))}
+                      className="text-red-600 font-semibold px-2"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    placeholder="Architecture / Scope"
+                    value={proj.scope}
+                    onChange={(e) => {
+                      const next = [...cvProjects];
+                      next[idx] = { ...next[idx], scope: e.target.value };
+                      setCvProjects(next);
+                    }}
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Measured Outcome"
+                    value={proj.outcome}
+                    onChange={(e) => {
+                      const next = [...cvProjects];
+                      next[idx] = { ...next[idx], outcome: e.target.value };
+                      setCvProjects(next);
+                    }}
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+                  />
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Education &amp; Certifications
+                </label>
+                <textarea
+                  rows={2}
+                  value={cvEduText}
+                  onChange={(e) => setCvEduText(e.target.value)}
+                  placeholder="B.Sc. Computer Science, AWS Certified Solutions Architect..."
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Tailored Custom CV Notes / Highlights
+                </label>
+                <textarea
+                  rows={2}
+                  value={cvCustomHighlights}
+                  onChange={(e) => setCvCustomHighlights(e.target.value)}
+                  placeholder="Specific client-relevant domain highlights adapted from submitted CV..."
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Technical Screening Score
+                </label>
+                <input
+                  type="text"
+                  value={cvScoreTech}
+                  onChange={(e) => setCvScoreTech(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  System Design Score
+                </label>
+                <input
+                  type="text"
+                  value={cvScoreDesign}
+                  onChange={(e) => setCvScoreDesign(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Communication Score
+                </label>
+                <input
+                  type="text"
+                  value={cvScoreComm}
+                  onChange={(e) => setCvScoreComm(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Optional: Upload Polished Custom CV PDF (or leave blank to auto-generate branded PDF)
+                </label>
+                <input
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  onChange={(e) => setCvPdfFile(e.target.files?.[0] || null)}
+                  className="w-full rounded-xl border border-slate-300 bg-[#F8FAFC] px-3 py-1.5 text-xs"
+                />
+                {cvModalReq.releasedDossier?.uploadedCustomCvName && !cvPdfFile && (
+                  <p className="text-[10px] text-emerald-700 mt-1">
+                    Current uploaded custom PDF:{" "}
+                    <strong>{cvModalReq.releasedDossier.uploadedCustomCvName}</strong>
+                  </p>
+                )}
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Admin Approval Note to Client
+                </label>
+                <input
+                  type="text"
+                  value={cvNotes}
+                  onChange={(e) => setCvNotes(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2.5 pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setCvModalReq(null)}
+                className="rounded-full border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={cvSubmitting}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-6 py-2 text-xs font-bold text-white hover:bg-[#0A192F] disabled:opacity-50 transition"
+              >
+                <UserCheck className="h-3.5 w-3.5" />
+                {cvSubmitting
+                  ? "Releasing..."
+                  : cvModalReq.stage === "REQUESTED"
+                    ? "Approve & Release Custom CV →"
+                    : "Save & Release Updated Custom CV →"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }
