@@ -44,7 +44,7 @@ export interface ClientEngineerMessageRow {
 }
 
 const globalForEng = globalThis as unknown as {
-  __vcEngineerSchemaReady?: Promise<void>;
+  __vcEngineerSchemaV2Ready?: Promise<void>;
 };
 
 async function initEngineerTablesAndSeed(): Promise<void> {
@@ -229,13 +229,13 @@ async function initEngineerTablesAndSeed(): Promise<void> {
 }
 
 export async function ensureEngineerStore(): Promise<void> {
-  if (!globalForEng.__vcEngineerSchemaReady) {
-    globalForEng.__vcEngineerSchemaReady = initEngineerTablesAndSeed().catch((err) => {
-      globalForEng.__vcEngineerSchemaReady = undefined;
+  if (!globalForEng.__vcEngineerSchemaV2Ready) {
+    globalForEng.__vcEngineerSchemaV2Ready = initEngineerTablesAndSeed().catch((err) => {
+      globalForEng.__vcEngineerSchemaV2Ready = undefined;
       throw err;
     });
   }
-  await globalForEng.__vcEngineerSchemaReady;
+  await globalForEng.__vcEngineerSchemaV2Ready;
 }
 
 export async function findEngineerAccountByIdentifier(identifier: string): Promise<EngineerAccountRow | null> {

@@ -90,7 +90,7 @@ export async function GET() {
     createdBy: ec.createdBy,
     createdAt: ec.createdAt,
     signedAt: ec.signedAt,
-    pdfUrl: ec.status === "SIGNED" ? `/api/sign/${ec.token}/pdf` : null,
+    pdfUrl: ec.status === "SIGNED" ? `/api/sign/${ec.token}/pdf?portal=engineer&download=1` : null,
   }));
 
   return NextResponse.json({

@@ -1,8 +1,12 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { cookies } from "next/headers";
 import { SignJWT, jwtVerify } from "jose";
 
 const globalForAuth = globalThis as unknown as { __vcEphemeralAuthSecret?: string };
+const RUNTIME_AUTH_SECRET_FILE = path.join(os.tmpdir(), "viacodos-runtime-auth.secret");
 
 function getAuthSecretKey(): Uint8Array {
   const configured = process.env.AUTH_SECRET;
@@ -10,7 +14,25 @@ function getAuthSecretKey(): Uint8Array {
     return new TextEncoder().encode(configured);
   }
   if (!globalForAuth.__vcEphemeralAuthSecret) {
-    globalForAuth.__vcEphemeralAuthSecret = crypto.randomBytes(32).toString("hex");
+    try {
+      if (fs.existsSync(RUNTIME_AUTH_SECRET_FILE)) {
+        const stored = fs.readFileSync(RUNTIME_AUTH_SECRET_FILE, "utf8").trim();
+        if (stored.length >= 32) {
+          globalForAuth.__vcEphemeralAuthSecret = stored;
+        }
+      }
+    } catch {
+      // Fall through to generate a runtime secret
+    }
+  }
+  if (!globalForAuth.__vcEphemeralAuthSecret) {
+    const generated = crypto.randomBytes(32).toString("hex");
+    globalForAuth.__vcEphemeralAuthSecret = generated;
+    try {
+      fs.writeFileSync(RUNTIME_AUTH_SECRET_FILE, generated, { encoding: "utf8", mode: 0o600 });
+    } catch {
+      // Ignore read-only tmpfs environments
+    }
   }
   return new TextEncoder().encode(globalForAuth.__vcEphemeralAuthSecret);
 }

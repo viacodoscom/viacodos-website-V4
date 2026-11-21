@@ -7,8 +7,9 @@ import {
   listMeetingChatMessages,
   markManagementPortalRoomCompleted,
   pushMeetingAudioChunk,
-  readMeetingHubSnapshot,
+  readMeetingHubSnapshotWithDb,
   relayMeetingWrappedKey,
+  syncMeetingParticipantDb,
   touchMeetingParticipant,
 } from "@/lib/management-store";
 import { getInterviewMetaByMeetingCode } from "@/lib/google-drive";
@@ -18,7 +19,14 @@ export async function GET(
   { params }: { params: Promise<{ code: string }> }
 ) {
   const { code } = await params;
-  const authResult = await authorizeMeetingRoomParticipant(code);
+  const { searchParams } = new URL(req.url);
+  const portalContext = searchParams.get("context");
+  const authResult = await authorizeMeetingRoomParticipant(
+    code,
+    portalContext === "management"
+      ? { requireRole: "manager" }
+      : { preferParticipantOverAdmin: true }
+  );
   if (authResult.status === "UNAUTHENTICATED") {
     return NextResponse.json({ error: "Sign in required." }, { status: 401 });
   }
@@ -49,11 +57,14 @@ export async function GET(
     }
   }
 
-  const { searchParams } = new URL(req.url);
   const sinceAudio = Number(searchParams.get("sinceAudio") || "0") || 0;
 
-  touchMeetingParticipant(code, auth.sessionKey, auth.role, auth.name);
-  const snapshot = readMeetingHubSnapshot(code, auth.sessionKey, sinceAudio);
+  const roomAfterTouch = touchMeetingParticipant(code, auth.sessionKey, auth.role, auth.name);
+  const participantMedia = roomAfterTouch.participants[auth.sessionKey];
+  if (participantMedia) {
+    await syncMeetingParticipantDb(code, auth.sessionKey, participantMedia);
+  }
+  const snapshot = await readMeetingHubSnapshotWithDb(code, auth.sessionKey, sinceAudio);
   const chatMessages = await listMeetingChatMessages(code);
 
   return NextResponse.json({
@@ -82,7 +93,14 @@ export async function POST(
   { params }: { params: Promise<{ code: string }> }
 ) {
   const { code } = await params;
-  const authResult = await authorizeMeetingRoomParticipant(code);
+  const { searchParams } = new URL(req.url);
+  const portalContext = searchParams.get("context");
+  const authResult = await authorizeMeetingRoomParticipant(
+    code,
+    portalContext === "management"
+      ? { requireRole: "manager" }
+      : { preferParticipantOverAdmin: true }
+  );
   if (authResult.status === "UNAUTHENTICATED") {
     return NextResponse.json({ error: "Sign in required." }, { status: 401 });
   }
@@ -110,13 +128,16 @@ export async function POST(
     }
 
     if (action === "E2EE_KEY_EXCHANGE") {
-      touchMeetingParticipant(code, auth.sessionKey, auth.role, auth.name, {
+      const updatedRoom = touchMeetingParticipant(code, auth.sessionKey, auth.role, auth.name, {
         e2eePublicKey:
           body.e2eePublicKey && typeof body.e2eePublicKey === "object"
             ? (body.e2eePublicKey as Record<string, unknown>)
             : undefined,
         e2eeKeyId: typeof body.e2eeKeyId === "string" ? body.e2eeKeyId : undefined,
       });
+      if (updatedRoom.participants[auth.sessionKey]) {
+        await syncMeetingParticipantDb(code, auth.sessionKey, updatedRoom.participants[auth.sessionKey]);
+      }
 
       if (
         Array.isArray(body.wrappedKeys) &&
@@ -145,7 +166,7 @@ export async function POST(
     }
 
     if (action === "SYNC_MEDIA") {
-      touchMeetingParticipant(code, auth.sessionKey, auth.role, auth.name, {
+      const updatedRoom = touchMeetingParticipant(code, auth.sessionKey, auth.role, auth.name, {
         isVideoActive:
           typeof body.isVideoActive === "boolean" ? body.isVideoActive : undefined,
         isScreenSharing:
@@ -158,6 +179,9 @@ export async function POST(
             : undefined,
         e2eeKeyId: typeof body.e2eeKeyId === "string" ? body.e2eeKeyId : undefined,
       });
+      if (updatedRoom.participants[auth.sessionKey]) {
+        await syncMeetingParticipantDb(code, auth.sessionKey, updatedRoom.participants[auth.sessionKey]);
+      }
       return NextResponse.json({ ok: true });
     }
 
@@ -183,6 +207,15 @@ export async function POST(
     }
 
     if (action === "COMPLETE_MEETING") {
+      if (auth.meta.isThreeWay && auth.role !== "manager") {
+        return NextResponse.json(
+          {
+            error:
+              "Only Via Codos Management can click Complete Session for the 3-way meeting before you can proceed to Step 5.",
+          },
+          { status: 403 }
+        );
+      }
       if (auth.role === "engineer") {
         return NextResponse.json(
           { error: "Only Clients or Via Codos Managers can finalize the meeting session." },

@@ -23,6 +23,46 @@ function checkAdminEdgeRate(ip: string): boolean {
   return entry.count <= 120;
 }
 
+function normalizeHost(raw: string | null | undefined): string {
+  return String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/:(80|443)$/, "");
+}
+
+function getAllowedAdminRequestHosts(req: NextRequest): Set<string> {
+  const hosts = new Set<string>();
+  const addHost = (candidate: string | null | undefined) => {
+    const clean = normalizeHost(candidate);
+    if (!clean) return;
+    hosts.add(clean);
+    const loopbackMatch = clean.match(/^(localhost|127\.0\.0\.1|\[::1\]):(\d+)$/);
+    if (loopbackMatch) {
+      const port = loopbackMatch[2];
+      hosts.add(`localhost:${port}`);
+      hosts.add(`127.0.0.1:${port}`);
+      hosts.add(`[::1]:${port}`);
+    }
+  };
+
+  const xfHost = req.headers.get("x-forwarded-host");
+  if (xfHost) {
+    for (const part of xfHost.split(",")) addHost(part);
+  }
+  addHost(req.headers.get("host"));
+  addHost(req.nextUrl.host);
+
+  const publicSiteUrl = process.env.NEXT_PUBLIC_SITE_URL;
+  if (publicSiteUrl) {
+    try {
+      addHost(new URL(publicSiteUrl).host);
+    } catch {
+      // Ignore invalid env URL
+    }
+  }
+  return hosts;
+}
+
 export function middleware(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
   const fullTarget = `${pathname}${search}`;
@@ -47,12 +87,20 @@ export function middleware(req: NextRequest) {
     }
 
     if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
+      const secFetchSite = req.headers.get("sec-fetch-site")?.toLowerCase();
+      if (secFetchSite === "cross-site") {
+        return NextResponse.json(
+          { error: "Cross-origin admin state mutation blocked." },
+          { status: 403 }
+        );
+      }
+
       const origin = req.headers.get("origin");
-      const host = req.headers.get("x-forwarded-host") || req.headers.get("host");
-      if (origin && host) {
+      const allowedHosts = getAllowedAdminRequestHosts(req);
+      if (origin && allowedHosts.size > 0 && secFetchSite !== "same-origin") {
         try {
-          const originHost = new URL(origin).host;
-          if (originHost !== host) {
+          const originHost = normalizeHost(new URL(origin).host);
+          if (!allowedHosts.has(originHost)) {
             return NextResponse.json(
               { error: "Cross-origin admin state mutation blocked." },
               { status: 403 }

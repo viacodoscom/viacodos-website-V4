@@ -14,10 +14,16 @@ export default async function OnlineMeetingRoomPage({
   params: Promise<{ code: string }>;
 }) {
   const { code } = await params;
-  const authResult = await authorizeMeetingRoomParticipant(code);
+  const authResult = await authorizeMeetingRoomParticipant(code, {
+    preferParticipantOverAdmin: true,
+  });
 
   if (authResult.status === "UNAUTHENTICATED") {
     redirect("/portal/login");
+  }
+
+  if (authResult.status === "AUTHORIZED" && authResult.participant.role === "manager") {
+    redirect(`/admin/meeting/${code}`);
   }
 
   if (authResult.status === "NOT_FOUND" || authResult.status === "FORBIDDEN") {

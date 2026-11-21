@@ -2,12 +2,10 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Shield } from "lucide-react";
 import { ViaCodosLogo } from "@/components/ViaCodosLogo";
 
 export function AdminLoginForm() {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [totpCode, setTotpCode] = useState("");
@@ -38,8 +36,7 @@ export function AdminLoginForm() {
       } else if (!res.ok) {
         setError(data.error || "Invalid credentials");
       } else {
-        router.push("/admin");
-        router.refresh();
+        window.location.assign("/admin");
       }
     } catch {
       setError("Network error");

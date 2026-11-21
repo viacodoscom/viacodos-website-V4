@@ -78,13 +78,16 @@ export async function POST(req: NextRequest) {
       ipAddress: ip,
     });
 
+    const forwardedProto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+    const isHttps = forwardedProto === "https" || req.nextUrl.protocol === "https:";
+
     const res = NextResponse.json({
       user: { id: user.id, email: user.email, name: user.name, role: user.role },
     });
     res.cookies.set(ADMIN_COOKIE, token, {
       httpOnly: true,
       sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
+      secure: isHttps,
       path: "/",
       maxAge: 60 * 60 * 12,
     });

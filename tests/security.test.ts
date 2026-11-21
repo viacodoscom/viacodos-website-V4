@@ -61,6 +61,7 @@ import {
   extractGoogleDriveFolderId,
 } from "../src/lib/google-drive";
 import { findCountryByCode, findCountryByName, WORLD_COUNTRIES } from "../src/lib/countries";
+import { canDownloadAgreementForActor } from "../src/lib/legal-templates";
 
 test("Authentication: scrypt password hashing uses random salt and rejects bad passwords", () => {
   const pw = `Test-${crypto.randomBytes(12).toString("hex")}!`;
@@ -522,5 +523,61 @@ test("Google Drive Interview Archive: extracts folder IDs and formats Staff ID +
   assert.equal(findCountryByCode("LK")?.dialCode, "+94");
   assert.equal(findCountryByName("United States")?.dialCode, "+1");
   assert.equal(findCountryByCode("GB")?.dialCode, "+44");
+});
+
+test("Agreement PDF Authorization: admin accesses all; client & engineer isolated to own relevant agreements", () => {
+  const clientAgreement = {
+    createdBy: "client@acme.com",
+    clientEmail: "client@acme.com",
+    pipelineClientId: "client_1",
+  };
+  const engineerAgreement = {
+    createdBy: "engineer-engagement:pipe_1:tal_1",
+    clientEmail: "eng1@viacodos.com",
+    pipelineClientId: null,
+  };
+  const regAgreement = {
+    createdBy: "careers-registration:app_1",
+    clientEmail: "eng1@viacodos.com",
+    pipelineClientId: null,
+  };
+
+  // Admin downloads ALL agreements (when active)
+  assert.equal(canDownloadAgreementForActor(clientAgreement, { kind: "admin", isActive: true }), true);
+  assert.equal(canDownloadAgreementForActor(engineerAgreement, { kind: "admin", isActive: true }), true);
+  assert.equal(canDownloadAgreementForActor(regAgreement, { kind: "admin", isActive: true }), true);
+  assert.equal(canDownloadAgreementForActor(clientAgreement, { kind: "admin", isActive: false }), false);
+
+  // Client downloads ONLY their own client agreements (blocked from other clients and engineer agreements)
+  assert.equal(
+    canDownloadAgreementForActor(clientAgreement, { kind: "client", clientId: "client_1", email: "client@acme.com" }),
+    true
+  );
+  assert.equal(
+    canDownloadAgreementForActor(clientAgreement, { kind: "client", clientId: "client_2", email: "other@corp.com" }),
+    false
+  );
+  assert.equal(
+    canDownloadAgreementForActor(engineerAgreement, { kind: "client", clientId: "client_1", email: "client@acme.com" }),
+    false
+  );
+
+  // Engineer downloads ONLY their own engineer contracts (blocked from client agreements and other engineers)
+  assert.equal(
+    canDownloadAgreementForActor(engineerAgreement, { kind: "engineer", talentId: "tal_1", email: "eng1@viacodos.com" }),
+    true
+  );
+  assert.equal(
+    canDownloadAgreementForActor(regAgreement, { kind: "engineer", talentId: "tal_1", email: "eng1@viacodos.com", applicationId: "app_1" }),
+    true
+  );
+  assert.equal(
+    canDownloadAgreementForActor(engineerAgreement, { kind: "engineer", talentId: "tal_2", email: "eng2@viacodos.com" }),
+    false
+  );
+  assert.equal(
+    canDownloadAgreementForActor(clientAgreement, { kind: "engineer", talentId: "tal_1", email: "eng1@viacodos.com" }),
+    false
+  );
 });
 

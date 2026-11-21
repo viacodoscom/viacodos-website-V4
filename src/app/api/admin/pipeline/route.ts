@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
@@ -15,6 +16,7 @@ import {
   listAllInvoicesForAdmin,
   listAllPaymentTransactionsForAdmin,
   markBillingReminderSent,
+  pauseActiveBillingPlansForTalent,
   updateBillingPlanByAdmin,
 } from "@/lib/payment-store";
 import {
@@ -78,8 +80,8 @@ export async function GET() {
             internalCandidateId: true,
           },
         },
-        interviews: true,
-        meetings: true,
+        interviews: { orderBy: { createdAt: "desc" } },
+        meetings: { orderBy: { createdAt: "desc" } },
       },
       orderBy: { updatedAt: "desc" },
     }),
@@ -498,8 +500,21 @@ export async function POST(req: NextRequest) {
       }
       const releasedTalent = await prisma.talentProfile.update({
         where: { id: targetTalentId },
-        data: { placementStatus: "AVAILABLE" },
+        data: { placementStatus: "AVAILABLE", status: "PUBLISHED" },
       });
+      await pauseActiveBillingPlansForTalent(targetTalentId);
+      const portalAccount = (await listEngineerPortalAccounts()).find(
+        (a) => a.talentId === targetTalentId
+      );
+      if (portalAccount?.email) {
+        await dispatchEmail({
+          toEmail: portalAccount.email,
+          ccEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
+          subject: `Available on Talent Bench [${releasedTalent.profileCode}] — Via Codos`,
+          bodyText: `Dear ${portalAccount.name},\n\nVia Codos Management has released your profile (${releasedTalent.profileCode}) back to the Available Talent Bench. Clients can now discover and request you for new engagements.\n\nRegards,\nVia Codos Management`,
+          relatedEntity: `TalentProfile:${releasedTalent.id}`,
+        });
+      }
       await recordAuditLog({
         actorId: session.userId,
         actorEmail: session.email,
@@ -508,7 +523,7 @@ export async function POST(req: NextRequest) {
         entityType: "TalentProfile",
         entityId: releasedTalent.id,
         entityLabel: releasedTalent.profileCode,
-        summary: `Released engineer ${releasedTalent.profileCode} back to AVAILABLE on Talent Bench`,
+        summary: `Released engineer ${releasedTalent.profileCode} back to AVAILABLE on Talent Bench so new clients can request them again`,
       });
       return NextResponse.json({ ok: true, talent: releasedTalent });
     }
@@ -612,6 +627,71 @@ export async function POST(req: NextRequest) {
         summary: `Updated task unit price/status (${updated.taskUnitsCount} x $${updated.unitPriceUsd} = $${updated.totalAmountUsd}, ${updated.status}).`,
       });
       return NextResponse.json({ unit: updated });
+    }
+
+    if (action === "COMPLETE_THREE_WAY_MEETING") {
+      const requestId = String(body.requestId || "").trim();
+      const pipe = await prisma.profileRequest.findUnique({
+        where: { id: requestId },
+        include: { client: true, talent: true, meetings: true },
+      });
+      if (!pipe) {
+        return NextResponse.json({ error: "Pipeline request not found." }, { status: 404 });
+      }
+
+      if (pipe.meetings.length > 0) {
+        await prisma.managementMeeting.updateMany({
+          where: { pipelineRequestId: pipe.id, status: { not: "COMPLETED" } },
+          data: { status: "COMPLETED" },
+        });
+      } else {
+        const roomCode = crypto.randomBytes(4).toString("hex");
+        await prisma.managementMeeting.create({
+          data: {
+            pipelineRequestId: pipe.id,
+            scheduledSlot: new Date(),
+            timezone: "UTC",
+            meetingLink: `/meeting/3way-${roomCode}`,
+            attendeesJson: JSON.stringify([
+              `${pipe.client.name} (Client - ${pipe.client.companyName})`,
+              `Via Codos Management (${session.name})`,
+              `Candidate ${pipe.talent.profileCode}`,
+            ]),
+            notes: body.notes
+              ? String(body.notes)
+              : `3-Way Management Session completed by ${session.name}.`,
+            status: "COMPLETED",
+          },
+        });
+      }
+
+      if (["REQUESTED", "APPROVED", "INTERVIEW", "MEETING"].includes(pipe.stage)) {
+        await prisma.profileRequest.update({
+          where: { id: pipe.id },
+          data: { stage: "CONTRACT" },
+        });
+      }
+
+      await dispatchEmail({
+        toEmail: pipe.client.email,
+        ccEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
+        subject: `Step 4 Completed by Management — Proceed to Contracts [${pipe.talent.profileCode}]`,
+        bodyText: `Dear ${pipe.client.name},\n\nVia Codos Management has completed your 3-way session for Candidate ${pipe.talent.profileCode} (${pipe.talent.roleTitle}).\n\nStep 5 (Legal Contracts & E-Sign) is now unlocked in your Client Portal (/portal).\n\nRegards,\nVia Codos Management`,
+        relatedEntity: `ProfileRequest:${pipe.id}`,
+      });
+
+      await recordAuditLog({
+        actorId: session.userId,
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: "COMPLETE_THREE_WAY_MEETING",
+        entityType: "ProfileRequest",
+        entityId: pipe.id,
+        entityLabel: `${pipe.client.companyName} -> ${pipe.talent.profileCode}`,
+        summary: `Management clicked Complete Session for Step 4 (${pipe.talent.profileCode}) — Client can now proceed to Step 5 Contracts.`,
+      });
+
+      return NextResponse.json({ ok: true, stage: "CONTRACT" });
     }
 
     if (action === "DELETE_CLIENT") {

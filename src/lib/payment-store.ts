@@ -266,6 +266,18 @@ export async function ensureMonthlyBillingPlanForPipeline(pipe: {
   return created[0];
 }
 
+export async function pauseActiveBillingPlansForTalent(talentId: string): Promise<void> {
+  await ensurePaymentSchema();
+  const now = new Date().toISOString();
+  await prisma.$executeRaw`
+    UPDATE "MonthlyBillingPlan"
+    SET "status" = 'PAUSED',
+        "updatedAt" = ${now}
+    WHERE "talentId" = ${talentId}
+      AND "status" = 'ACTIVE'
+  `;
+}
+
 export async function ensureCycleInvoiceForPlan(
   plan: MonthlyBillingPlanRow,
   opts?: { forcePdfRegen?: boolean; emailOnCreate?: boolean }

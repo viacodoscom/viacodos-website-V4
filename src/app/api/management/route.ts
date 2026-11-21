@@ -67,8 +67,8 @@ export async function GET() {
             },
           },
         },
-        orderBy: { scheduledSlot: "desc" },
-        take: 50,
+        orderBy: { createdAt: "desc" },
+        take: 100,
       }),
       listManagementPortalRooms(),
       listAllManagerMessages(),
@@ -93,50 +93,56 @@ export async function GET() {
   const engineerByTalentId = new Map(engineers.map((e) => [e.talentId, e]));
 
   const unifiedMeetings = [
-    ...portalRooms.map((r) => {
-      const allowedIds = parseAllowedClientIds(r);
-      const allowedClientNames = allowedIds
-        .map((id) => clientMap.get(id)?.companyName)
-        .filter((x): x is string => Boolean(x));
-      const e = r.talentId ? engineerByTalentId.get(r.talentId) : undefined;
-      const isEng = r.targetRole === "ENGINEER" || Boolean(r.talentId && allowedIds.length === 0);
-      const counterpartyParts: string[] = [];
-      if (allowedClientNames.length > 0) counterpartyParts.push(allowedClientNames.join(", "));
-      if (isEng || e) {
-        counterpartyParts.push(`${e?.profileCode || r.profileCode || "Employer"} (${e?.name || "Engineer"})`);
-      }
-      const roomUrl = r.externalMeetingUrl || `/meeting/${r.roomCode}`;
-      return {
-        id: r.id,
-        source: isEng ? "ENGINEER_MANAGEMENT_SYNC" : "CLIENT_MANAGEMENT_SYNC",
-        targetRole: isEng ? "ENGINEER" : "CLIENT",
-        roomCode: r.roomCode,
-        roomUrl,
-        externalMeetingUrl: r.externalMeetingUrl || null,
-        title: r.title,
-        clientId: allowedIds[0] || null,
-        allowedClientIds: allowedIds,
-        talentId: r.talentId || null,
-        counterpartyLabel: counterpartyParts.join(" + ") || "Client",
-        profileCode: r.profileCode,
-        scheduledSlot: r.scheduledSlot,
-        timezone: r.timezone,
-        status: r.status,
-        createdBy: r.createdBy,
-      };
-    }),
+    ...portalRooms
+      .filter((r) => !String(r.createdBy || "").toLowerCase().startsWith("client:"))
+      .map((r) => {
+        const allowedIds = parseAllowedClientIds(r);
+        const allowedClientNames = allowedIds
+          .map((id) => clientMap.get(id)?.companyName)
+          .filter((x): x is string => Boolean(x));
+        const e = r.talentId ? engineerByTalentId.get(r.talentId) : undefined;
+        const isEng = r.targetRole === "ENGINEER" || Boolean(r.talentId && allowedIds.length === 0);
+        const counterpartyParts: string[] = [];
+        if (allowedClientNames.length > 0) counterpartyParts.push(allowedClientNames.join(", "));
+        if (isEng || e) {
+          counterpartyParts.push(`${e?.profileCode || r.profileCode || "Employer"} (${e?.name || "Engineer"})`);
+        }
+        const roomUrl = r.externalMeetingUrl || `/admin/meeting/${r.roomCode}`;
+        return {
+          id: r.id,
+          source: isEng ? "ENGINEER_MANAGEMENT_SYNC" : "CLIENT_MANAGEMENT_SYNC",
+          targetRole: isEng ? "ENGINEER" : "CLIENT",
+          roomCode: r.roomCode,
+          roomUrl,
+          externalMeetingUrl: r.externalMeetingUrl || null,
+          title: r.title,
+          clientId: allowedIds[0] || null,
+          allowedClientIds: allowedIds,
+          talentId: r.talentId || null,
+          counterpartyLabel: counterpartyParts.join(" + ") || "Client",
+          profileCode: r.profileCode,
+          scheduledSlot: r.scheduledSlot,
+          timezone: r.timezone,
+          status: r.status,
+          createdBy: r.createdBy,
+          createdAt: r.createdAt,
+        };
+      }),
     ...pipelineMeetings.map((m) => {
-      const roomUrl = normalizeMeetingLink(m.meetingLink);
-      const roomCode = roomUrl.startsWith("http")
+      const normalized = normalizeMeetingLink(m.meetingLink);
+      const isExternal = normalized.startsWith("http");
+      const roomCode = isExternal
         ? `ext-${m.id.slice(-8)}`
-        : roomUrl.replace(/^\/meeting\//, "");
+        : normalized.replace(/^\/meeting\//, "");
+      const roomUrl = isExternal ? normalized : `/admin/meeting/${roomCode}`;
       return {
         id: m.id,
         source: "THREE_WAY_PIPELINE",
         targetRole: "THREE_WAY",
+        pipelineRequestId: m.pipelineRequestId,
         roomCode,
         roomUrl,
-        externalMeetingUrl: roomUrl.startsWith("http") ? roomUrl : null,
+        externalMeetingUrl: isExternal ? normalized : null,
         title: `3-Way Management Call — ${m.pipelineRequest.talent.profileCode}`,
         clientId: m.pipelineRequest.clientId,
         talentId: m.pipelineRequest.talentId,
@@ -145,9 +151,14 @@ export async function GET() {
         scheduledSlot: m.scheduledSlot.toISOString(),
         timezone: m.timezone,
         status: m.status,
+        createdAt: m.createdAt.toISOString(),
       };
     }),
-  ];
+  ].sort(
+    (a, b) =>
+      (Date.parse(b.createdAt || b.scheduledSlot) || 0) -
+      (Date.parse(a.createdAt || a.scheduledSlot) || 0)
+  );
 
   return NextResponse.json({
     viewer: {
@@ -175,6 +186,60 @@ export async function POST(req: NextRequest) {
     const action = String(body.action || "").toUpperCase();
     const targetType = String(body.targetType || "CLIENT").toUpperCase() === "ENGINEER" ? "ENGINEER" : "CLIENT";
     const managerName = `${admin.name} (Via Codos Manager)`;
+
+    if (action === "COMPLETE_THREE_WAY_MEETING") {
+      const meetingId = body.meetingId ? String(body.meetingId).trim() : "";
+      let pipelineRequestId = body.pipelineRequestId ? String(body.pipelineRequestId).trim() : "";
+      if (!pipelineRequestId && meetingId) {
+        const mtg = await prisma.managementMeeting.findUnique({
+          where: { id: meetingId },
+          select: { pipelineRequestId: true },
+        });
+        pipelineRequestId = mtg?.pipelineRequestId || "";
+      }
+      if (!pipelineRequestId) {
+        return NextResponse.json({ error: "Meeting or pipelineRequestId is required." }, { status: 400 });
+      }
+      const pipe = await prisma.profileRequest.findUnique({
+        where: { id: pipelineRequestId },
+        include: { client: true, talent: true },
+      });
+      if (!pipe) {
+        return NextResponse.json({ error: "Pipeline request not found." }, { status: 404 });
+      }
+
+      await prisma.managementMeeting.updateMany({
+        where: { pipelineRequestId: pipe.id, status: { not: "COMPLETED" } },
+        data: { status: "COMPLETED" },
+      });
+
+      if (["REQUESTED", "APPROVED", "INTERVIEW", "MEETING"].includes(pipe.stage)) {
+        await prisma.profileRequest.update({
+          where: { id: pipe.id },
+          data: { stage: "CONTRACT" },
+        });
+      }
+
+      await dispatchEmail({
+        toEmail: pipe.client.email,
+        ccEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
+        subject: `Step 4 Done Meeting Confirmed — Proceed to Contracts [${pipe.talent.profileCode}]`,
+        bodyText: `Dear ${pipe.client.name},\n\nVia Codos Management has marked your Step 4 session as Done Meeting for ${pipe.talent.profileCode} (${pipe.talent.roleTitle}).\n\nStep 5 (Legal Contracts & E-Sign) is now unlocked in your Client Portal (/portal).\n\nRegards,\nVia Codos Management`,
+        relatedEntity: `ProfileRequest:${pipe.id}`,
+      });
+
+      await recordAuditLog({
+        actorEmail: admin.email,
+        actorRole: "MANAGER",
+        action: "COMPLETE_THREE_WAY_MEETING",
+        entityType: "ProfileRequest",
+        entityId: pipe.id,
+        entityLabel: `${pipe.client.companyName} -> ${pipe.talent.profileCode}`,
+        summary: `Management clicked Done Meeting for ${pipe.talent.profileCode} — Client can now proceed to Step 5.`,
+      });
+
+      return NextResponse.json({ ok: true, status: "COMPLETED", stage: "CONTRACT" });
+    }
 
     if (action === "SEND_MESSAGE") {
       const messageBody = String(body.body || "").trim();

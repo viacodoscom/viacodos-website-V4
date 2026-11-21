@@ -382,15 +382,45 @@ export function AdminDashboardClient({
                                 />
                               </div>
 
-                              <a
-                                href={m.roomUrl}
-                                target={isExternal ? "_blank" : undefined}
-                                rel={isExternal ? "noopener noreferrer" : undefined}
-                                className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
-                              >
-                                {isExternal ? `Join ${extLabel}` : "Join Meeting Room"}
-                                <ExternalLink className="h-3.5 w-3.5" />
-                              </a>
+                              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                <a
+                                  href={m.roomUrl}
+                                  target={isExternal ? "_blank" : undefined}
+                                  rel={isExternal ? "noopener noreferrer" : undefined}
+                                  className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
+                                >
+                                  {isExternal ? `Join ${extLabel}` : "Join Meeting Room"}
+                                  <ExternalLink className="h-3.5 w-3.5" />
+                                </a>
+                                {m.source === "THREE_WAY_PIPELINE" &&
+                                  (m.status === "COMPLETED" ? (
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1.5 text-[11px] font-bold text-emerald-800">
+                                      Done Meeting ✓
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        const res = await fetch("/api/management", {
+                                          method: "POST",
+                                          headers: { "Content-Type": "application/json" },
+                                          body: JSON.stringify({
+                                            action: "COMPLETE_THREE_WAY_MEETING",
+                                            meetingId: m.id,
+                                            pipelineRequestId: m.pipelineRequestId || undefined,
+                                          }),
+                                        });
+                                        if (res.ok) {
+                                          notify("Marked Done Meeting ✓ — Client can now proceed to Step 5.");
+                                          await loadAll();
+                                        }
+                                      }}
+                                      className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 transition"
+                                    >
+                                      Done Meeting ✓
+                                    </button>
+                                  ))}
+                              </div>
                             </div>
                           );
                         })}

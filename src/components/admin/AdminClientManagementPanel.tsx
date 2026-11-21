@@ -5,6 +5,7 @@ import {
   Building2,
   CheckCircle2,
   CreditCard,
+  Download,
   ExternalLink,
   FileText,
   Globe,
@@ -367,17 +368,38 @@ export function AdminClientManagementPanel({
                                     {r.requestNotes ? ` · Note: "${r.requestNotes}"` : ""}
                                   </div>
                                 </div>
-                                {r.releasedDossierJson && (
-                                  <a
-                                    href={`/api/portal/requests/${r.id}/cv`}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 rounded-full border border-[#1D4ED8] px-3 py-1 text-[11px] font-bold text-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white transition"
-                                  >
-                                    <FileText className="h-3 w-3" />
-                                    Released Custom CV PDF
-                                  </a>
-                                )}
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {(r.signatureRequests || [])
+                                    .filter((s: any) => s.status === "SIGNED" && s.signedPdfPath)
+                                    .map((s: any) => (
+                                      <a
+                                        key={s.id}
+                                        href={`/api/sign/${s.token}/pdf?portal=admin&download=1`}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1 rounded-full bg-emerald-700 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-emerald-800 transition"
+                                        title={`Download ${s.documentTitle}`}
+                                      >
+                                        <Download className="h-3 w-3" />
+                                        {s.documentTitle.includes("NDA")
+                                          ? "NDA PDF"
+                                          : s.documentTitle.includes("MSA")
+                                            ? "MSA PDF"
+                                            : "SOW PDF"}
+                                      </a>
+                                    ))}
+                                  {r.releasedDossierJson && (
+                                    <a
+                                      href={`/api/portal/requests/${r.id}/cv`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 rounded-full border border-[#1D4ED8] px-3 py-1 text-[11px] font-bold text-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white transition"
+                                    >
+                                      <FileText className="h-3 w-3" />
+                                      Released Custom CV PDF
+                                    </a>
+                                  )}
+                                </div>
                               </div>
                             ))}
                           </div>

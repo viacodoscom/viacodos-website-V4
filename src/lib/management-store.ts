@@ -34,7 +34,7 @@ export interface ManagementPortalRoomRow {
 }
 
 const globalForMgmt = globalThis as unknown as {
-  __vcManagementSchemaReady?: Promise<void>;
+  __vcManagementSchemaV2Ready?: Promise<void>;
   __vcLiveMeetingRooms?: Map<string, LiveMeetingRoomState>;
 };
 
@@ -143,16 +143,42 @@ async function initManagementTables(): Promise<void> {
       `ALTER TABLE "ManagementPortalRoom" ADD COLUMN "externalMeetingUrl" TEXT`
     );
   }
+
+  const presenceCols = await prisma.$queryRawUnsafe<Array<{ name: string; type: string }>>(
+    `PRAGMA table_info("LiveMeetingPresence")`
+  );
+  const lastSeenCol = presenceCols.find((c) => c.name === "lastSeen");
+  if (lastSeenCol && lastSeenCol.type.toUpperCase() !== "TEXT") {
+    await prisma.$executeRawUnsafe(`DROP TABLE IF EXISTS "LiveMeetingPresence"`);
+  }
+
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "LiveMeetingPresence" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "roomCode" TEXT NOT NULL,
+      "sessionKey" TEXT NOT NULL,
+      "role" TEXT NOT NULL,
+      "name" TEXT NOT NULL,
+      "isVideoActive" INTEGER NOT NULL DEFAULT 0,
+      "isScreenSharing" INTEGER NOT NULL DEFAULT 0,
+      "frameDataUrl" TEXT,
+      "screenDataUrl" TEXT,
+      "e2eePublicKeyJson" TEXT,
+      "e2eeKeyId" TEXT,
+      "lastSeen" TEXT NOT NULL
+    )
+  `);
 }
 
 export async function ensureManagementSchema(): Promise<void> {
-  if (!globalForMgmt.__vcManagementSchemaReady) {
-    globalForMgmt.__vcManagementSchemaReady = initManagementTables().catch((err) => {
-      globalForMgmt.__vcManagementSchemaReady = undefined;
+  const g = globalThis as unknown as { __vcManagementSchemaV4Ready?: Promise<void> };
+  if (!g.__vcManagementSchemaV4Ready) {
+    g.__vcManagementSchemaV4Ready = initManagementTables().catch((err) => {
+      g.__vcManagementSchemaV4Ready = undefined;
       throw err;
     });
   }
-  await globalForMgmt.__vcManagementSchemaReady;
+  await g.__vcManagementSchemaV4Ready;
 }
 
 export async function listManagerMessagesForClient(
@@ -269,6 +295,20 @@ export function parseAllowedClientIds(row: {
   return Array.from(ids);
 }
 
+export async function updateManagementPortalRoomSchedule(
+  roomCode: string,
+  scheduledSlot: string,
+  timezone: string
+): Promise<void> {
+  await ensureManagementSchema();
+  await prisma.$executeRaw`
+    UPDATE "ManagementPortalRoom"
+    SET "scheduledSlot" = ${scheduledSlot},
+        "timezone" = ${timezone}
+    WHERE "roomCode" = ${roomCode}
+  `;
+}
+
 export async function createManagementPortalRoom(input: {
   title: string;
   targetRole?: "CLIENT" | "ENGINEER";
@@ -380,7 +420,11 @@ export async function markManagementPortalRoomCompleted(roomCode: string): Promi
 // REAL-TIME IN-MEMORY ONLINE MEETING ROOM HUB (VIDEO / SCREEN / VOICE RELAY)
 // ============================================================================
 const roomHub = (globalForMgmt.__vcLiveMeetingRooms ??= new Map<string, LiveMeetingRoomState>());
-const PARTICIPANT_TTL_MS = 9_000;
+const PARTICIPANT_TTL_MS = 90_000;
+
+function normalizeRoomKey(roomCode: string): string {
+  return String(roomCode || "").trim().toLowerCase();
+}
 
 const E2EE_COMPACT_MEDIA_RE = /^VCE2EE1:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+$/;
 
@@ -409,16 +453,17 @@ function isValidEcPublicJwk(jwk: unknown): jwk is Record<string, unknown> {
 }
 
 export function getOrCreateMeetingHub(roomCode: string): LiveMeetingRoomState {
-  let room = roomHub.get(roomCode);
+  const roomKey = normalizeRoomKey(roomCode);
+  let room = roomHub.get(roomKey);
   if (!room) {
     room = {
-      roomCode,
+      roomCode: roomKey,
       participants: {},
       wrappedKeys: {},
       nextAudioId: 1,
       audioChunks: [],
     };
-    roomHub.set(roomCode, room);
+    roomHub.set(roomKey, room);
   }
   if (!room.wrappedKeys) {
     room.wrappedKeys = {};
@@ -569,5 +614,99 @@ export function readMeetingHubSnapshot(
     audioChunks,
     wrappedKeys,
   };
+}
+
+export async function syncMeetingParticipantDb(
+  roomCode: string,
+  sessionKey: string,
+  media: LiveMeetingParticipantMedia
+): Promise<void> {
+  await ensureManagementSchema();
+  const roomKey = normalizeRoomKey(roomCode);
+  const rowId = `${roomKey}:${sessionKey}`;
+  const pubJson = media.e2eePublicKey ? JSON.stringify(media.e2eePublicKey) : null;
+  const lastSeenIso = new Date(media.lastSeen).toISOString();
+  await prisma.$executeRaw`
+    INSERT INTO "LiveMeetingPresence" (
+      "id", "roomCode", "sessionKey", "role", "name",
+      "isVideoActive", "isScreenSharing", "frameDataUrl", "screenDataUrl",
+      "e2eePublicKeyJson", "e2eeKeyId", "lastSeen"
+    ) VALUES (
+      ${rowId}, ${roomKey}, ${sessionKey}, ${media.role}, ${media.name},
+      ${media.isVideoActive ? 1 : 0}, ${media.isScreenSharing ? 1 : 0},
+      ${media.frameDataUrl}, ${media.screenDataUrl},
+      ${pubJson}, ${media.e2eeKeyId}, ${lastSeenIso}
+    )
+    ON CONFLICT("id") DO UPDATE SET
+      "role" = excluded."role",
+      "name" = excluded."name",
+      "isVideoActive" = excluded."isVideoActive",
+      "isScreenSharing" = excluded."isScreenSharing",
+      "frameDataUrl" = excluded."frameDataUrl",
+      "screenDataUrl" = excluded."screenDataUrl",
+      "e2eePublicKeyJson" = excluded."e2eePublicKeyJson",
+      "e2eeKeyId" = excluded."e2eeKeyId",
+      "lastSeen" = excluded."lastSeen"
+  `;
+}
+
+export async function readMeetingHubSnapshotWithDb(
+  roomCode: string,
+  viewerSessionKey: string,
+  sinceAudioId = 0
+) {
+  await ensureManagementSchema();
+  const roomKey = normalizeRoomKey(roomCode);
+  const room = getOrCreateMeetingHub(roomKey);
+  const cutoffIso = new Date(Date.now() - PARTICIPANT_TTL_MS).toISOString();
+
+  const rows = await prisma.$queryRaw<
+    Array<{
+      sessionKey: string;
+      role: string;
+      name: string;
+      isVideoActive: number;
+      isScreenSharing: number;
+      frameDataUrl: string | null;
+      screenDataUrl: string | null;
+      e2eePublicKeyJson: string | null;
+      e2eeKeyId: string | null;
+      lastSeen: string;
+    }>
+  >`
+    SELECT "sessionKey", "role", "name", "isVideoActive", "isScreenSharing",
+           "frameDataUrl", "screenDataUrl", "e2eePublicKeyJson", "e2eeKeyId", "lastSeen"
+    FROM "LiveMeetingPresence"
+    WHERE "roomCode" = ${roomKey} AND "lastSeen" >= ${cutoffIso}
+  `;
+
+  for (const r of rows) {
+    const parsedLastSeen = Date.parse(r.lastSeen) || Date.now();
+    const existing = room.participants[r.sessionKey];
+    if (!existing || parsedLastSeen > existing.lastSeen) {
+      let pubKey: Record<string, unknown> | null = existing?.e2eePublicKey ?? null;
+      if (r.e2eePublicKeyJson) {
+        try {
+          const parsed = JSON.parse(r.e2eePublicKeyJson);
+          if (isValidEcPublicJwk(parsed)) pubKey = parsed;
+        } catch {
+          // Ignore invalid JSON
+        }
+      }
+      room.participants[r.sessionKey] = {
+        role: r.role as PortalActorRole,
+        name: r.name,
+        lastSeen: parsedLastSeen,
+        isVideoActive: Boolean(r.isVideoActive),
+        isScreenSharing: Boolean(r.isScreenSharing),
+        frameDataUrl: r.frameDataUrl,
+        screenDataUrl: r.screenDataUrl,
+        e2eePublicKey: pubKey,
+        e2eeKeyId: r.e2eeKeyId,
+      };
+    }
+  }
+
+  return readMeetingHubSnapshot(roomKey, viewerSessionKey, sinceAudioId);
 }
 

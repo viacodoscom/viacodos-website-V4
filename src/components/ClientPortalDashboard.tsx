@@ -30,7 +30,13 @@ import {
   MeetingTimeWithAllTimezones,
   TimezoneSlotPicker,
 } from "@/components/TimezoneSchedulingTools";
-import { localSlotToUtcIso } from "@/lib/timezone";
+import {
+  detectLocalTimezone,
+  getExternalMeetingPlatformLabel,
+  getLocalSlotInputValue,
+  isValidIanaTimezone,
+  localSlotToUtcIso,
+} from "@/lib/timezone";
 import { useE2eePortalChannel } from "@/lib/use-e2ee-chat";
 import type { DecryptedTextResult } from "@/lib/e2ee-client";
 
@@ -228,6 +234,7 @@ export function ClientPortalDashboard() {
 
   // Modal state for Live / AI Interview Scheduling
   const [interviewModalPipe, setInterviewModalPipe] = useState<PipelineItem | null>(null);
+  const [editingInterviewId, setEditingInterviewId] = useState<string | null>(null);
   const [interviewModeChoice, setInterviewModeChoice] = useState<"LIVE" | "AI">("AI");
   const [interviewSlot, setInterviewSlot] = useState("");
   const [interviewTz, setInterviewTz] = useState("UTC");
@@ -236,6 +243,8 @@ export function ClientPortalDashboard() {
   const [questions, setQuestions] = useState<string[]>(DEFAULT_AI_QUESTIONS);
   const [newQuestion, setNewQuestion] = useState("");
   const [startingLivePipeId, setStartingLivePipeId] = useState<string | null>(null);
+  const [submittingInterview, setSubmittingInterview] = useState(false);
+  const [generatingContractPipeId, setGeneratingContractPipeId] = useState<string | null>(null);
   const [retryingDriveToken, setRetryingDriveToken] = useState<string | null>(null);
 
   // Modal state for 3-way Management Meeting
@@ -243,6 +252,9 @@ export function ClientPortalDashboard() {
   const [meetingSlot, setMeetingSlot] = useState("");
   const [meetingTz, setMeetingTz] = useState("UTC");
   const [meetingNotes, setMeetingNotes] = useState("");
+  const [meetingPlatformMode, setMeetingPlatformMode] = useState<"platform" | "external">("platform");
+  const [meetingExternalUrl, setMeetingExternalUrl] = useState("");
+  const [submittingMeeting, setSubmittingMeeting] = useState(false);
   const [editingNoteMap, setEditingNoteMap] = useState<Record<string, string>>({});
 
   // Multi-engineer request modal inside Client Portal
@@ -576,17 +588,15 @@ export function ClientPortalDashboard() {
     setRequestEngineersModalOpen(true);
     setSelectedRequestTalentIds([]);
     setBatchRequestNotes("");
-    if (benchProfiles.length === 0) {
-      setLoadingBench(true);
-      try {
-        const res = await fetch("/api/talent", { cache: "no-store" });
-        if (res.ok) {
-          const data = await res.json();
-          setBenchProfiles(data.profiles || []);
-        }
-      } finally {
-        setLoadingBench(false);
+    setLoadingBench(true);
+    try {
+      const res = await fetch("/api/talent", { cache: "no-store" });
+      if (res.ok) {
+        const data = await res.json();
+        setBenchProfiles(data.profiles || []);
       }
+    } finally {
+      setLoadingBench(false);
     }
   };
 
@@ -631,47 +641,109 @@ export function ClientPortalDashboard() {
     }
   };
 
+  const openInterviewModal = (pipe: PipelineItem, mode: "LIVE" | "AI" = "LIVE") => {
+    const detectedTz = detectLocalTimezone();
+    const defaultScheduled = new Date(Date.now() + 30 * 60_000);
+    setEditingInterviewId(null);
+    setInterviewModeChoice(mode);
+    setInterviewTz(detectedTz);
+    setInterviewSlot(getLocalSlotInputValue(defaultScheduled, detectedTz));
+    setLiveInterviewNotes("");
+    setDriveFolderInput("");
+    setQuestions(DEFAULT_AI_QUESTIONS);
+    setInterviewModalPipe(pipe);
+  };
+
+  const openEditInterviewModal = (
+    pipe: PipelineItem,
+    iv: PipelineItem["interviews"][number]
+  ) => {
+    if (iv.status === "COMPLETED") return;
+    const mode: "LIVE" | "AI" = iv.interviewMode === "LIVE" ? "LIVE" : "AI";
+    const tz = isValidIanaTimezone(iv.timezone) ? iv.timezone : detectLocalTimezone();
+    const parsedDate = new Date(iv.scheduledSlot);
+    const slotStr = Number.isNaN(parsedDate.getTime())
+      ? getLocalSlotInputValue(new Date(Date.now() + 30 * 60_000), tz)
+      : getLocalSlotInputValue(parsedDate, tz);
+    let parsedQuestions: string[] = DEFAULT_AI_QUESTIONS;
+    try {
+      const q = JSON.parse(iv.questionsJson || "[]");
+      if (Array.isArray(q) && q.length > 0) {
+        parsedQuestions = q.map((x) => String(x || "").trim()).filter(Boolean);
+      }
+    } catch {
+      // Keep default questions
+    }
+    setEditingInterviewId(iv.id);
+    setInterviewModeChoice(mode);
+    setInterviewTz(tz);
+    setInterviewSlot(slotStr);
+    setLiveInterviewNotes(
+      mode === "LIVE" &&
+        parsedQuestions[0] &&
+        parsedQuestions[0] !== "Real-time Live Client Interview conducted inside Via Codos Meeting Room."
+        ? parsedQuestions[0]
+        : ""
+    );
+    setQuestions(mode === "AI" ? parsedQuestions : DEFAULT_AI_QUESTIONS);
+    setDriveFolderInput(iv.targetDriveFolderId || "");
+    setInterviewModalPipe(pipe);
+  };
+
   const handleScheduleInterview = async (e: React.FormEvent, instantLive = false) => {
     e.preventDefault();
-    if (!interviewModalPipe) return;
-    const res = await fetch("/api/portal/interviews", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        pipelineRequestId: interviewModalPipe.id,
-        interviewMode: instantLive ? "LIVE" : interviewModeChoice,
-        startNow: instantLive,
-        scheduledSlot:
-          instantLive || !interviewSlot
-            ? new Date().toISOString()
-            : localSlotToUtcIso(interviewSlot, interviewTz),
-        timezone: interviewTz || "UTC",
-        notes: interviewModeChoice === "LIVE" ? liveInterviewNotes.trim() || undefined : undefined,
-        questions,
-        driveFolderUrl: driveFolderInput.trim() || undefined,
-      }),
-    });
-    const data = await safeReadJson(res);
-    if (res.ok) {
-      setInterviewModalPipe(null);
-      setDriveFolderInput("");
-      setLiveInterviewNotes("");
-      if ((instantLive || interviewModeChoice === "LIVE") && data.meetingUrl) {
-        if (instantLive) {
-          router.push(data.meetingUrl);
-          return;
+    if (!interviewModalPipe || submittingInterview) return;
+    setSubmittingInterview(true);
+    try {
+      const isEditing = Boolean(editingInterviewId);
+      const res = await fetch("/api/portal/interviews", {
+        method: isEditing ? "PATCH" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(isEditing
+            ? { interviewId: editingInterviewId }
+            : { pipelineRequestId: interviewModalPipe.id }),
+          interviewMode: instantLive ? "LIVE" : interviewModeChoice,
+          startNow: instantLive,
+          scheduledSlot:
+            instantLive || !interviewSlot
+              ? new Date().toISOString()
+              : localSlotToUtcIso(interviewSlot, interviewTz),
+          timezone: interviewTz || "UTC",
+          notes: interviewModeChoice === "LIVE" ? liveInterviewNotes.trim() || undefined : undefined,
+          questions,
+          driveFolderUrl: driveFolderInput.trim() || undefined,
+        }),
+      });
+      const data = await safeReadJson(res);
+      if (res.ok) {
+        setInterviewModalPipe(null);
+        setEditingInterviewId(null);
+        setDriveFolderInput("");
+        setLiveInterviewNotes("");
+        if ((instantLive || interviewModeChoice === "LIVE") && data.meetingUrl) {
+          if (instantLive) {
+            router.push(data.meetingUrl);
+            return;
+          }
+          setActionMsg(
+            isEditing
+              ? `Step 3 Live Meeting updated! Join at: ${data.meetingUrl}`
+              : `Live Via Codos Meeting scheduled & candidate invited! Join at: ${data.meetingUrl}`
+          );
+        } else {
+          setActionMsg(
+            isEditing
+              ? `Step 3 AI Interview updated! Room link: /interview/${data.interview.token}`
+              : `AI Interview scheduled & candidate invited! Room link: /interview/${data.interview.token}`
+          );
         }
-        setActionMsg(
-          `Live Via Codos Meeting scheduled & candidate invited! Join at: ${data.meetingUrl}`
-        );
+        await loadData();
       } else {
-        setActionMsg(
-          `AI Interview scheduled & candidate invited! Room link: /interview/${data.interview.token}`
-        );
+        alert(data.error || "Failed to save interview.");
       }
-      loadData();
-    } else {
-      alert(data.error || "Failed to schedule interview.");
+    } finally {
+      setSubmittingInterview(false);
     }
   };
 
@@ -699,36 +771,71 @@ export function ClientPortalDashboard() {
     }
   };
 
+  const openMeetingModal = (pipe: PipelineItem) => {
+    const detectedTz = detectLocalTimezone();
+    setMeetingTz(detectedTz);
+    setMeetingSlot(getLocalSlotInputValue(new Date(Date.now() + 30 * 60_000), detectedTz));
+    setMeetingNotes("");
+    setMeetingPlatformMode("platform");
+    setMeetingExternalUrl("");
+    setMeetingModalPipe(pipe);
+  };
+
   const handleBookMeeting = async (e: React.FormEvent, instantJoin = false) => {
     e.preventDefault();
-    if (!meetingModalPipe) return;
-    const res = await fetch("/api/portal/meetings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        pipelineRequestId: meetingModalPipe.id,
-        scheduledSlot: localSlotToUtcIso(meetingSlot, meetingTz),
-        timezone: meetingTz || "UTC",
-        notes: meetingNotes,
-      }),
-    });
-    const data = await safeReadJson(res);
-    if (res.ok) {
-      const link = String(data.meeting?.meetingLink || "");
-      const match = link.match(/(3way-[a-z0-9-]+|mgmt-[a-z0-9-]+)$/i);
-      const roomHref = match ? `/meeting/${match[1]}` : link;
-      setMeetingModalPipe(null);
-      setMeetingNotes("");
-      if (instantJoin && roomHref) {
-        window.location.assign(roomHref);
+    if (!meetingModalPipe || submittingMeeting) return;
+    if (meetingPlatformMode === "external") {
+      const trimmedExt = meetingExternalUrl.trim();
+      if (!/^https?:\/\/\S+$/i.test(trimmedExt)) {
+        alert(
+          "Please enter a valid third-party meeting link starting with https:// or http:// (e.g. Google Meet, Zoom, or Microsoft Teams)."
+        );
         return;
       }
-      setActionMsg(
-        "3-Way Management Meeting room created on the platform. Enter the online meeting room to complete Step 4."
-      );
-      loadData();
-    } else {
-      alert(data.error || "Failed to book meeting.");
+    }
+    setSubmittingMeeting(true);
+    try {
+      const res = await fetch("/api/portal/meetings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          pipelineRequestId: meetingModalPipe.id,
+          scheduledSlot: localSlotToUtcIso(meetingSlot, meetingTz),
+          timezone: meetingTz || "UTC",
+          notes: meetingNotes,
+          externalMeetingUrl:
+            meetingPlatformMode === "external" ? meetingExternalUrl.trim() : undefined,
+        }),
+      });
+      const data = await safeReadJson(res);
+      if (res.ok) {
+        const link = String(data.meeting?.meetingLink || "");
+        const extLabel = getExternalMeetingPlatformLabel(link);
+        const isExternal = Boolean(extLabel);
+        const match = link.match(/(3way-[a-z0-9-]+|mgmt-[a-z0-9-]+)$/i);
+        const roomHref = isExternal ? link : match ? `/meeting/${match[1]}` : link;
+        setMeetingModalPipe(null);
+        setMeetingNotes("");
+        setMeetingExternalUrl("");
+        if (instantJoin && roomHref) {
+          if (isExternal) {
+            window.open(roomHref, "_blank", "noopener,noreferrer");
+          } else {
+            window.location.assign(roomHref);
+            return;
+          }
+        }
+        setActionMsg(
+          isExternal
+            ? `Third-party meeting link (${extLabel}) shared with Via Codos Management. Once the session finishes, Management will click Done Meeting so you can proceed to Step 5.`
+            : "3-Way Management Meeting room created on the platform. Management will click Done Meeting once the session finishes to unlock Step 5."
+        );
+        await loadData();
+      } else {
+        alert(data.error || "Failed to book meeting.");
+      }
+    } finally {
+      setSubmittingMeeting(false);
     }
   };
 
@@ -745,17 +852,29 @@ export function ClientPortalDashboard() {
     }
   };
 
-  const handleGenerateContract = async (pipeId: string) => {
-    const res = await fetch("/api/portal/contracts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pipelineRequestId: pipeId }),
-    });
-    const data = await safeReadJson(res);
-    if (res.ok && data.signUrl) {
-      router.push(data.signUrl);
-    } else {
-      alert(data.error || "Unable to generate contract.");
+  const handleGenerateContract = async (pipeId: string, existingToken?: string | null) => {
+    if (existingToken) {
+      window.location.assign(`/sign/${existingToken}`);
+      return;
+    }
+    if (generatingContractPipeId) return;
+    setGeneratingContractPipeId(pipeId);
+    try {
+      const res = await fetch("/api/portal/contracts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pipelineRequestId: pipeId }),
+      });
+      const data = await safeReadJson(res);
+      if (res.ok && data.signUrl) {
+        window.location.assign(String(data.signUrl));
+      } else {
+        alert(data.error || "Unable to open contract agreement.");
+      }
+    } catch {
+      alert("Network error opening agreement. Please try again.");
+    } finally {
+      setGeneratingContractPipeId(null);
     }
   };
 
@@ -1116,6 +1235,9 @@ export function ClientPortalDashboard() {
                     const readyToPay = allClientSigned && engineerSigned;
 
                     if (!allClientSigned) {
+                      const nextBannerSig = pipe.signatureRequests.find(
+                        (s) => s.status !== "SIGNED"
+                      );
                       return (
                         <div className="rounded-xl border-2 border-amber-300 bg-amber-50 p-4 flex flex-wrap items-center justify-between gap-4">
                           <div className="flex items-start gap-3 text-xs text-amber-950">
@@ -1125,14 +1247,27 @@ export function ClientPortalDashboard() {
                               Sign the Mutual NDA, Master Service Agreement (MSA), and Statement of Work (SOW) sequentially to unlock Step 6 Payment.
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => handleGenerateContract(pipe.id)}
-                            className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-[#0A192F] px-5 py-2 text-xs font-bold text-white hover:bg-[#1D4ED8] transition"
-                          >
-                            <FileSignature className="h-3.5 w-3.5" />
-                            Open Next Agreement ({signedCnt}/3) →
-                          </button>
+                          {nextBannerSig?.token ? (
+                            <Link
+                              href={`/sign/${nextBannerSig.token}`}
+                              className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-[#0A192F] px-5 py-2 text-xs font-bold text-white hover:bg-[#1D4ED8] transition"
+                            >
+                              <FileSignature className="h-3.5 w-3.5" />
+                              Open Next Agreement ({signedCnt}/3) →
+                            </Link>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={generatingContractPipeId === pipe.id}
+                              onClick={() => void handleGenerateContract(pipe.id)}
+                              className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-[#0A192F] px-5 py-2 text-xs font-bold text-white hover:bg-[#1D4ED8] disabled:opacity-50 transition"
+                            >
+                              <FileSignature className="h-3.5 w-3.5" />
+                              {generatingContractPipeId === pipe.id
+                                ? "Opening Agreement..."
+                                : `Open Next Agreement (${signedCnt}/3) →`}
+                            </button>
+                          )}
                         </div>
                       );
                     }
@@ -1331,122 +1466,154 @@ export function ClientPortalDashboard() {
 
                     return (
                       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                        {/* Step 3: Live Interview (Via Codos Meeting) or AI Interview */}
-                        <div
-                          className={`rounded-xl border p-4 space-y-3 flex flex-col justify-between ${
-                            step3Done
-                              ? "border-emerald-300 bg-emerald-50/35"
-                              : "border-[#1D4ED8] bg-sky-50/30"
-                          }`}
-                        >
-                          <div className="space-y-3">
-                            <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#0A0F1A]">
-                              <span className="inline-flex items-center gap-1.5">
-                                <Bot className="h-4 w-4 text-[#1D4ED8]" />
-                                Step 3: Live / AI Interview
-                              </span>
-                              {step3Done && (
-                                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                                  Done
-                                </span>
-                              )}
-                            </div>
-                            {latestInterview ? (
-                              <div className="text-xs space-y-2.5">
-                                <div className="flex flex-wrap items-center justify-between gap-1.5">
-                                  <span className="rounded-full bg-[#0A192F] px-2 py-0.5 text-[10px] font-bold text-sky-200">
-                                    {latestInterview.interviewMode === "LIVE"
-                                      ? "LIVE MEETING"
-                                      : "AI INTERVIEW"}
+                        {/* Step 3: Live Interview (Via Codos Meeting) or AI Interview — Single Assignable Slot */}
+                        {(() => {
+                          const step3Interview =
+                            pipe.interviews.find((i) => i.status === "COMPLETED") ||
+                            pipe.interviews.find((i) => i.status === "IN_PROGRESS") ||
+                            pipe.interviews[0] ||
+                            null;
+                          const canEditStep3 =
+                            Boolean(step3Interview) &&
+                            step3Interview!.status !== "COMPLETED" &&
+                            !step3Done;
+                          return (
+                            <div
+                              className={`rounded-xl border p-4 space-y-3 flex flex-col justify-between ${
+                                step3Done
+                                  ? "border-emerald-300 bg-emerald-50/35"
+                                  : "border-[#1D4ED8] bg-sky-50/30"
+                              }`}
+                            >
+                              <div className="space-y-3">
+                                <div className="flex items-center justify-between gap-2 text-xs font-bold text-[#0A0F1A]">
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <Bot className="h-4 w-4 text-[#1D4ED8]" />
+                                    Step 3: Live / AI Interview
                                   </span>
-                                  <span>
-                                    Status: <strong>{latestInterview.status}</strong>
-                                  </span>
-                                  {latestInterview.status === "IN_PROGRESS" && (
-                                    <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
-                                      <span className="h-1.5 w-1.5 rounded-full bg-rose-600 animate-pulse" />
-                                      LIVE NOW
+                                  {step3Done && (
+                                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                                      Done
                                     </span>
                                   )}
                                 </div>
-                                <MeetingTimeWithAllTimezones
-                                  scheduledSlot={latestInterview.scheduledSlot}
-                                  timezone={latestInterview.timezone}
-                                />
-                                {latestInterview.interviewMode === "LIVE" &&
-                                latestInterview.meetingUrl ? (
-                                  <div className="flex flex-col gap-1.5 pt-0.5">
-                                    <a
-                                      href={latestInterview.meetingUrl}
-                                      className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#1D4ED8] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#0A192F] transition"
-                                    >
-                                      <Video className="h-3.5 w-3.5" />
-                                      {latestInterview.status === "COMPLETED"
-                                        ? "Open Via Codos Meeting Room →"
-                                        : "Start / Join Via Codos Meeting →"}
-                                    </a>
+                                {step3Interview ? (
+                                  <div className="rounded-lg border border-slate-200 bg-white/95 p-3 text-xs space-y-2.5">
+                                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                      <span className="rounded-full bg-[#0A192F] px-2 py-0.5 text-[10px] font-bold text-sky-200">
+                                        {step3Interview.interviewMode === "LIVE"
+                                          ? "LIVE MEETING"
+                                          : "AI INTERVIEW"}
+                                      </span>
+                                      {step3Interview.status === "IN_PROGRESS" ? (
+                                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                                          <span className="h-1.5 w-1.5 rounded-full bg-rose-600 animate-pulse" />
+                                          LIVE NOW
+                                        </span>
+                                      ) : step3Interview.status === "SCHEDULED" ? (
+                                        <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-[#1D4ED8]">
+                                          <Clock className="h-3 w-3" />
+                                          SCHEDULED
+                                        </span>
+                                      ) : (
+                                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                                          <CheckCircle2 className="h-3 w-3" />
+                                          COMPLETED
+                                        </span>
+                                      )}
+                                    </div>
+                                    <MeetingTimeWithAllTimezones
+                                      scheduledSlot={step3Interview.scheduledSlot}
+                                      timezone={step3Interview.timezone}
+                                    />
+                                    {step3Interview.interviewMode === "LIVE" &&
+                                    step3Interview.meetingUrl ? (
+                                      <div className="flex flex-col gap-1.5 pt-0.5">
+                                        <a
+                                          href={step3Interview.meetingUrl}
+                                          className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#1D4ED8] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#0A192F] transition"
+                                        >
+                                          <Video className="h-3.5 w-3.5" />
+                                          {step3Interview.status === "COMPLETED"
+                                            ? "Open Via Codos Meeting Room →"
+                                            : "Start / Join Via Codos Meeting →"}
+                                        </a>
+                                      </div>
+                                    ) : (
+                                      <div className="flex flex-col gap-1.5 pt-0.5">
+                                        <a
+                                          href={`/interview/${step3Interview.token}?mode=client`}
+                                          className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#1D4ED8] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#0A192F] transition"
+                                        >
+                                          <Video className="h-3.5 w-3.5" />
+                                          Watch Live &amp; Review AI Interview
+                                        </a>
+                                        <a
+                                          href={`/interview/${step3Interview.token}`}
+                                          className="inline-flex items-center gap-1 text-[11px] text-slate-500 font-medium hover:text-[#1D4ED8] hover:underline"
+                                        >
+                                          Engineer Invite Room Link{" "}
+                                          <ExternalLink className="h-3 w-3" />
+                                        </a>
+                                      </div>
+                                    )}
                                   </div>
                                 ) : (
-                                  <div className="flex flex-col gap-1.5 pt-0.5">
-                                    <a
-                                      href={`/interview/${latestInterview.token}?mode=client`}
-                                      className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#1D4ED8] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#0A192F] transition"
-                                    >
-                                      <Video className="h-3.5 w-3.5" />
-                                      Watch Live &amp; Review AI Interview
-                                    </a>
-                                    <a
-                                      href={`/interview/${latestInterview.token}`}
-                                      className="inline-flex items-center gap-1 text-[11px] text-slate-500 font-medium hover:text-[#1D4ED8] hover:underline"
-                                    >
-                                      Engineer Invite Room Link <ExternalLink className="h-3 w-3" />
-                                    </a>
-                                  </div>
+                                  <p className="text-xs text-slate-500">
+                                    Assign <strong>one</strong> interview for Step 3:{" "}
+                                    <strong>Live Interview</strong> (real-time Via Codos Meeting) or{" "}
+                                    <strong>AI Interview</strong> (1-min voice Q&amp;A recorded to Google Drive).
+                                  </p>
                                 )}
                               </div>
-                            ) : (
-                              <p className="text-xs text-slate-500">
-                                Choose <strong>Live Interview</strong> (real-time Via Codos Meeting) or{" "}
-                                <strong>AI Interview</strong> (1-min voice Q&amp;A recorded to Google Drive).
-                              </p>
-                            )}
-                          </div>
-                          <div className="space-y-1.5">
-                            <button
-                              type="button"
-                              disabled={startingLivePipeId === pipe.id}
-                              onClick={() => void handleStartLiveMeetingNow(pipe)}
-                              className="w-full inline-flex items-center justify-center gap-1.5 rounded-full bg-[#0A192F] py-2 text-xs font-bold text-white hover:bg-[#1D4ED8] disabled:opacity-50 transition"
-                            >
-                              <Video className="h-3.5 w-3.5" />
-                              {startingLivePipeId === pipe.id
-                                ? "Opening Meeting Room..."
-                                : "Start Live Meeting Now"}
-                            </button>
-                            <div className="grid grid-cols-2 gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setInterviewModeChoice("LIVE");
-                                  setInterviewModalPipe(pipe);
-                                }}
-                                className="rounded-full border border-[#1D4ED8] py-1.5 px-2 text-[11px] font-bold text-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white transition"
-                              >
-                                Schedule Live
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setInterviewModeChoice("AI");
-                                  setInterviewModalPipe(pipe);
-                                }}
-                                className="rounded-full border border-[#0A192F] py-1.5 px-2 text-[11px] font-bold text-[#0A0F1A] hover:bg-[#0A192F] hover:text-white transition"
-                              >
-                                Schedule AI
-                              </button>
+
+                              {(!step3Interview || canEditStep3) && (
+                                <div className="space-y-1.5">
+                                  {!step3Interview ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={startingLivePipeId === pipe.id}
+                                        onClick={() => void handleStartLiveMeetingNow(pipe)}
+                                        className="w-full inline-flex items-center justify-center gap-1.5 rounded-full bg-[#0A192F] py-2 text-xs font-bold text-white hover:bg-[#1D4ED8] disabled:opacity-50 transition"
+                                      >
+                                        <Video className="h-3.5 w-3.5" />
+                                        {startingLivePipeId === pipe.id
+                                          ? "Opening Meeting Room..."
+                                          : "Start Live Meeting Now"}
+                                      </button>
+                                      <div className="grid grid-cols-2 gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => openInterviewModal(pipe, "LIVE")}
+                                          className="rounded-full border border-[#1D4ED8] py-1.5 px-2 text-[11px] font-bold text-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white transition"
+                                        >
+                                          Schedule Live
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => openInterviewModal(pipe, "AI")}
+                                          className="rounded-full border border-[#0A192F] py-1.5 px-2 text-[11px] font-bold text-[#0A0F1A] hover:bg-[#0A192F] hover:text-white transition"
+                                        >
+                                          Schedule AI
+                                        </button>
+                                      </div>
+                                    </>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditInterviewModal(pipe, step3Interview)}
+                                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-full border border-[#1D4ED8] bg-white py-2 px-3 text-xs font-bold text-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white transition"
+                                    >
+                                      <Calendar className="h-3.5 w-3.5" />
+                                      Edit Date / Time / Mode (Live or AI)
+                                    </button>
+                                  )}
+                                </div>
+                              )}
                             </div>
-                          </div>
-                        </div>
+                          );
+                        })()}
 
                         {/* Step 4: Meet via Codos Management (Locked until Step 3 Done) */}
                         <div
@@ -1492,27 +1659,42 @@ export function ClientPortalDashboard() {
                                   timezone={latestMeeting.timezone}
                                 />
                                 {latestMeeting.meetingLink && (() => {
+                                  const extLabel = getExternalMeetingPlatformLabel(latestMeeting.meetingLink);
+                                  const isExternal = Boolean(extLabel);
                                   const match = latestMeeting.meetingLink.match(
                                     /(3way-[a-z0-9-]+|mgmt-[a-z0-9-]+)$/i
                                   );
-                                  const roomHref = match
-                                    ? `/meeting/${match[1]}`
-                                    : latestMeeting.meetingLink;
+                                  const roomHref = isExternal
+                                    ? latestMeeting.meetingLink
+                                    : match
+                                      ? `/meeting/${match[1]}`
+                                      : latestMeeting.meetingLink;
                                   return (
-                                    <a
-                                      href={roomHref}
-                                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-full bg-[#1D4ED8] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#0A192F] transition"
-                                    >
-                                      <Video className="h-3 w-3" />
-                                      {step4Done
-                                        ? "Open Platform Meeting Room →"
-                                        : "Enter Platform 3-Way Room →"}
-                                    </a>
+                                    <div className="space-y-1.5">
+                                      {isExternal && (
+                                        <span className="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-800">
+                                          {extLabel} (Third-Party Link)
+                                        </span>
+                                      )}
+                                      <a
+                                        href={roomHref}
+                                        target={isExternal ? "_blank" : undefined}
+                                        rel={isExternal ? "noopener noreferrer" : undefined}
+                                        className="w-full inline-flex items-center justify-center gap-1.5 rounded-full bg-[#1D4ED8] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#0A192F] transition"
+                                      >
+                                        <Video className="h-3 w-3" />
+                                        {isExternal
+                                          ? `Open ${extLabel} Meeting →`
+                                          : step4Done
+                                            ? "Open Platform Meeting Room →"
+                                            : "Enter Platform 3-Way Room →"}
+                                      </a>
+                                    </div>
                                   );
                                 })()}
                                 {!step4Done && (
                                   <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
-                                    Hold &amp; complete the meeting inside the platform room to unlock Step 5.
+                                    Awaiting Via Codos Management to hold the session &amp; click <strong>Done Meeting</strong> before you can proceed to Step 5.
                                   </p>
                                 )}
                                 <textarea
@@ -1543,18 +1725,20 @@ export function ClientPortalDashboard() {
                               </p>
                             )}
                           </div>
-                          <button
-                            type="button"
-                            disabled={!step4Unlocked}
-                            onClick={() => setMeetingModalPipe(pipe)}
-                            className="w-full rounded-full border border-[#0A192F] py-2 text-xs font-semibold text-[#0A192F] hover:bg-[#0A192F] hover:text-white disabled:border-slate-300 disabled:text-slate-400 disabled:hover:bg-transparent disabled:cursor-not-allowed transition"
-                          >
-                            {!step4Unlocked
-                              ? "Complete Step 3 First"
-                              : latestMeeting
-                                ? "Schedule New 3-Way Call"
-                                : "Book / Start 3-Way Call"}
-                          </button>
+                          {!step4Done && (
+                            <button
+                              type="button"
+                              disabled={!step4Unlocked}
+                              onClick={() => openMeetingModal(pipe)}
+                              className="w-full rounded-full border border-[#0A192F] py-2 text-xs font-semibold text-[#0A192F] hover:bg-[#0A192F] hover:text-white disabled:border-slate-300 disabled:text-slate-400 disabled:hover:bg-transparent disabled:cursor-not-allowed transition"
+                            >
+                              {!step4Unlocked
+                                ? "Complete Step 3 First"
+                                : latestMeeting
+                                  ? "Schedule New 3-Way Call"
+                                  : "Book / Start 3-Way Call"}
+                            </button>
+                          )}
                         </div>
 
                         {/* Step 5: Contracts & Sign-Off (Locked until Step 4 Done) */}
@@ -1638,22 +1822,36 @@ export function ClientPortalDashboard() {
                                       );
                                     }
                                     return (
-                                      <Link
+                                      <div
                                         key={sr.id}
-                                        href={`/sign/${sr.token}`}
                                         className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] hover:border-[#1D4ED8]"
                                       >
-                                        <span className="truncate font-medium text-slate-800">
-                                          {sIdx + 1}. {sr.documentTitle}
-                                        </span>
-                                        <span
-                                          className={`shrink-0 font-bold ${
-                                            sr.status === "SIGNED" ? "text-emerald-700" : "text-[#1D4ED8]"
-                                          }`}
+                                        <Link
+                                          href={`/sign/${sr.token}`}
+                                          className="truncate font-medium text-slate-800 flex-1 hover:text-[#1D4ED8]"
                                         >
-                                          {sr.status === "SIGNED" ? "Signed ✓" : "Sign →"}
-                                        </span>
-                                      </Link>
+                                          {sIdx + 1}. {sr.documentTitle}
+                                        </Link>
+                                        <div className="flex items-center gap-1.5 shrink-0">
+                                          {sr.status === "SIGNED" && sr.signedPdfPath && (
+                                            <a
+                                              href={`/api/sign/${sr.token}/pdf?portal=client&download=1`}
+                                              className="inline-flex items-center gap-0.5 rounded-full bg-emerald-700 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-emerald-800"
+                                              title="Download Signed Agreement PDF"
+                                            >
+                                              <Download className="h-2.5 w-2.5" /> PDF
+                                            </a>
+                                          )}
+                                          <Link
+                                            href={`/sign/${sr.token}`}
+                                            className={`font-bold ${
+                                              sr.status === "SIGNED" ? "text-emerald-700" : "text-[#1D4ED8]"
+                                            }`}
+                                          >
+                                            {sr.status === "SIGNED" ? "Signed ✓" : "Sign →"}
+                                          </Link>
+                                        </div>
+                                      </div>
                                     );
                                   })}
                                 </div>
@@ -1667,18 +1865,30 @@ export function ClientPortalDashboard() {
                             >
                               View Executed Contracts ({signedSigs}/{totalSigs})
                             </Link>
+                          ) : step5Unlocked &&
+                            pipe.signatureRequests.find((s) => s.status !== "SIGNED")?.token ? (
+                            <Link
+                              href={`/sign/${
+                                pipe.signatureRequests.find((s) => s.status !== "SIGNED")!.token
+                              }`}
+                              className="w-full block text-center rounded-full bg-[#0A192F] py-2 px-3 text-xs font-bold text-white hover:bg-[#1E3A8A] transition"
+                            >
+                              Open Next Agreement to Sign ({signedSigs}/3) →
+                            </Link>
                           ) : (
                             <button
                               type="button"
-                              disabled={!step5Unlocked}
-                              onClick={() => handleGenerateContract(pipe.id)}
-                              className="w-full rounded-full bg-[#0A192F] py-2 text-xs font-bold text-white hover:bg-[#1E3A8A] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed transition"
+                              disabled={!step5Unlocked || generatingContractPipeId === pipe.id}
+                              onClick={() => void handleGenerateContract(pipe.id)}
+                              className="w-full rounded-full bg-[#0A192F] py-2 px-3 text-xs font-bold text-white hover:bg-[#1E3A8A] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed transition"
                             >
                               {!step5Unlocked
                                 ? "Complete Step 4 First"
-                                : pipe.signatureRequests.length > 0
-                                  ? `Open Next Agreement to Sign (${signedSigs}/3) →`
-                                  : "Proceed to E-Sign 3 Agreements →"}
+                                : generatingContractPipeId === pipe.id
+                                  ? "Opening Agreement..."
+                                  : pipe.signatureRequests.length > 0
+                                    ? `Open Next Agreement to Sign (${signedSigs}/3) →`
+                                    : "Proceed to E-Sign 3 Agreements →"}
                             </button>
                           )}
                         </div>
@@ -1734,110 +1944,119 @@ export function ClientPortalDashboard() {
                   })()}
 
                   {/* Completed AI Interview Recording & Transcript Showcase */}
-                  {latestInterview && latestInterview.status === "COMPLETED" && (
-                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-5 space-y-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 text-xs font-bold text-emerald-900">
-                          <Video className="h-4 w-4" />
-                          AI Interview Recording &amp; Verified Transcript
-                        </div>
-                      </div>
-                      {latestInterview.aiSummary && (
-                        <p className="text-xs text-slate-700">
-                          {latestInterview.aiSummary.replace(/\s*\(Score:\s*\d+\/100\)/gi, "")}
-                        </p>
-                      )}
-                      {latestInterview.recordingUrl && (
-                        <div className="space-y-2.5">
-                          <video
-                            controls
-                            src={latestInterview.recordingUrl}
-                            className="w-full max-w-md rounded-xl border border-slate-200 bg-black"
-                          />
-                          <div className="flex flex-wrap items-center gap-2 text-xs">
-                            {latestInterview.driveFileName && (
-                              <span className="font-mono text-[11px] text-slate-700 bg-white border border-slate-200 rounded-lg px-2.5 py-1">
-                                {latestInterview.driveFileName}
-                              </span>
-                            )}
-                            {latestInterview.driveFileUrl ? (
-                              <a
-                                href={latestInterview.driveFileUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 rounded-full bg-[#1D4ED8] px-3.5 py-1.5 font-bold text-white hover:bg-[#0A192F]"
-                              >
-                                <ExternalLink className="h-3 w-3" /> Open in Google Drive
-                              </a>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={retryingDriveToken === latestInterview.token}
-                                onClick={async () => {
-                                  setRetryingDriveToken(latestInterview.token);
-                                  try {
-                                    const res = await fetch(
-                                      `/api/interview/${latestInterview.token}/retry-drive`,
-                                      { method: "POST" }
-                                    );
-                                    const data = await res.json();
-                                    if (res.ok) {
-                                      setActionMsg("Saved interview recording to Google Drive!");
-                                      loadData();
-                                    } else {
-                                      setActionMsg(
-                                        data.error ||
-                                          "Google Drive upload pending credentials in Admin Console."
-                                      );
-                                    }
-                                  } finally {
-                                    setRetryingDriveToken(null);
-                                  }
-                                }}
-                                className="inline-flex items-center gap-1 rounded-full border border-[#1D4ED8] bg-white px-3 py-1 font-bold text-[#1D4ED8] hover:bg-sky-50"
-                              >
-                                {retryingDriveToken === latestInterview.token
-                                  ? "Uploading to Drive..."
-                                  : "Sync Video to Google Drive"}
-                              </button>
-                            )}
-                            <a
-                              href={`${latestInterview.recordingUrl}?download=1`}
-                              className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1 font-semibold text-slate-700 hover:border-[#0A192F]"
-                            >
-                              <Download className="h-3 w-3" /> Download Video
-                            </a>
+                  {pipe.interviews
+                    .filter(
+                      (iv) =>
+                        iv.status === "COMPLETED" &&
+                        Boolean(iv.recordingUrl || iv.transcriptJson || iv.aiSummary)
+                    )
+                    .map((completedInterview) => (
+                      <div
+                        key={completedInterview.id}
+                        className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-5 space-y-4"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-xs font-bold text-emerald-900">
+                            <Video className="h-4 w-4" />
+                            AI Interview Recording &amp; Verified Transcript
                           </div>
                         </div>
-                      )}
-                      {latestInterview.transcriptJson && (
-                        <div className="space-y-2">
-                          {(
-                            JSON.parse(latestInterview.transcriptJson) as Array<{
-                              question: string;
-                              answer: string;
-                              aiEvaluation?: string;
-                            }>
-                          ).map((item, qIdx) => (
-                            <div
-                              key={qIdx}
-                              className="rounded-lg bg-white border border-slate-200 p-3 text-xs space-y-1"
-                            >
-                              <div className="font-bold text-[#0A192F]">
-                                Q{qIdx + 1}: {item.question}
-                              </div>
-                              <div className="text-slate-700">{item.answer}</div>
-                              {item.aiEvaluation && (
-                                <div className="text-[11px] text-[#1D4ED8] font-medium">
-                                  AI Note: {item.aiEvaluation.replace(/\s*\(\d+\/100\)/g, "")}
-                                </div>
+                        {completedInterview.aiSummary && (
+                          <p className="text-xs text-slate-700">
+                            {completedInterview.aiSummary.replace(/\s*\(Score:\s*\d+\/100\)/gi, "")}
+                          </p>
+                        )}
+                        {completedInterview.recordingUrl && (
+                          <div className="space-y-2.5">
+                            <video
+                              controls
+                              src={completedInterview.recordingUrl}
+                              className="w-full max-w-md rounded-xl border border-slate-200 bg-black"
+                            />
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                              {completedInterview.driveFileName && (
+                                <span className="font-mono text-[11px] text-slate-700 bg-white border border-slate-200 rounded-lg px-2.5 py-1">
+                                  {completedInterview.driveFileName}
+                                </span>
                               )}
+                              {completedInterview.driveFileUrl ? (
+                                <a
+                                  href={completedInterview.driveFileUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 rounded-full bg-[#1D4ED8] px-3.5 py-1.5 font-bold text-white hover:bg-[#0A192F]"
+                                >
+                                  <ExternalLink className="h-3 w-3" /> Open in Google Drive
+                                </a>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={retryingDriveToken === completedInterview.token}
+                                  onClick={async () => {
+                                    setRetryingDriveToken(completedInterview.token);
+                                    try {
+                                      const res = await fetch(
+                                        `/api/interview/${completedInterview.token}/retry-drive`,
+                                        { method: "POST" }
+                                      );
+                                      const data = await safeReadJson(res);
+                                      if (res.ok) {
+                                        setActionMsg("Saved interview recording to Google Drive!");
+                                        loadData();
+                                      } else {
+                                        setActionMsg(
+                                          data.error ||
+                                            "Google Drive upload pending credentials in Admin Console."
+                                        );
+                                      }
+                                    } finally {
+                                      setRetryingDriveToken(null);
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-full border border-[#1D4ED8] bg-white px-3 py-1 font-bold text-[#1D4ED8] hover:bg-sky-50"
+                                >
+                                  {retryingDriveToken === completedInterview.token
+                                    ? "Uploading to Drive..."
+                                    : "Sync Video to Google Drive"}
+                                </button>
+                              )}
+                              <a
+                                href={`${completedInterview.recordingUrl}?download=1`}
+                                className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white px-3 py-1 font-semibold text-slate-700 hover:border-[#0A192F]"
+                              >
+                                <Download className="h-3 w-3" /> Download Video
+                              </a>
                             </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
+                          </div>
+                        )}
+                        {completedInterview.transcriptJson && (
+                          <div className="space-y-2">
+                            {(
+                              JSON.parse(completedInterview.transcriptJson) as Array<{
+                                question: string;
+                                answer: string;
+                                aiEvaluation?: string;
+                              }>
+                            ).map((item, qIdx) => (
+                              <div
+                                key={qIdx}
+                                className="rounded-lg bg-white border border-slate-200 p-3 text-xs space-y-1"
+                              >
+                                <div className="font-bold text-[#0A192F]">
+                                  Q{qIdx + 1}: {item.question}
+                                </div>
+                                <div className="text-slate-700">{item.answer}</div>
+                                {item.aiEvaluation && (
+                                  <div className="text-[11px] text-[#1D4ED8] font-medium">
+                                    AI Note: {item.aiEvaluation.replace(/\s*\(\d+\/100\)/g, "")}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
 
                   {/* Locked notice before full pipeline completion; Task Assignment & Direct Chat unlock at HIRED */}
                   {isApprovedOrLater && pipe.stage !== "HIRED" && (
@@ -2002,7 +2221,7 @@ export function ClientPortalDashboard() {
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
                         <button
                           type="button"
-                          onClick={() => setInterviewModalPipe(pipe)}
+                          onClick={() => openInterviewModal(pipe, "LIVE")}
                           className="inline-flex items-center gap-1.5 rounded-full border border-[#0A192F] bg-white px-4 py-2 text-xs font-bold text-[#0A192F] hover:bg-[#0A192F] hover:text-white transition"
                         >
                           <Bot className="h-3.5 w-3.5" />
@@ -2016,41 +2235,64 @@ export function ClientPortalDashboard() {
                           <CreditCard className="h-3.5 w-3.5" />
                           Manage Monthly Payments &amp; Payslips →
                         </button>
-                        {latestSig?.signedPdfPath && (
-                          <a
-                            href={`/api/sign/${latestSig.token}/pdf`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="rounded-full bg-emerald-700 px-4 py-2 text-xs font-bold text-white"
-                          >
-                            Signed PDF
-                          </a>
-                        )}
+                        {pipe.signatureRequests
+                          .filter((s) => s.status === "SIGNED" && Boolean(s.signedPdfPath))
+                          .map((sr, sIdx) => (
+                            <a
+                              key={sr.id}
+                              href={`/api/sign/${sr.token}/pdf?portal=client&download=1`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-full bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-800 transition"
+                              title={`Download ${sr.documentTitle}`}
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                              {sIdx === 0 ? "NDA PDF" : sIdx === 1 ? "MSA PDF" : "SOW PDF"}
+                            </a>
+                          ))}
                       </div>
                     </div>
                   )}
 
                   {pipe.stage === "HIRED" && (() => {
-                    const activeFollowUp = pipe.interviews.find((iv) => iv.status !== "COMPLETED");
-                    if (!activeFollowUp) return null;
+                    const activeFollowUps = pipe.interviews.filter((iv) => iv.status !== "COMPLETED");
+                    if (activeFollowUps.length === 0) return null;
                     return (
-                      <div className="rounded-xl border border-sky-200 bg-sky-50/60 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-                        <div>
-                          <strong className="text-[#0A192F]">
-                            Scheduled Follow-Up Interview ({activeFollowUp.status})
-                          </strong>
-                          <div className="text-slate-600 mt-0.5">
-                            Slot: {new Date(activeFollowUp.scheduledSlot).toLocaleString()}
-                          </div>
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          <a
-                            href={`/interview/${activeFollowUp.token}?mode=client`}
-                            className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-1.5 font-bold text-white hover:bg-[#0A192F]"
+                      <div className="space-y-2">
+                        {activeFollowUps.map((activeFollowUp) => (
+                          <div
+                            key={activeFollowUp.id}
+                            className="rounded-xl border border-sky-200 bg-sky-50/60 p-4 flex flex-wrap items-center justify-between gap-3 text-xs"
                           >
-                            <Video className="h-3.5 w-3.5" /> Watch Live &amp; Interview Engineer
-                          </a>
-                        </div>
+                            <div className="space-y-1">
+                              <strong className="text-[#0A192F]">
+                                {activeFollowUp.interviewMode === "LIVE"
+                                  ? "Scheduled Live Meeting"
+                                  : "Scheduled Follow-Up AI Interview"}{" "}
+                                ({activeFollowUp.status})
+                              </strong>
+                              <MeetingTimeWithAllTimezones
+                                scheduledSlot={activeFollowUp.scheduledSlot}
+                                timezone={activeFollowUp.timezone}
+                              />
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              <a
+                                href={
+                                  activeFollowUp.interviewMode === "LIVE" && activeFollowUp.meetingUrl
+                                    ? activeFollowUp.meetingUrl
+                                    : `/interview/${activeFollowUp.token}?mode=client`
+                                }
+                                className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-1.5 font-bold text-white hover:bg-[#0A192F]"
+                              >
+                                <Video className="h-3.5 w-3.5" />
+                                {activeFollowUp.interviewMode === "LIVE"
+                                  ? "Start / Join Via Codos Meeting →"
+                                  : "Watch Live & Interview Engineer"}
+                              </a>
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     );
                   })()}
@@ -2757,7 +2999,8 @@ export function ClientPortalDashboard() {
             className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl space-y-4"
           >
             <h3 className="font-heading text-lg font-bold text-[#0A0F1A]">
-              Interview Process Selection — {interviewModalPipe.talent.profileCode}
+              {editingInterviewId ? "Edit Scheduled Interview / Meeting" : "Interview Process Selection"} —{" "}
+              {interviewModalPipe.talent.profileCode}
             </h3>
 
             {/* Two Interview Modes */}
@@ -2900,8 +3143,12 @@ export function ClientPortalDashboard() {
             <div className="flex flex-wrap justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setInterviewModalPipe(null)}
-                className="rounded-full border border-slate-300 px-4 py-2 text-xs font-semibold"
+                disabled={submittingInterview}
+                onClick={() => {
+                  setInterviewModalPipe(null);
+                  setEditingInterviewId(null);
+                }}
+                className="rounded-full border border-slate-300 px-4 py-2 text-xs font-semibold disabled:opacity-50"
               >
                 Cancel
               </button>
@@ -2909,25 +3156,40 @@ export function ClientPortalDashboard() {
                 <>
                   <button
                     type="button"
+                    disabled={submittingInterview}
                     onClick={(e) => void handleScheduleInterview(e, true)}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F]"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F] disabled:opacity-50"
                   >
                     <Video className="h-3.5 w-3.5" />
-                    Start Meeting Now →
+                    {submittingInterview
+                      ? "Starting..."
+                      : editingInterviewId
+                        ? "Save & Start Meeting Now →"
+                        : "Start Meeting Now →"}
                   </button>
                   <button
                     type="submit"
-                    className="rounded-full bg-[#0A192F] px-5 py-2 text-xs font-bold text-white"
+                    disabled={submittingInterview}
+                    className="rounded-full bg-[#0A192F] px-5 py-2 text-xs font-bold text-white disabled:opacity-50"
                   >
-                    Schedule Live Meeting Slot
+                    {submittingInterview
+                      ? "Saving..."
+                      : editingInterviewId
+                        ? "Save Updated Live Meeting"
+                        : "Schedule Live Meeting Slot"}
                   </button>
                 </>
               ) : (
                 <button
                   type="submit"
-                  className="rounded-full bg-[#0A192F] px-5 py-2 text-xs font-bold text-white"
+                  disabled={submittingInterview}
+                  className="rounded-full bg-[#0A192F] px-5 py-2 text-xs font-bold text-white disabled:opacity-50"
                 >
-                  Send AI Interview Invitation
+                  {submittingInterview
+                    ? "Saving..."
+                    : editingInterviewId
+                      ? "Save Updated AI Interview"
+                      : "Send AI Interview Invitation"}
                 </button>
               )}
             </div>
@@ -2947,8 +3209,61 @@ export function ClientPortalDashboard() {
             </h3>
             <p className="text-xs text-slate-600">
               Schedule a joint session with Client, Via Codos Delivery Management, and Candidate{" "}
-              <strong>{meetingModalPipe.talent.profileCode}</strong>.
+              <strong>{meetingModalPipe.talent.profileCode}</strong> — either inside the Via Codos room or on your own third-party meeting link.
             </p>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-[#0A0F1A]">
+                Meeting Platform
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setMeetingPlatformMode("platform")}
+                  className={`rounded-xl border px-3 py-2 text-left font-bold transition ${
+                    meetingPlatformMode === "platform"
+                      ? "border-[#1D4ED8] bg-sky-50 text-[#0A192F] ring-2 ring-[#1D4ED8]/20"
+                      : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
+                  }`}
+                >
+                  <div>Via Codos 3-Way Room</div>
+                  <div className="text-[10px] font-normal text-slate-500 mt-0.5">
+                    Built-in E2EE video, voice, screen share &amp; chat
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMeetingPlatformMode("external")}
+                  className={`rounded-xl border px-3 py-2 text-left font-bold transition ${
+                    meetingPlatformMode === "external"
+                      ? "border-[#1D4ED8] bg-sky-50 text-[#0A192F] ring-2 ring-[#1D4ED8]/20"
+                      : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
+                  }`}
+                >
+                  <div>Third-Party Meeting Platform</div>
+                  <div className="text-[10px] font-normal text-slate-500 mt-0.5">
+                    Share Google Meet, Zoom, Microsoft Teams, or Webex link
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            {meetingPlatformMode === "external" && (
+              <div>
+                <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">
+                  Third-Party Meeting Link (Shared with Management &amp; Candidate) *
+                </label>
+                <input
+                  required
+                  type="url"
+                  value={meetingExternalUrl}
+                  onChange={(e) => setMeetingExternalUrl(e.target.value)}
+                  placeholder="https://meet.google.com/xxx-xxxx-xxx or https://zoom.us/j/..."
+                  className="w-full rounded-xl border border-[#1D4ED8]/50 bg-sky-50/30 px-3 py-2 text-xs focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
+                />
+              </div>
+            )}
+
             <TimezoneSlotPicker
               slot={meetingSlot}
               onSlotChange={setMeetingSlot}
@@ -2970,25 +3285,41 @@ export function ClientPortalDashboard() {
             <div className="flex flex-wrap justify-end gap-2">
               <button
                 type="button"
+                disabled={submittingMeeting}
                 onClick={() => setMeetingModalPipe(null)}
-                className="rounded-full border border-slate-300 px-4 py-2 text-xs font-semibold"
+                className="rounded-full border border-slate-300 px-4 py-2 text-xs font-semibold disabled:opacity-50"
               >
                 Cancel
               </button>
-              <button
-                type="submit"
-                className="rounded-full border border-[#0A192F] px-4 py-2 text-xs font-bold text-[#0A192F] hover:bg-[#0A192F] hover:text-white"
-              >
-                Schedule Room
-              </button>
-              <button
-                type="button"
-                onClick={(e) => void handleBookMeeting(e, true)}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F]"
-              >
-                <Video className="h-3.5 w-3.5" />
-                Start Live 3-Way Room Now →
-              </button>
+              {meetingPlatformMode === "external" ? (
+                <button
+                  type="submit"
+                  disabled={submittingMeeting}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F] disabled:opacity-50"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  {submittingMeeting ? "Sharing..." : "Share Third-Party Link & Schedule"}
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="submit"
+                    disabled={submittingMeeting}
+                    className="rounded-full border border-[#0A192F] px-4 py-2 text-xs font-bold text-[#0A192F] hover:bg-[#0A192F] hover:text-white disabled:opacity-50"
+                  >
+                    {submittingMeeting ? "Scheduling..." : "Schedule Room"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submittingMeeting}
+                    onClick={(e) => void handleBookMeeting(e, true)}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F] disabled:opacity-50"
+                  >
+                    <Video className="h-3.5 w-3.5" />
+                    {submittingMeeting ? "Opening..." : "Start Live 3-Way Room Now →"}
+                  </button>
+                </>
+              )}
             </div>
           </form>
         </div>

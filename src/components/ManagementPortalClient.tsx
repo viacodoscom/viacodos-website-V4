@@ -60,6 +60,7 @@ interface UnifiedMeetingItem {
   id: string;
   source: string;
   targetRole: string;
+  pipelineRequestId?: string | null;
   roomCode: string;
   roomUrl: string;
   externalMeetingUrl?: string | null;
@@ -110,6 +111,7 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
     "ALL"
   );
   const [creatingMeeting, setCreatingMeeting] = useState(false);
+  const [completingMeetingId, setCompletingMeetingId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const loadWorkspace = useCallback(async () => {
@@ -202,6 +204,30 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
       : selectedEngineer
         ? `${selectedEngineer.profileCode} — ${selectedEngineer.name}`
         : "Selected Employer";
+
+  const handleDoneThreeWayMeeting = async (m: UnifiedMeetingItem) => {
+    setCompletingMeetingId(m.id);
+    try {
+      const res = await fetch("/api/management", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "COMPLETE_THREE_WAY_MEETING",
+          meetingId: m.id,
+          pipelineRequestId: m.pipelineRequestId || undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setNotice(`Marked "${m.title}" Done Meeting ✓ — Client can now proceed to Step 5.`);
+        await loadWorkspace();
+      } else {
+        setNotice(data.error || "Failed to mark meeting Done.");
+      }
+    } finally {
+      setCompletingMeetingId(null);
+    }
+  };
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -303,7 +329,10 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
             await loadWorkspace();
             return;
           }
-          window.location.assign(createdUrl);
+          const adminRoomHref = createdUrl.startsWith("/meeting/")
+            ? `/admin${createdUrl}`
+            : createdUrl;
+          window.location.assign(adminRoomHref);
           return;
         }
         setNotice(
@@ -697,15 +726,32 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
                         </div>
 
                         <div className="flex flex-col items-end gap-1.5 shrink-0">
-                          <a
-                            href={m.roomUrl}
-                            target={isExternal ? "_blank" : undefined}
-                            rel={isExternal ? "noopener noreferrer" : undefined}
-                            className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
-                          >
-                            {isExternal ? `Join ${externalLabel}` : "Join Meeting Room"}
-                            <ExternalLink className="h-3.5 w-3.5" />
-                          </a>
+                          <div className="flex flex-wrap items-center justify-end gap-2">
+                            <a
+                              href={m.roomUrl}
+                              target={isExternal ? "_blank" : undefined}
+                              rel={isExternal ? "noopener noreferrer" : undefined}
+                              className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
+                            >
+                              {isExternal ? `Join ${externalLabel}` : "Join Meeting Room"}
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </a>
+                            {m.source === "THREE_WAY_PIPELINE" &&
+                              (m.status === "COMPLETED" ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1.5 text-[11px] font-bold text-emerald-800">
+                                  Done Meeting ✓
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={completingMeetingId === m.id}
+                                  onClick={() => void handleDoneThreeWayMeeting(m)}
+                                  className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 transition"
+                                >
+                                  {completingMeetingId === m.id ? "Completing..." : "Done Meeting ✓"}
+                                </button>
+                              ))}
+                          </div>
                           {isExternal && (
                             <button
                               type="button"

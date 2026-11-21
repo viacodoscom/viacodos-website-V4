@@ -30,13 +30,18 @@ export type MeetingAuthResult =
   | { status: "AUTHORIZED"; participant: AuthorizedParticipant };
 
 export async function authorizeMeetingRoomParticipant(
-  roomCode: string
+  roomCode: string,
+  opts?: { requireRole?: "manager"; preferParticipantOverAdmin?: boolean }
 ): Promise<MeetingAuthResult> {
   const [admin, client, engineer] = await Promise.all([
     getAdminSession(),
-    getClientSession(),
-    getEngineerSession(),
+    opts?.requireRole === "manager" ? Promise.resolve(null) : getClientSession(),
+    opts?.requireRole === "manager" ? Promise.resolve(null) : getEngineerSession(),
   ]);
+
+  if (opts?.requireRole === "manager" && !admin) {
+    return { status: "UNAUTHENTICATED" };
+  }
 
   if (!admin && !client && !engineer) {
     return { status: "UNAUTHENTICATED" };
@@ -64,6 +69,11 @@ export async function authorizeMeetingRoomParticipant(
     return { status: "NOT_FOUND" };
   }
 
+  const isPrivateClientInterviewRoom =
+    Boolean(portalRoom) &&
+    !pipelineMeeting &&
+    String(portalRoom?.createdBy || "").toLowerCase().startsWith("client:");
+
   const allowedClientIds = portalRoom
     ? parseAllowedClientIds(portalRoom)
     : [pipelineMeeting!.pipelineRequest.clientId];
@@ -83,18 +93,35 @@ export async function authorizeMeetingRoomParticipant(
       : pipelineMeeting!.pipelineRequest.talent.profileCode,
   };
 
-  if (admin) {
+  if (admin && !opts?.preferParticipantOverAdmin) {
+    if (isPrivateClientInterviewRoom) {
+      if (opts?.requireRole === "manager" || (!client && !engineer)) {
+        return {
+          status: "FORBIDDEN",
+          reason:
+            "This room is a private Client–Engineer Live Interview session and cannot be opened from the Management Portal.",
+        };
+      }
+    } else {
+      return {
+        status: "AUTHORIZED",
+        participant: {
+          role: "manager",
+          sessionKey: `mgr:${admin.userId}`,
+          name: `${admin.name} (Manager)`,
+          email: admin.email,
+          clientId: primaryClientId,
+          title,
+          meta: baseMeta,
+        },
+      };
+    }
+  }
+
+  if (opts?.requireRole === "manager") {
     return {
-      status: "AUTHORIZED",
-      participant: {
-        role: "manager",
-        sessionKey: `mgr:${admin.userId}`,
-        name: `${admin.name} (Manager)`,
-        email: admin.email,
-        clientId: primaryClientId,
-        title,
-        meta: baseMeta,
-      },
+      status: "FORBIDDEN",
+      reason: "Management meeting rooms require an active Via Codos Administrator session.",
     };
   }
 
@@ -113,7 +140,7 @@ export async function authorizeMeetingRoomParticipant(
         },
       };
     }
-    if (!engineer) {
+    if (!engineer && !admin) {
       return {
         status: "FORBIDDEN",
         reason:
@@ -143,9 +170,33 @@ export async function authorizeMeetingRoomParticipant(
         },
       };
     }
+    if (!admin) {
+      return {
+        status: "FORBIDDEN",
+        reason: "This meeting room is not assigned to your engineer profile.",
+      };
+    }
+  }
+
+  if (admin && opts?.preferParticipantOverAdmin && !isPrivateClientInterviewRoom) {
+    return {
+      status: "AUTHORIZED",
+      participant: {
+        role: "manager",
+        sessionKey: `mgr:${admin.userId}`,
+        name: `${admin.name} (Manager)`,
+        email: admin.email,
+        clientId: primaryClientId,
+        title,
+        meta: baseMeta,
+      },
+    };
+  }
+
+  if (client || engineer) {
     return {
       status: "FORBIDDEN",
-      reason: "This meeting room is not assigned to your engineer profile.",
+      reason: "You are not an invited participant in this private meeting room.",
     };
   }
 

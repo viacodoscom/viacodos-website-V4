@@ -31,6 +31,7 @@ export function AdminEmployeeManagementPanel({
   const [placementFilter, setPlacementFilter] = useState<"ALL" | "AVAILABLE" | "PLACED">("ALL");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [uploadingTalentId, setUploadingTalentId] = useState<string | null>(null);
+  const [releasingTalentId, setReleasingTalentId] = useState<string | null>(null);
   const [reportMonth, setReportMonth] = useState(() => new Date().toISOString().slice(0, 7));
 
   const handleUploadEngineerCv = async (talentId: string, profileCode: string, file: File) => {
@@ -54,17 +55,30 @@ export function AdminEmployeeManagementPanel({
     }
   };
 
-  const handleReleaseEngineer = async (talentId: string, profileCode: string) => {
-    const res = await fetch("/api/admin/pipeline", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "RELEASE_ENGINEER", talentId }),
-    });
-    if (res.ok) {
-      notify?.(`Released ${profileCode} — now Available for client requests again.`);
-      onReload?.();
-    } else {
-      notify?.("Failed to release engineer.");
+  const handleReleaseEngineer = async (talentId: string, profileCode: string, name?: string) => {
+    if (
+      !window.confirm(
+        `Release engineer "${profileCode}${name ? ` (${name})` : ""}" back to the Available Bench? Active billing cycles will pause and new clients will be able to request this engineer again.`
+      )
+    ) {
+      return;
+    }
+    setReleasingTalentId(talentId);
+    try {
+      const res = await fetch("/api/admin/pipeline", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "RELEASE_ENGINEER", talentId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        notify?.(`Released ${profileCode} — now Available for new client requests again.`);
+        onReload?.();
+      } else {
+        notify?.(data.error || "Failed to release engineer.");
+      }
+    } finally {
+      setReleasingTalentId(null);
     }
   };
 
@@ -234,13 +248,17 @@ export function AdminEmployeeManagementPanel({
                         >
                           {eng.placementStatus === "PLACED" ? "ALREADY ASSIGNED (PLACED)" : eng.placementStatus}
                         </span>
-                        {eng.placementStatus === "PLACED" && (
+                        {(eng.placementStatus === "PLACED" ||
+                          eng.assignments?.some((a: any) => a.stage === "HIRED")) && (
                           <button
                             type="button"
-                            onClick={() => void handleReleaseEngineer(eng.talentId, eng.profileCode)}
-                            className="rounded-full border border-amber-600 bg-white px-2.5 py-0.5 text-[10px] font-bold text-amber-800 hover:bg-amber-50 transition"
+                            disabled={releasingTalentId === eng.talentId}
+                            onClick={() =>
+                              void handleReleaseEngineer(eng.talentId, eng.profileCode, eng.name)
+                            }
+                            className="rounded-full border border-amber-600 bg-white px-2.5 py-0.5 text-[10px] font-bold text-amber-800 hover:bg-amber-50 disabled:opacity-50 transition"
                           >
-                            Release Engineer
+                            {releasingTalentId === eng.talentId ? "Releasing..." : "Release Engineer"}
                           </button>
                         )}
                         {eng.contractStatus && (
@@ -347,6 +365,22 @@ export function AdminEmployeeManagementPanel({
                       >
                         {isExpanded ? "Hide Details" : "View Full Details"}
                       </button>
+                      {(eng.placementStatus === "PLACED" ||
+                        eng.assignments?.some((a: any) => a.stage === "HIRED")) && (
+                        <button
+                          type="button"
+                          disabled={releasingTalentId === eng.talentId}
+                          onClick={() =>
+                            void handleReleaseEngineer(eng.talentId, eng.profileCode, eng.name)
+                          }
+                          className="inline-flex items-center gap-1 rounded-full border border-amber-600 bg-amber-50 px-3.5 py-1.5 font-bold text-amber-900 hover:bg-amber-600 hover:text-white disabled:opacity-50 transition"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          {releasingTalentId === eng.talentId
+                            ? "Releasing..."
+                            : "Release to Available"}
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() =>

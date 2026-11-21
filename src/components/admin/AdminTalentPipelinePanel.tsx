@@ -370,6 +370,21 @@ export function AdminTalentPipelinePanel({
     }
   };
 
+  const completeThreeWaySession = async (requestId: string, label: string) => {
+    const res = await fetch("/api/admin/pipeline", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "COMPLETE_THREE_WAY_MEETING", requestId }),
+    });
+    const data = await res.json();
+    if (res.ok) {
+      notify(`3-Way Management session completed for ${label} — Client can now proceed to Step 5.`);
+      onReload();
+    } else {
+      notify(data.error || "Failed to complete 3-way session.");
+    }
+  };
+
   const markPlaced = async (requestId: string) => {
     const res = await fetch("/api/admin/pipeline", {
       method: "POST",
@@ -616,20 +631,26 @@ export function AdminTalentPipelinePanel({
                     Role: {r.talent.roleTitle} · Interviews: {r.interviews?.length || 0} · Meetings:{" "}
                     {r.meetings?.length || 0}
                   </span>
-                  {r.meetings?.[0]?.meetingLink && (
-                    <a
-                      href={r.meetings[0].meetingLink}
-                      target={/^https?:\/\//i.test(r.meetings[0].meetingLink) ? "_blank" : undefined}
-                      rel={
-                        /^https?:\/\//i.test(r.meetings[0].meetingLink)
-                          ? "noopener noreferrer"
-                          : undefined
-                      }
-                      className="inline-flex items-center gap-1 font-bold text-[#1D4ED8] hover:underline"
-                    >
-                      Join 3-Way Meeting →
-                    </a>
-                  )}
+                  {r.meetings?.[0]?.meetingLink && (() => {
+                    const rawLink = String(r.meetings[0].meetingLink || "").trim();
+                    const isExternal = /^https?:\/\//i.test(rawLink);
+                    const codeMatch = rawLink.match(/(3way-[a-z0-9-]+|mgmt-[a-z0-9-]+)$/i);
+                    const href = isExternal
+                      ? rawLink
+                      : codeMatch
+                        ? `/admin/meeting/${codeMatch[1]}`
+                        : rawLink;
+                    return (
+                      <a
+                        href={href}
+                        target={isExternal ? "_blank" : undefined}
+                        rel={isExternal ? "noopener noreferrer" : undefined}
+                        className="inline-flex items-center gap-1 font-bold text-[#1D4ED8] hover:underline"
+                      >
+                        {isExternal ? "Open Third-Party Meeting →" : "Join Management Room →"}
+                      </a>
+                    );
+                  })()}
                   {r.interviews?.find((iv: any) => iv.driveFileUrl || iv.recordingUrl) && (() => {
                     const recIv = r.interviews.find(
                       (iv: any) => iv.driveFileUrl || iv.recordingUrl
@@ -686,6 +707,23 @@ export function AdminTalentPipelinePanel({
                     )}
                   </>
                 ) : null}
+                {r.stage !== "REQUESTED" &&
+                  r.stage !== "REJECTED" &&
+                  !["CONTRACT", "PAYMENT", "HIRED"].includes(r.stage) &&
+                  !r.meetings?.some((m: any) => m.status === "COMPLETED") && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void completeThreeWaySession(
+                          r.id,
+                          `${r.client.companyName} / ${r.talent.profileCode}`
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3.5 py-1.5 font-bold text-white hover:bg-emerald-700 transition"
+                    >
+                      Complete 3-Way Session / Done Meeting ✓
+                    </button>
+                  )}
                 {r.stage !== "HIRED" && r.stage !== "REQUESTED" && (
                   <button
                     type="button"

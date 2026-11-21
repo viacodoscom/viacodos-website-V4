@@ -9,7 +9,7 @@ import {
   listEngineerPortalAccounts,
   type EngineerTaskRow,
 } from "@/lib/engineer-store";
-import { listAllBillingPlansForAdmin } from "@/lib/payment-store";
+import { listAllBillingPlansForAdmin, pauseActiveBillingPlansForTalent } from "@/lib/payment-store";
 
 const PIPELINE_ROLES = ["SUPER_ADMIN", "RECRUITER"];
 
@@ -36,7 +36,7 @@ export async function GET() {
     await Promise.all([
       listEngineerPortalAccounts(),
       prisma.talentProfile.findMany({
-        orderBy: [{ placementStatus: "asc" }, { profileCode: "asc" }],
+        orderBy: [{ placementStatus: "desc" }, { profileCode: "asc" }],
       }),
       prisma.profileRequest.findMany({
         where: { stage: { notIn: ["REJECTED"] } },
@@ -239,6 +239,28 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
+    if (body.action === "RELEASE_ENGINEER") {
+      const talentId = String(body.talentId || "").trim();
+      if (!talentId) {
+        return NextResponse.json({ error: "Engineer talentId is required." }, { status: 400 });
+      }
+      const releasedTalent = await prisma.talentProfile.update({
+        where: { id: talentId },
+        data: { placementStatus: "AVAILABLE", status: "PUBLISHED" },
+      });
+      await pauseActiveBillingPlansForTalent(talentId);
+      await recordAuditLog({
+        actorId: session.userId,
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: "RELEASE_ENGINEER",
+        entityType: "TalentProfile",
+        entityId: releasedTalent.id,
+        entityLabel: releasedTalent.profileCode,
+        summary: `Released engineer ${releasedTalent.profileCode} back to AVAILABLE on Talent Bench so new clients can request them again.`,
+      });
+      return NextResponse.json({ ok: true, talent: releasedTalent });
+    }
     if (body.action === "DELETE_ENGINEER") {
       const talentId = String(body.talentId || "").trim();
       if (!talentId) {

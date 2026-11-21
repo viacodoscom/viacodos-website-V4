@@ -18,22 +18,22 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Pipeline request not found." }, { status: 404 });
   }
 
+  const meetingCompleted =
+    pipe.meetings.some((m) => m.status === "COMPLETED") ||
+    ["CONTRACT", "PAYMENT", "HIRED"].includes(pipe.stage);
   const interviewCompleted =
+    meetingCompleted ||
     pipe.interviews.some((i) => i.status === "COMPLETED") ||
     ["MEETING", "CONTRACT", "PAYMENT", "HIRED"].includes(pipe.stage);
   if (!interviewCompleted) {
     return NextResponse.json(
-      { error: "Steps are sequential: complete Step 3 (AI Interview) first." },
+      { error: "Steps are sequential: complete Step 3 (Live / AI Interview) first." },
       { status: 400 }
     );
   }
-
-  const meetingCompleted =
-    pipe.meetings.some((m) => m.status === "COMPLETED") ||
-    ["CONTRACT", "PAYMENT", "HIRED"].includes(pipe.stage);
   if (!meetingCompleted) {
     return NextResponse.json(
-      { error: "Steps are sequential: hold and complete Step 4 (3-Way Management Meeting inside the platform room) before generating the E-Sign agreements." },
+      { error: "Steps are sequential: Management must complete Step 4 (3-Way Meeting) before generating the E-Sign agreements." },
       { status: 400 }
     );
   }

@@ -726,3 +726,54 @@ export async function releaseEngineerEmploymentContractForPipeline(pipelineReque
   return { signatureRequest: created, alreadyReleased: false, engineerEmail, engineerName, pipe };
 }
 
+export type AgreementDownloadActor =
+  | { kind: "admin"; isActive: boolean }
+  | { kind: "client"; clientId: string; email: string }
+  | { kind: "engineer"; talentId: string; email: string; applicationId?: string | null };
+
+/**
+ * Enforces portal-scoped download access for signed legal agreements:
+ * - Active Admins can download ALL signed agreements.
+ * - Clients can download ONLY their own Client-Company agreements (NDA, MSA, SOW), never Engineer contracts.
+ * - Engineers can download ONLY their own Engineer Registration & Employment Agreements, never Client agreements.
+ */
+export function canDownloadAgreementForActor(
+  sigReq: {
+    createdBy?: string | null;
+    clientEmail: string;
+    pipelineClientId?: string | null;
+  },
+  actor: AgreementDownloadActor
+): boolean {
+  if (actor.kind === "admin") {
+    return Boolean(actor.isActive);
+  }
+
+  const createdByTag = String(sigReq.createdBy || "");
+  const isEngineerDoc = isEngineerContractTag(createdByTag);
+
+  if (actor.kind === "client") {
+    if (isEngineerDoc) return false;
+    if (sigReq.pipelineClientId && sigReq.pipelineClientId === actor.clientId) {
+      return true;
+    }
+    return sigReq.clientEmail.toLowerCase().trim() === actor.email.toLowerCase().trim();
+  }
+
+  if (actor.kind === "engineer") {
+    if (!isEngineerDoc) return false;
+    if (createdByTag.endsWith(`:${actor.talentId}`)) {
+      return true;
+    }
+    if (
+      actor.applicationId &&
+      createdByTag === `careers-registration:${actor.applicationId}`
+    ) {
+      return true;
+    }
+    return sigReq.clientEmail.toLowerCase().trim() === actor.email.toLowerCase().trim();
+  }
+
+  return false;
+}
+
