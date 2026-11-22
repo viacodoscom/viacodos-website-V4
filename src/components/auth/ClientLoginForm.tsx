@@ -5,11 +5,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Lock, ArrowRight } from "lucide-react";
 import { ViaCodosLogo } from "@/components/ViaCodosLogo";
+import { ForgotPasswordOtpPanel } from "@/components/auth/ForgotPasswordOtpPanel";
 
 export function ClientLoginForm() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [forgotMode, setForgotMode] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -52,10 +55,35 @@ export function ClientLoginForm() {
           </p>
         </div>
 
+        {forgotMode ? (
+          <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
+            <ForgotPasswordOtpPanel
+              role="CLIENT"
+              initialIdentifier={email}
+              onCancel={() => {
+                setForgotMode(false);
+                setError(null);
+              }}
+              onSuccess={(resolvedEmail, msg) => {
+                setEmail(resolvedEmail);
+                setPassword("");
+                setForgotMode(false);
+                setError(null);
+                setNotice(msg);
+              }}
+            />
+          </div>
+        ) : (
         <form
           onSubmit={handleSubmit}
           className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm space-y-4"
         >
+          {notice && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800">
+              ✓ {notice}
+            </div>
+          )}
+
           {error && (
             <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
               {error}
@@ -75,7 +103,20 @@ export function ClientLoginForm() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">Password</label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-xs font-semibold text-[#0A0F1A]">Password</label>
+              <button
+                type="button"
+                onClick={() => {
+                  setForgotMode(true);
+                  setError(null);
+                  setNotice(null);
+                }}
+                className="text-[11px] font-bold text-[#1D4ED8] hover:underline"
+              >
+                Forgot password?
+              </button>
+            </div>
             <input
               required
               suppressHydrationWarning
@@ -100,6 +141,7 @@ export function ClientLoginForm() {
             Sign in with your verified organization credentials, or register a new client account below.
           </div>
         </form>
+        )}
 
         <div className="text-center text-xs text-slate-600">
           New organization?{" "}

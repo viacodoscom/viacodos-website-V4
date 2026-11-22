@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { hashPassword, signClientToken, CLIENT_COOKIE } from "@/lib/auth";
+import { hashPassword, signClientToken, CLIENT_COOKIE, SESSION_MAX_AGE_SECONDS } from "@/lib/auth";
 import { dispatchEmail } from "@/lib/email";
 import { checkRateLimit, getClientIp } from "@/lib/security";
 import {
@@ -102,7 +102,7 @@ export async function POST(req: NextRequest) {
       sameSite: "lax",
       secure: process.env.NODE_ENV === "production",
       path: "/",
-      maxAge: 60 * 60 * 24 * 14,
+      maxAge: SESSION_MAX_AGE_SECONDS,
     });
     return res;
   } catch {

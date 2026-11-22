@@ -43,6 +43,10 @@ export const ADMIN_COOKIE = "vc_admin_session";
 export const CLIENT_COOKIE = "vc_client_session";
 export const ENGINEER_COOKIE = "vc_engineer_session";
 
+export const SESSION_TIMEOUT_DAYS = 30;
+export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * SESSION_TIMEOUT_DAYS;
+export const SESSION_JWT_EXPIRATION = `${SESSION_TIMEOUT_DAYS}d`;
+
 export interface AdminSessionPayload {
   userId: string;
   email: string;
@@ -114,7 +118,7 @@ export async function signAdminToken(payload: AdminSessionPayload): Promise<stri
     .setIssuer("via-codos")
     .setAudience("via-codos-admin")
     .setIssuedAt()
-    .setExpirationTime("12h")
+    .setExpirationTime(SESSION_JWT_EXPIRATION)
     .sign(SECRET_KEY);
 }
 
@@ -124,7 +128,7 @@ export async function signClientToken(payload: ClientSessionPayload): Promise<st
     .setIssuer("via-codos")
     .setAudience("via-codos-client")
     .setIssuedAt()
-    .setExpirationTime("14d")
+    .setExpirationTime(SESSION_JWT_EXPIRATION)
     .sign(SECRET_KEY);
 }
 
@@ -134,7 +138,7 @@ export async function signEngineerToken(payload: EngineerSessionPayload): Promis
     .setIssuer("via-codos")
     .setAudience("via-codos-engineer")
     .setIssuedAt()
-    .setExpirationTime("12h")
+    .setExpirationTime(SESSION_JWT_EXPIRATION)
     .sign(SECRET_KEY);
 }
 

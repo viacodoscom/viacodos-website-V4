@@ -11,7 +11,7 @@ import {
   validatePhoneNumber,
   validateRequiredHttpUrl,
 } from "@/lib/sanitize";
-import { ENGINEER_COOKIE, signEngineerToken } from "@/lib/auth";
+import { ENGINEER_COOKIE, SESSION_MAX_AGE_SECONDS, signEngineerToken } from "@/lib/auth";
 import { dispatchEmail } from "@/lib/email";
 import { recordAuditLog } from "@/lib/audit";
 import {
@@ -313,7 +313,7 @@ export async function POST(req: NextRequest) {
       sameSite: "lax",
       secure: process.env.NODE_ENV === "production",
       path: "/",
-      maxAge: 60 * 60 * 12,
+      maxAge: SESSION_MAX_AGE_SECONDS,
     });
     return res;
   } catch (err) {

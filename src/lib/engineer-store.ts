@@ -259,6 +259,20 @@ export async function findEngineerAccountById(id: string): Promise<EngineerAccou
   return rows[0] ?? null;
 }
 
+export async function updateEngineerPasswordById(
+  id: string,
+  newPasswordHash: string
+): Promise<void> {
+  await ensureEngineerStore();
+  const now = new Date().toISOString();
+  await prisma.$executeRaw`
+    UPDATE "EngineerAccount"
+    SET "passwordHash" = ${newPasswordHash},
+        "updatedAt" = ${now}
+    WHERE "id" = ${id}
+  `;
+}
+
 export async function findEngineerAccountByEmail(email: string): Promise<EngineerAccountRow | null> {
   await ensureEngineerStore();
   const lowerEmail = email.trim().toLowerCase();

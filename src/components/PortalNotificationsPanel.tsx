@@ -62,6 +62,37 @@ export function PortalNotificationsPanel({
       const res = await fetch(`/api/notifications?scope=${scope}&limit=40`, {
         cache: "no-store",
       });
+      if (res.status === 401) {
+        // Session expired (30-day timeout) — automatically clear cookie and log out
+        const logoutUrl =
+          scope === "admin"
+            ? "/api/admin/auth/logout"
+            : scope === "engineer"
+              ? "/api/engineer/auth/logout"
+              : "/api/portal/auth/logout";
+        const loginUrl =
+          scope === "admin"
+            ? "/admin/login"
+            : scope === "engineer"
+              ? "/engineer/login"
+              : "/portal/login";
+        try {
+          await fetch(logoutUrl, { method: "POST" });
+        } catch {
+          // Ignore cleanup errors
+        }
+        const pathname = window.location.pathname;
+        if (
+          (scope === "admin" && pathname.startsWith("/admin") && !pathname.startsWith("/admin/login")) ||
+          (scope === "client" && pathname.startsWith("/portal") && !pathname.startsWith("/portal/login")) ||
+          (scope === "engineer" && pathname.startsWith("/engineer") && !pathname.startsWith("/engineer/login"))
+        ) {
+          window.location.href = loginUrl;
+        } else {
+          window.location.reload();
+        }
+        return;
+      }
       if (!res.ok) return;
       const data = (await res.json()) as {
         notifications?: PortalNotificationItem[];

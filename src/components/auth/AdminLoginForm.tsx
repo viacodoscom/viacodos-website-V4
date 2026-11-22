@@ -4,12 +4,15 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { Shield } from "lucide-react";
 import { ViaCodosLogo } from "@/components/ViaCodosLogo";
+import { ForgotPasswordOtpPanel } from "@/components/auth/ForgotPasswordOtpPanel";
 
 export function AdminLoginForm() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [totpCode, setTotpCode] = useState("");
   const [mfaRequired, setMfaRequired] = useState(false);
+  const [forgotMode, setForgotMode] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -60,10 +63,35 @@ export function AdminLoginForm() {
           </p>
         </div>
 
+        {forgotMode ? (
+          <div className="rounded-2xl border border-white/15 bg-white p-7 shadow-2xl">
+            <ForgotPasswordOtpPanel
+              role="ADMIN"
+              initialIdentifier={email}
+              onCancel={() => {
+                setForgotMode(false);
+                setError(null);
+              }}
+              onSuccess={(resolvedEmail, msg) => {
+                setEmail(resolvedEmail);
+                setPassword("");
+                setForgotMode(false);
+                setError(null);
+                setNotice(msg);
+              }}
+            />
+          </div>
+        ) : (
         <form
           onSubmit={handleSubmit}
           className="rounded-2xl border border-white/15 bg-white p-7 shadow-2xl space-y-4"
         >
+          {notice && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800">
+              ✓ {notice}
+            </div>
+          )}
+
           {error && (
             <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
               {error}
@@ -82,7 +110,20 @@ export function AdminLoginForm() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">Password</label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-xs font-semibold text-[#0A0F1A]">Password</label>
+              <button
+                type="button"
+                onClick={() => {
+                  setForgotMode(true);
+                  setError(null);
+                  setNotice(null);
+                }}
+                className="text-[11px] font-bold text-[#1D4ED8] hover:underline"
+              >
+                Forgot password?
+              </button>
+            </div>
             <input
               required
               type="password"
@@ -123,6 +164,7 @@ export function AdminLoginForm() {
             <div>Sign in with the administrator credentials configured in your `.env` setup.</div>
           </div>
         </form>
+        )}
 
         <div className="text-center text-xs text-slate-300">
           <Link href="/" className="hover:text-white">

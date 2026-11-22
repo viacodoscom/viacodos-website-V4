@@ -33,7 +33,7 @@ const ROW_TOP: WorkflowStage[] = [
 const ROW_BOTTOM: WorkflowStage[] = [
   { step: 4, name: "Meeting", desc: "3-way Codos Mgmt call", icon: Video },
   { step: 5, name: "Contract", desc: "Dual-party E-Sign PDF", icon: FileSignature },
-  { step: 6, name: "Payment & Hired", desc: "PayHere / Dodo / PayPal -> Placed", icon: CheckCircle2 },
+  { step: 6, name: "Payment & Hired", desc: "PayHere / Dodo / PayPal / Bank Transfer", icon: CheckCircle2 },
 ];
 
 const DESKTOP_ORDER_CLASS: Record<number, string> = {

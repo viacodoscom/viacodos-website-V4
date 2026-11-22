@@ -13,6 +13,7 @@ import {
   verifyClientToken,
   signEngineerToken,
   verifyEngineerToken,
+  SESSION_MAX_AGE_SECONDS,
 } from "../src/lib/auth";
 import {
   encryptSensitive,
@@ -49,6 +50,12 @@ import {
 } from "../src/lib/payment-store";
 import { canAdminEditSignatureRequest } from "../src/lib/legal-templates";
 import { canEngineerAttendInterview } from "../src/lib/live-interview";
+import {
+  generateSixDigitOtp,
+  hashOtpSecret,
+  normalizeResetRole,
+  verifyOtpSecret,
+} from "../src/lib/password-reset-store";
 import {
   decryptCompactPayloadWithAesKey,
   decryptTextMessageForDevice,
@@ -123,6 +130,13 @@ test("Authorization: Admin, Client, and Engineer JWTs reject cross-role replay",
   assert.equal((await verifyEngineerToken(engTok))?.profileCode, "VC-IT-102");
   assert.equal(await verifyAdminToken(engTok), null);
   assert.equal(await verifyClientToken(engTok), null);
+
+  // All role sessions must enforce a 30-day automatic timeout (2,592,000s)
+  for (const tok of [adminTok, clientTok, engTok]) {
+    const claims = JSON.parse(Buffer.from(tok.split(".")[1], "base64url").toString("utf8"));
+    assert.equal(claims.exp - claims.iat, SESSION_MAX_AGE_SECONDS);
+    assert.equal(SESSION_MAX_AGE_SECONDS, 60 * 60 * 24 * 30);
+  }
 });
 
 test("Cryptography: AES-256-GCM encryption preserves plaintext and detects tampering", () => {
@@ -791,5 +805,21 @@ test("Single-Attempt Interview Policy: engineers cannot re-attend Completed or s
   assert.equal(canEngineerAttendInterview({ status: "SCHEDULED", interviewMode: "LIVE" }), true);
   assert.equal(canEngineerAttendInterview({ status: "IN_PROGRESS", interviewMode: "LIVE" }), true);
   assert.equal(canEngineerAttendInterview({ status: "COMPLETED", interviewMode: "LIVE" }), false);
+});
+
+test("Forgot Password OTP: 6-digit OTP generation, salted SHA-256 verification, and role normalization", () => {
+  assert.equal(normalizeResetRole("admin"), "ADMIN");
+  assert.equal(normalizeResetRole("CLIENT"), "CLIENT");
+  assert.equal(normalizeResetRole("engineer"), "ENGINEER");
+  assert.equal(normalizeResetRole("unknown"), null);
+
+  const otp = generateSixDigitOtp();
+  assert.match(otp, /^\d{6}$/);
+
+  const salt = crypto.randomBytes(16).toString("hex");
+  const digest = hashOtpSecret(salt, otp);
+  assert.equal(verifyOtpSecret(salt, otp, digest), true);
+  assert.equal(verifyOtpSecret(salt, "000000", digest), digest === hashOtpSecret(salt, "000000"));
+  assert.equal(verifyOtpSecret("wrong-salt", otp, digest), false);
 });
 

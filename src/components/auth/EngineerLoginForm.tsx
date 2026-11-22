@@ -4,11 +4,14 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Code2, Lock, Mail } from "lucide-react";
+import { ForgotPasswordOtpPanel } from "@/components/auth/ForgotPasswordOtpPanel";
 
 export function EngineerLoginForm() {
   const router = useRouter();
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
+  const [forgotMode, setForgotMode] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -54,7 +57,30 @@ export function EngineerLoginForm() {
           </p>
         </div>
 
+        {forgotMode ? (
+          <ForgotPasswordOtpPanel
+            role="ENGINEER"
+            initialIdentifier={identifier}
+            onCancel={() => {
+              setForgotMode(false);
+              setError(null);
+            }}
+            onSuccess={(resolvedEmail, msg) => {
+              setIdentifier(resolvedEmail);
+              setPassword("");
+              setForgotMode(false);
+              setError(null);
+              setNotice(msg);
+            }}
+          />
+        ) : (
         <form onSubmit={handleSubmit} className="space-y-4">
+          {notice && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800">
+              ✓ {notice}
+            </div>
+          )}
+
           <div>
             <label className="block text-xs font-semibold text-[#0A0F1A] mb-1.5">
               Staff Profile ID or Email
@@ -73,9 +99,22 @@ export function EngineerLoginForm() {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-[#0A0F1A] mb-1.5">
-              Password
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-xs font-semibold text-[#0A0F1A]">
+                Password
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  setForgotMode(true);
+                  setError(null);
+                  setNotice(null);
+                }}
+                className="text-[11px] font-bold text-[#1D4ED8] hover:underline"
+              >
+                Forgot password?
+              </button>
+            </div>
             <div className="relative">
               <Lock className="h-4 w-4 text-slate-400 absolute left-3.5 top-3" />
               <input
@@ -104,6 +143,7 @@ export function EngineerLoginForm() {
             <ArrowRight className="h-4 w-4" />
           </button>
         </form>
+        )}
 
         <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5 text-[11px] text-slate-600 space-y-1.5">
           <div className="font-bold text-[#0A192F]">Looking to join or switch portals?</div>

@@ -43,7 +43,7 @@ export default async function CodosConsolePage({
               Codos Console Workspace
             </h1>
             <p className="mt-2 text-sm text-slate-300 max-w-2xl">
-              Connected seamlessly to Via Codos Corporate — manage Skybeak cloud observability, Thumbs Up APIs keys, and Call Colleague AI voice agents under one unified identity.
+              Connected seamlessly to Via Codos Corporate — manage SkyBeak online RAG AI assistants, Thumbs Up APIs keys, and Call Colleague AI voice agents under one unified identity.
             </p>
           </div>
 

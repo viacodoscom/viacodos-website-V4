@@ -83,12 +83,6 @@ export default async function SaasDetailPage({
                   Open {product.name} in Codos Console
                   <ArrowRight className="h-4 w-4" />
                 </Link>
-                <Link
-                  href="/contact"
-                  className="inline-flex items-center gap-2 rounded-full border border-slate-300 px-6 py-3 text-sm font-semibold text-[#0A0F1A] hover:border-[#0A192F] transition"
-                >
-                  Book Enterprise Demo
-                </Link>
               </div>
             </div>
 

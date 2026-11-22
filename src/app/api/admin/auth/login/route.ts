@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { verifyPassword, signAdminToken, ADMIN_COOKIE } from "@/lib/auth";
+import { verifyPassword, signAdminToken, ADMIN_COOKIE, SESSION_MAX_AGE_SECONDS } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import {
   checkLoginLockout,
@@ -89,7 +89,7 @@ export async function POST(req: NextRequest) {
       sameSite: "lax",
       secure: isHttps,
       path: "/",
-      maxAge: 60 * 60 * 12,
+      maxAge: SESSION_MAX_AGE_SECONDS,
     });
     return res;
   } catch {
