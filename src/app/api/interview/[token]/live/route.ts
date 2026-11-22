@@ -9,6 +9,7 @@ import { safeJsonParse } from "@/lib/sanitize";
 import { getInterviewMetaById } from "@/lib/google-drive";
 import {
   areInterviewQuestionsStarted,
+  canEngineerAttendInterview,
   getOrCreateLiveRoom,
   getRoomClientId,
   getRoomTalentId,
@@ -291,6 +292,15 @@ export async function POST(
     }
 
     if (action === "ENGINEER_START_AI") {
+      if (!canEngineerAttendInterview({ status: session.status, interviewMode: "AI" })) {
+        return NextResponse.json(
+          {
+            error:
+              "This AI interview has already been attended or marked Done and cannot be restarted.",
+          },
+          { status: 403 }
+        );
+      }
       if (!body.cameraOn || !body.voiceOn) {
         return NextResponse.json(
           { error: "Both Camera and Voice (Microphone) must be enabled before starting the AI interview." },
@@ -316,6 +326,48 @@ export async function POST(
         status: "IN_PROGRESS",
         questions,
       });
+    }
+
+    if (action === "ENGINEER_ABANDON_AI") {
+      if (session.status === "COMPLETED") {
+        return NextResponse.json({ ok: true, status: "COMPLETED" });
+      }
+      const submittedTranscript = Array.isArray(body.transcript)
+        ? (body.transcript as InterviewTranscriptEntry[])
+        : safeJsonParse<InterviewTranscriptEntry[]>(session.transcriptJson, []);
+      const questions = safeJsonParse<string[]>(session.questionsJson, []);
+      const nowIso = new Date().toISOString();
+      const entries: InterviewTranscriptEntry[] = questions.map((q, idx) => {
+        const saved = submittedTranscript[idx];
+        if (saved && saved.answer) {
+          return {
+            question: saved.question || q,
+            answer: saved.answer,
+            timestamp: saved.timestamp || nowIso,
+          };
+        }
+        return {
+          question: q,
+          answer: "(Interview exited / left before answering this question)",
+          timestamp: nowIso,
+        };
+      });
+      const { enriched, overallScore, aiSummary } = evaluateInterviewTranscript(entries);
+      const updated = await prisma.aiInterviewSession.update({
+        where: { id: session.id },
+        data: {
+          status: "COMPLETED",
+          transcriptJson: JSON.stringify(enriched),
+          aiSummary: `${aiSummary} (Session closed upon exit/navigation)`,
+          overallScore,
+          completedAt: new Date(),
+        },
+      });
+      await prisma.profileRequest.updateMany({
+        where: { id: session.pipelineRequestId, stage: "APPROVED" },
+        data: { stage: "INTERVIEW" },
+      });
+      return NextResponse.json({ ok: true, status: updated.status, interview: updated });
     }
 
     if (action === "SYNC_STATE") {

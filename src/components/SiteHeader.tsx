@@ -74,13 +74,16 @@ export function SiteHeader({
     <>
       <header className="sticky top-0 z-50 border-b border-slate-200 bg-white/95 backdrop-blur-md">
       {/* Main Corporate Navigation */}
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
+      <div className="mx-auto max-w-[1420px] px-3 sm:px-5 lg:px-6 h-14 flex items-center justify-between gap-2">
         <Link href="/" className="shrink-0" aria-label="Via Codos Home">
-          <ViaCodosLogo size={30} />
+          <ViaCodosLogo size={28} />
         </Link>
 
         {/* Desktop Links */}
-        <nav className="hidden lg:flex items-center gap-0.5" aria-label="Primary Navigation">
+        <nav
+          className="hidden xl:flex items-center justify-center gap-0.5 min-w-0 flex-1"
+          aria-label="Primary Navigation"
+        >
           {menuItems.map((item) => {
             const active =
               item.href !== "/" && Boolean(pathname?.startsWith(item.href));
@@ -89,7 +92,7 @@ export function SiteHeader({
                 key={item.id}
                 href={item.href}
                 target={item.openInNewTab ? "_blank" : undefined}
-                className={`whitespace-nowrap px-1.5 xl:px-2 py-1.5 rounded-lg text-[12px] xl:text-[12.5px] 2xl:text-[13px] font-medium transition ${
+                className={`whitespace-nowrap px-1.5 2xl:px-2 py-1.5 rounded-lg text-[11.5px] 2xl:text-[13px] font-medium transition ${
                   active
                     ? "bg-[#0A192F]/5 text-[#0A192F] font-semibold"
                     : "text-slate-700 hover:text-[#0A192F] hover:bg-slate-50"
@@ -102,25 +105,25 @@ export function SiteHeader({
         </nav>
 
         {/* Right Actions */}
-        <div className="hidden lg:flex items-center gap-2 shrink-0 whitespace-nowrap">
+        <div className="hidden xl:flex items-center gap-1.5 shrink-0 whitespace-nowrap">
           {loggedInUser ? (
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold">
+            <div className="inline-flex items-center gap-1 text-[11.5px] 2xl:text-xs font-semibold">
               {notificationScope && (
                 <PortalNotificationsPanel scope={notificationScope} variant="light" />
               )}
               <Link
                 href={loggedInUser.href}
                 title={`Signed in as ${loggedInUser.name}`}
-                className="inline-flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-[#0A192F] hover:bg-slate-100 transition"
+                className="inline-flex items-center gap-1 px-1.5 py-1.5 rounded-lg text-[#0A192F] hover:bg-slate-100 transition"
               >
                 <User className="h-3.5 w-3.5 text-[#0A192F] shrink-0" />
-                <span className="truncate max-w-[120px]">{loggedInUser.name}</span>
+                <span className="truncate max-w-[85px] 2xl:max-w-[125px]">{loggedInUser.name}</span>
               </Link>
               <span className="h-3.5 w-px bg-slate-300" aria-hidden="true" />
               <button
                 type="button"
                 onClick={() => setLogoutModalOpen(true)}
-                className="px-2 py-1.5 rounded-lg text-slate-600 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
+                className="px-1.5 py-1.5 rounded-lg text-slate-600 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
               >
                 Logout
               </button>
@@ -143,14 +146,14 @@ export function SiteHeader({
           )}
           <Link
             href="/talent"
-            className="rounded-full bg-[#0A192F] px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-[#1E3A8A] transition"
+            className="rounded-full bg-[#0A192F] px-3 py-1.5 text-[11.5px] 2xl:text-xs font-semibold text-white shadow-sm hover:bg-[#1E3A8A] transition"
           >
             Request Engineers
           </Link>
         </div>
 
-        {/* Mobile Toggle */}
-        <div className="lg:hidden flex items-center gap-1.5">
+        {/* Mobile / Compact Desktop Toggle */}
+        <div className="xl:hidden flex items-center gap-1.5 shrink-0">
           {notificationScope && (
             <PortalNotificationsPanel scope={notificationScope} variant="light" />
           )}
@@ -167,7 +170,7 @@ export function SiteHeader({
 
       {/* Mobile Drawer */}
       {mobileOpen && (
-        <div className="lg:hidden border-t border-slate-200 bg-white px-4 py-4 space-y-1">
+        <div className="xl:hidden border-t border-slate-200 bg-white px-4 py-4 space-y-1">
           {menuItems.map((item) => (
             <Link
               key={item.id}

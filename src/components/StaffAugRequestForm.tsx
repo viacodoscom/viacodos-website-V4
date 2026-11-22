@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { CheckCircle2, ArrowRight } from "lucide-react";
-import { validateEmailAddress, validatePhoneNumber } from "@/lib/sanitize";
+import { sanitizePhoneInput, validateEmailAddress, validatePhoneNumber } from "@/lib/sanitize";
 
 export function StaffAugRequestForm() {
   const searchParams = useSearchParams();
@@ -182,8 +182,11 @@ export function StaffAugRequestForm() {
           <input
             type="tel"
             inputMode="tel"
+            pattern="[+0-9\s().-]*"
             value={form.phone}
-            onChange={(e) => setForm({ ...form, phone: e.target.value })}
+            onChange={(e) =>
+              setForm({ ...form, phone: sanitizePhoneInput(e.target.value, true) })
+            }
             placeholder="e.g. +94 77 123 4567"
             className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-[#0A192F] focus:outline-none"
           />

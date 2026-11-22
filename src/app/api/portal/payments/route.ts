@@ -21,8 +21,11 @@ import {
   createDodoCheckoutSession,
   createPayHereCheckoutPayload,
   createPayPalOrder,
+  getBankTransferDetails,
   getPaymentProvidersStatus,
 } from "@/lib/payments";
+import { createPortalNotifications, lookupAdminNotifyEmail } from "@/lib/notifications";
+import { dispatchEmail } from "@/lib/email";
 import { getEngineerContractForPipeline } from "@/lib/legal-templates";
 
 export async function GET() {
@@ -45,6 +48,9 @@ export async function GET() {
     );
     return {
       ...plan,
+      planType: due.planType,
+      priceConfigured: due.priceConfigured,
+      paymentGateLocked: Boolean(Number(plan.paymentGateLocked ?? 0) === 1),
       amountDueNowUsd: due.amountUsd,
       cycleLabel: due.cycleLabel,
       nextPurpose: due.purpose,
@@ -52,7 +58,13 @@ export async function GET() {
     };
   });
 
-  return NextResponse.json({ providers, transactions, billingPlans, invoices });
+  return NextResponse.json({
+    providers,
+    bankDetails: getBankTransferDetails(),
+    transactions,
+    billingPlans,
+    invoices,
+  });
 }
 
 export async function POST(req: NextRequest) {
@@ -109,17 +121,21 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, transaction: updated });
     }
 
-    if (action !== "INITIATE") {
+    if (action !== "INITIATE" && action !== "START_BANK_TRANSFER") {
       return NextResponse.json({ error: "Unsupported payment action." }, { status: 400 });
     }
 
-    const provider = String(body.provider || "").toUpperCase() as PaymentProvider;
+    const provider = (
+      action === "START_BANK_TRANSFER"
+        ? "BANK_TRANSFER"
+        : String(body.provider || "").toUpperCase()
+    ) as PaymentProvider;
     const requestedPurpose = String(body.purpose || "").toUpperCase() as PaymentPurpose;
     const targetId = String(body.targetId || "").trim();
 
-    if (!["PAYHERE", "DODO", "PAYPAL"].includes(provider)) {
+    if (!["PAYHERE", "DODO", "PAYPAL", "BANK_TRANSFER"].includes(provider)) {
       return NextResponse.json(
-        { error: "Invalid payment provider. Choose PayHere, Dodo Payments, or PayPal." },
+        { error: "Invalid payment provider. Choose PayHere, Dodo Payments, PayPal, or Bank Transfer." },
         { status: 400 }
       );
     }
@@ -195,14 +211,56 @@ export async function POST(req: NextRequest) {
       }
       const plan = await ensureMonthlyBillingPlanForPipeline(pipe);
       const due = getCycleDueDetails(plan);
+      if (!due.priceConfigured || due.amountUsd <= 0) {
+        return NextResponse.json(
+          {
+            error:
+              "Payment pricing has not been published by Via Codos Admin yet. Please wait for Admin to finalize the price and plan type after the Management Meeting.",
+          },
+          { status: 400 }
+        );
+      }
       amountUsd = due.amountUsd;
       purpose = due.purpose;
       itemLabel = `${due.cycleLabel} — ${plan.profileCode} (${plan.roleTitle})`;
     }
 
+    const bankReference = String(body.bankReference || "").trim().slice(0, 120);
+    const senderBank = String(body.senderBank || "").trim().slice(0, 100);
+    if (action === "INITIATE" && provider === "BANK_TRANSFER" && bankReference.length < 3) {
+      return NextResponse.json(
+        { error: "Enter your Bank Transfer Reference / Receipt No. (at least 3 characters)." },
+        { status: 400 }
+      );
+    }
+
     const client = await prisma.clientUser.findUnique({ where: { id: session.clientId } });
     if (!client) {
       return NextResponse.json({ error: "Client account not found." }, { status: 404 });
+    }
+
+    if (action === "START_BANK_TRANSFER") {
+      const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+      const tx = await createPaymentTransaction({
+        clientId: client.id,
+        purpose,
+        targetId,
+        itemLabel,
+        provider: "BANK_TRANSFER",
+        amountUsd,
+        currency: "USD",
+        bankSlipExpiresAt: expiresAt,
+      });
+
+      return NextResponse.json({
+        provider: "BANK_TRANSFER",
+        mode: "BANK_TRANSFER_TIMER",
+        orderRef: tx.orderRef,
+        amountUsd,
+        itemLabel,
+        expiresAt,
+        bankDetails: getBankTransferDetails(),
+      });
     }
 
     const tx = await createPaymentTransaction({
@@ -214,6 +272,59 @@ export async function POST(req: NextRequest) {
       amountUsd,
       currency: "USD",
     });
+
+    if (provider === "BANK_TRANSFER") {
+      const refNote = senderBank ? `${bankReference} (${senderBank})` : bankReference;
+      await attachExternalPaymentRef(tx.orderRef, refNote);
+
+      await recordAuditLog({
+        actorEmail: session.email,
+        actorRole: "CLIENT",
+        action: "BANK_TRANSFER_SUBMITTED",
+        entityType: "PaymentTransaction",
+        entityId: tx.id,
+        entityLabel: `${tx.orderRef} (BANK_TRANSFER)`,
+        summary: `${client.companyName} submitted bank transfer reference "${refNote}" for $${amountUsd} USD (${itemLabel}).`,
+      });
+
+      try {
+        await dispatchEmail({
+          toEmail: await lookupAdminNotifyEmail(),
+          ccEmail: client.email,
+          subject: `Bank Transfer Reference Submitted [${tx.orderRef}] — $${amountUsd} USD`,
+          bodyText: `Hello Via Codos Finance,\n\n${client.companyName} (${client.email}) has submitted a Bank Transfer payment awaiting verification.\n\nOrder Reference: ${tx.orderRef}\nItem: ${itemLabel}\nAmount: $${amountUsd.toLocaleString()} USD\nTransfer Reference: ${refNote}\n\nVerify and approve this transfer in Admin Panel -> Payments & Billing to mark paid and unlock client tasks.\n\nRegards,\nVia Codos Platform`,
+          relatedEntity: `PaymentTransaction:${tx.id}`,
+        });
+      } catch (emailErr) {
+        console.error("Bank transfer notification email warning:", emailErr);
+      }
+
+      await createPortalNotifications([
+        {
+          recipientRole: "ADMIN",
+          recipientId: "ALL_ADMINS",
+          category: "PAYMENT",
+          title: `Bank Transfer Submitted: $${amountUsd.toLocaleString()} USD (${client.companyName})`,
+          message: `${client.companyName} submitted Ref "${refNote}" (${tx.orderRef}). Review & Approve in Payments & Billing.`,
+          linkUrl: "/admin",
+        },
+        {
+          recipientRole: "CLIENT",
+          recipientId: client.id,
+          category: "PAYMENT",
+          title: `Bank Transfer Pending Verification (${tx.orderRef})`,
+          message: `Reference "${refNote}" received for $${amountUsd.toLocaleString()} USD. Via Codos Admin will verify and confirm your settlement shortly.`,
+          linkUrl: "/portal",
+        },
+      ]);
+
+      return NextResponse.json({
+        provider: "BANK_TRANSFER",
+        mode: "MANUAL_VERIFICATION",
+        orderRef: tx.orderRef,
+        message: `Bank transfer reference "${refNote}" (${tx.orderRef}) submitted! Admin will verify receipt and confirm your settlement.`,
+      });
+    }
 
     if (provider === "PAYHERE") {
       const payhere = createPayHereCheckoutPayload({

@@ -4,6 +4,11 @@ import { getClientSession } from "@/lib/auth";
 import { dispatchEmail } from "@/lib/email";
 import { createPortalNotifications, lookupEngineerNotificationContact } from "@/lib/notifications";
 import {
+  getMonthlyBillingPlanByPipelineId,
+  isPlanCollaborationLocked,
+  processAutoDueBillingPlans,
+} from "@/lib/payment-store";
+import {
   createClientEngineerMessage,
   createEngineerTask,
   listEngineerTasks,
@@ -69,7 +74,19 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error:
-            "Complete the full hiring pipeline (including Step 6 Payment) before assigning tasks or messaging the engineer directly.",
+            "Complete the full hiring pipeline (including Initial 20% Step 6 Payment) before assigning tasks or messaging the engineer directly. Meanwhile, you can communicate only with Via Codos Management.",
+        },
+        { status: 403 }
+      );
+    }
+
+    await processAutoDueBillingPlans({ clientId: session.clientId });
+    const activePlan = await getMonthlyBillingPlanByPipelineId(pipe.id);
+    if (isPlanCollaborationLocked(activePlan)) {
+      return NextResponse.json(
+        {
+          error:
+            "Payment requested by Via Codos Admin is pending settlement. Complete the payment in your Payments tab to unlock task assignment and direct engineer communication. Until settled, you can communicate only with Via Codos Management.",
         },
         { status: 403 }
       );

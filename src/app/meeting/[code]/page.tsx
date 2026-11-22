@@ -26,6 +26,40 @@ export default async function OnlineMeetingRoomPage({
     redirect(`/admin/meeting/${code}`);
   }
 
+  if (
+    authResult.status === "AUTHORIZED" &&
+    authResult.participant.role === "engineer" &&
+    authResult.participant.meta.meetingStatus === "COMPLETED"
+  ) {
+    return (
+      <PublicShell>
+        <section className="py-16 bg-[#F8FAFC] min-h-[75vh]">
+          <div className="mx-auto max-w-xl px-4">
+            <div className="rounded-2xl border border-emerald-200 bg-white p-8 shadow-sm text-center space-y-4">
+              <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-700">
+                <ShieldAlert className="h-6 w-6" />
+              </div>
+              <h1 className="font-heading text-xl font-extrabold text-[#0A0F1A]">
+                Session Marked Done — Re-Attendance Locked
+              </h1>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                This interview / meeting room has already been marked Completed (Done) and cannot be re-attended.
+              </p>
+              <div className="pt-2">
+                <Link
+                  href="/engineer"
+                  className="inline-flex items-center justify-center rounded-full bg-[#0A192F] px-6 py-2.5 text-xs font-bold text-white hover:bg-[#1D4ED8] transition"
+                >
+                  Return to Engineer Portal →
+                </Link>
+              </div>
+            </div>
+          </div>
+        </section>
+      </PublicShell>
+    );
+  }
+
   if (authResult.status === "NOT_FOUND" || authResult.status === "FORBIDDEN") {
     return (
       <PublicShell>

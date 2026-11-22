@@ -187,7 +187,7 @@ export const PIPELINE_AGREEMENT_SPECS: PipelineAgreementSpec[] = [
 <h3>3. Commercial Terms</h3>
 <table>
   <tbody>
-    <tr><td><strong>Monthly Fee</strong></td><td>USD \${{monthlyRateUsd}} / month (Initial Onboarding Deposit: 50% at onboarding; 1st month balance and recurring monthly fee payable via Client Portal Payments tab)</td></tr>
+    <tr><td><strong>Engagement Fee</strong></td><td>USD \${{monthlyRateUsd}} / cycle (20% Initial Pipeline Deposit at onboarding; 80% remaining after 1st month/week/task finishes; 100% per subsequent cycle via Client Portal Payments tab)</td></tr>
     <tr><td><strong>Payment Gateways</strong></td><td>PayHere · Dodo Payments · PayPal (with official PDF Monthly Payslips)</td></tr>
     <tr><td><strong>Payment Terms</strong></td><td>Settled via Client Portal per recurring due date configured in Admin Billing Plan</td></tr>
     <tr><td><strong>Currency</strong></td><td>USD</td></tr>
@@ -402,7 +402,8 @@ export async function ensurePipelineSignatureSuiteForRequest(
   for (const { spec, doc } of templateEntries) {
     const existing = keptByDocId.get(doc.id);
     if (existing) {
-      if (existing.status !== "SIGNED" && existing.documentVersion !== doc.version) {
+      const isAdminEdited = String(existing.createdBy || "").startsWith("admin-edited:");
+      if (existing.status !== "SIGNED" && !isAdminEdited && existing.documentVersion !== doc.version) {
         const refreshedHtml = renderAgreementTemplateHtml(doc.contentHtml, renderVars);
         const updated = await prisma.signatureRequest.update({
           where: { id: existing.id },
@@ -628,7 +629,14 @@ export async function getEngineerContractForPipeline(pipelineRequestId: string) 
   });
 }
 
-export async function releaseEngineerEmploymentContractForPipeline(pipelineRequestId: string) {
+export function canAdminEditSignatureRequest(
+  sigReq: { status?: string | null } | null | undefined
+): boolean {
+  if (!sigReq) return false;
+  return String(sigReq.status || "").toUpperCase() !== "SIGNED";
+}
+
+export async function prepareEngineerEmploymentContractDraft(pipelineRequestId: string) {
   const pipe = await prisma.profileRequest.findUnique({
     where: { id: pipelineRequestId },
     include: { client: true, talent: true, meetings: true },
@@ -643,16 +651,12 @@ export async function releaseEngineerEmploymentContractForPipeline(pipelineReque
   if (!meetingFinished) {
     return {
       error:
-        "Client must finish the 3-way Management meeting before releasing the Employment Agreement to the engineer.",
+        "Client must finish the 3-way Management meeting before preparing or releasing the Employment Agreement to the engineer.",
       status: 400 as const,
     };
   }
 
   const existing = await getEngineerContractForPipeline(pipe.id);
-  if (existing) {
-    return { signatureRequest: existing, alreadyReleased: true };
-  }
-
   const accRows = await prisma.$queryRaw<
     Array<{ id: string; email: string; name: string; applicationId: string | null }>
   >`
@@ -674,9 +678,12 @@ export async function releaseEngineerEmploymentContractForPipeline(pipelineReque
     orderBy: { createdAt: "desc" },
   });
 
-  const engineerName = app?.applicantName || acc?.name || pipe.talent.displayName || pipe.talent.profileCode;
+  const engineerName =
+    app?.applicantName || acc?.name || pipe.talent.displayName || pipe.talent.profileCode;
   const engineerEmail =
-    acc?.email || app?.applicantEmail || `engineer.${pipe.talent.profileCode.toLowerCase()}@viacodos.com`;
+    acc?.email ||
+    app?.applicantEmail ||
+    `engineer.${pipe.talent.profileCode.toLowerCase()}@viacodos.com`;
   const notesMatch = String(app?.screeningNotes || "").match(
     /NIC:\s*([^|]+)\s*\|\s*Address:\s*([^|]+)/i
   );
@@ -684,7 +691,7 @@ export async function releaseEngineerEmploymentContractForPipeline(pipelineReque
   const template = await ensureEmploymentContractTemplate();
   const effectiveDate = new Date().toISOString().slice(0, 10);
 
-  const renderedHtml = sanitizeRichHtml(
+  const defaultHtml = sanitizeRichHtml(
     template.contentHtml
       .replace(/\{\{effectiveDate\}\}/g, escapeHtml(effectiveDate))
       .replace(/\{\{employeeName\}\}/g, escapeHtml(engineerName))
@@ -696,18 +703,74 @@ export async function releaseEngineerEmploymentContractForPipeline(pipelineReque
       .replace(/\{\{discipline\}\}/g, escapeHtml(pipe.talent.domainName))
       .replace(
         /\{\{expectedRateUsd\}\}/g,
-        escapeHtml(String(app?.expectedMonthlyRateUsd || pipe.talent.monthlyRateUsd || "Agreed Rate"))
+        escapeHtml(
+          String(app?.expectedMonthlyRateUsd || pipe.talent.monthlyRateUsd || "Agreed Rate")
+        )
       )
   );
+  const defaultTitle = `Employment Agreement — ${pipe.talent.profileCode} (${pipe.client.companyName})`;
+
+  return {
+    pipe,
+    template,
+    existing,
+    engineerName,
+    engineerEmail,
+    documentTitle: existing?.documentTitle || defaultTitle,
+    renderedHtml: existing?.renderedHtml || defaultHtml,
+  };
+}
+
+export async function releaseEngineerEmploymentContractForPipeline(
+  pipelineRequestId: string,
+  custom?: { documentTitle?: string; renderedHtml?: string }
+) {
+  const prep = await prepareEngineerEmploymentContractDraft(pipelineRequestId);
+  if ("error" in prep) {
+    return { error: prep.error, status: prep.status };
+  }
+  const { pipe, template, existing, engineerName, engineerEmail } = prep;
+  const finalTitle = custom?.documentTitle?.trim() || prep.documentTitle;
+  const finalHtml = custom?.renderedHtml?.trim()
+    ? sanitizeRichHtml(custom.renderedHtml)
+    : prep.renderedHtml;
+
+  if (existing) {
+    if (canAdminEditSignatureRequest(existing) && (custom?.documentTitle || custom?.renderedHtml)) {
+      const updated = await prisma.signatureRequest.update({
+        where: { id: existing.id },
+        data: {
+          documentTitle: finalTitle,
+          renderedHtml: finalHtml,
+        },
+      });
+      return {
+        signatureRequest: updated,
+        alreadyReleased: true,
+        updatedContent: true,
+        engineerEmail,
+        engineerName,
+        pipe,
+      };
+    }
+    return {
+      signatureRequest: existing,
+      alreadyReleased: true,
+      updatedContent: false,
+      engineerEmail,
+      engineerName,
+      pipe,
+    };
+  }
 
   const token = `sign-${crypto.randomBytes(10).toString("hex")}`;
   const created = await prisma.signatureRequest.create({
     data: {
       token,
       documentId: template.id,
-      documentTitle: `Employment Agreement — ${pipe.talent.profileCode} (${pipe.client.companyName})`,
+      documentTitle: finalTitle,
       documentVersion: template.version,
-      renderedHtml,
+      renderedHtml: finalHtml,
       clientName: engineerName,
       clientEmail: engineerEmail,
       clientCompany: `${pipe.client.companyName} · ${pipe.talent.profileCode}`,
@@ -723,7 +786,14 @@ export async function releaseEngineerEmploymentContractForPipeline(pipelineReque
     });
   }
 
-  return { signatureRequest: created, alreadyReleased: false, engineerEmail, engineerName, pipe };
+  return {
+    signatureRequest: created,
+    alreadyReleased: false,
+    updatedContent: false,
+    engineerEmail,
+    engineerName,
+    pipe,
+  };
 }
 
 export type AgreementDownloadActor =

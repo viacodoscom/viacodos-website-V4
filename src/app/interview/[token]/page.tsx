@@ -4,7 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { ShieldAlert } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { getClientSession, getEngineerSession } from "@/lib/auth";
-import { areInterviewQuestionsStarted } from "@/lib/live-interview";
+import { areInterviewQuestionsStarted, canEngineerAttendInterview } from "@/lib/live-interview";
 import { getInterviewMetaById } from "@/lib/google-drive";
 import { safeJsonParse } from "@/lib/sanitize";
 import { PublicShell } from "@/components/SiteChrome";
@@ -100,6 +100,43 @@ export default async function InterviewPage({
   const meta = await getInterviewMetaById(session.id);
   if (meta?.interviewMode === "LIVE" && meta.meetingCode && session.status !== "COMPLETED") {
     redirect(`/meeting/${meta.meetingCode}`);
+  }
+
+  if (
+    viewerRole === "candidate" &&
+    !canEngineerAttendInterview({
+      status: session.status,
+      interviewMode: meta?.interviewMode || "AI",
+    })
+  ) {
+    return (
+      <PublicShell>
+        <section className="py-16 bg-[#F8FAFC] min-h-[75vh]">
+          <div className="mx-auto max-w-xl px-4">
+            <div className="rounded-2xl border border-emerald-200 bg-white p-8 shadow-sm text-center space-y-4">
+              <div className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 text-emerald-700">
+                <ShieldAlert className="h-6 w-6" />
+              </div>
+              <h1 className="font-heading text-xl font-extrabold text-[#0A0F1A]">
+                Interview Already Attended — Re-Attendance Locked
+              </h1>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                This {meta?.interviewMode === "LIVE" ? "Live Interview" : "AI Interview"} ({session.pipelineRequest.talent.profileCode}) is already{" "}
+                <strong>{session.status === "COMPLETED" ? "Completed (Done)" : "Started / Closed"}</strong>. Engineers are permitted a single attempt and cannot re-attend or restart after navigating back or finishing.
+              </p>
+              <div className="pt-2">
+                <Link
+                  href="/engineer"
+                  className="inline-flex items-center justify-center rounded-full bg-[#0A192F] px-6 py-2.5 text-xs font-bold text-white hover:bg-[#1D4ED8] transition"
+                >
+                  Return to Engineer Portal →
+                </Link>
+              </div>
+            </div>
+          </div>
+        </section>
+      </PublicShell>
+    );
   }
 
   const questions = safeJsonParse<string[]>(session.questionsJson, []);

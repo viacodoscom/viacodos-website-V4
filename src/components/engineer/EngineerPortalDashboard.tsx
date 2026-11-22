@@ -23,6 +23,7 @@ import {
   Video,
 } from "lucide-react";
 import { PortalManagementConnectPanel } from "@/components/PortalManagementConnectPanel";
+import { canEngineerAttendInterview } from "@/lib/live-interview";
 import { MeetingTimeWithAllTimezones } from "@/components/TimezoneSchedulingTools";
 import { getExternalMeetingPlatformLabel } from "@/lib/timezone";
 import { useE2eePortalChannel } from "@/lib/use-e2ee-chat";
@@ -355,7 +356,9 @@ export function EngineerPortalDashboard() {
   const allMeetings = data.engagements.flatMap((eng) =>
     eng.meetings.map((m) => ({ ...m, engagement: eng }))
   );
-  const upcomingInterviews = allInterviews.filter((iv) => iv.status !== "COMPLETED");
+  const upcomingInterviews = allInterviews.filter((iv) =>
+    canEngineerAttendInterview({ status: iv.status, interviewMode: iv.interviewMode || "AI" })
+  );
   const liveInterviewMeetings = allInterviews.filter((iv) => iv.interviewMode === "LIVE");
   const filteredTasks = data.tasks.filter(
     (t) => taskFilter === "ALL" || t.status === taskFilter
@@ -876,7 +879,17 @@ export function EngineerPortalDashboard() {
                       </div>
 
                       <div className="flex flex-wrap gap-2.5">
-                        {iv.interviewMode === "LIVE" && iv.meetingUrl ? (
+                        {!canEngineerAttendInterview({
+                          status: iv.status,
+                          interviewMode: iv.interviewMode || "AI",
+                        }) ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-800">
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            {iv.status === "COMPLETED"
+                              ? "Interview Done — Re-Attendance Locked"
+                              : "Already Attended — Single Attempt Used"}
+                          </span>
+                        ) : iv.interviewMode === "LIVE" && iv.meetingUrl ? (
                           <a
                             href={iv.meetingUrl}
                             className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"

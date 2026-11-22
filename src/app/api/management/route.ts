@@ -9,6 +9,10 @@ import {
 } from "@/lib/notifications";
 import { recordAuditLog } from "@/lib/audit";
 import { listAllEngineerAccounts } from "@/lib/engineer-store";
+import {
+  ensureMonthlyBillingPlanForPipeline,
+  updateBillingPlanByAdmin,
+} from "@/lib/payment-store";
 import { validateOptionalHttpUrl } from "@/lib/sanitize";
 import {
   formatInstantInTimezone,
@@ -222,6 +226,24 @@ export async function POST(req: NextRequest) {
         await prisma.profileRequest.update({
           where: { id: pipe.id },
           data: { stage: "CONTRACT" },
+        });
+      }
+
+      const createdPlan = await ensureMonthlyBillingPlanForPipeline({
+        id: pipe.id,
+        clientId: pipe.clientId,
+        talentId: pipe.talentId,
+        stage: "CONTRACT",
+        talent: pipe.talent,
+      });
+      if (Number(body.fullPriceUsd || 0) > 0 && createdPlan) {
+        await updateBillingPlanByAdmin({
+          planId: createdPlan.id,
+          planType: body.planType ? String(body.planType) : "MONTHLY",
+          totalDurationCycles:
+            body.totalDurationCycles !== undefined ? Number(body.totalDurationCycles) : undefined,
+          fullMonthlyRateUsd: Number(body.fullPriceUsd),
+          nextDueDate: body.nextDueDate ? String(body.nextDueDate) : undefined,
         });
       }
 

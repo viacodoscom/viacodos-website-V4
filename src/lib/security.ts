@@ -257,7 +257,7 @@ const FORBIDDEN_FILENAME_EXTS = new Set([
 const UPLOAD_LIMIT_BYTES: Record<"media" | "cv" | "recording", number> = {
   media: 10 * 1024 * 1024,
   cv: 5 * 1024 * 1024,
-  recording: 25 * 1024 * 1024,
+  recording: 100 * 1024 * 1024,
 };
 
 export function resolveUploadStorageDir(

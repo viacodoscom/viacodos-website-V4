@@ -289,6 +289,8 @@ export function AiInterviewerRoom({
   const questionsCountRef = useRef<number>(initialQuestions.length);
   const prevQuestionsStartedRef = useRef<boolean>(initialStartedQ);
   const startedRef = useRef<boolean>(false);
+  const statusRef = useRef<string>(existingStatus);
+  const transcriptRef = useRef<TranscriptEntry[]>(existingTranscript);
   const localScreenSharingRef = useRef<boolean>(false);
   const camEnabledRef = useRef<boolean>(false);
   const speechRecRef = useRef<SpeechRecLike | null>(null);
@@ -314,6 +316,97 @@ export function AiInterviewerRoom({
   useEffect(() => {
     startedRef.current = started;
   }, [started]);
+
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
+
+  useEffect(() => {
+    transcriptRef.current = transcript;
+  }, [transcript]);
+
+  // Lock single-attempt AI interview if Engineer navigates Back or leaves the room after starting
+  useEffect(() => {
+    if (
+      viewerRole !== "candidate" ||
+      interviewMode !== "AI" ||
+      !started ||
+      status === "COMPLETED" ||
+      typeof window === "undefined"
+    ) {
+      return;
+    }
+
+    const sendAbandonBeacon = () => {
+      try {
+        const payload = JSON.stringify({
+          role: "candidate",
+          action: "ENGINEER_ABANDON_AI",
+          transcript: transcriptRef.current,
+        });
+        if (navigator.sendBeacon) {
+          navigator.sendBeacon(
+            `/api/interview/${token}/live`,
+            new Blob([payload], { type: "application/json" })
+          );
+        } else {
+          void fetch(`/api/interview/${token}/live`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: payload,
+            keepalive: true,
+          });
+        }
+      } catch {
+        // Best-effort beacon on exit
+      }
+    };
+
+    try {
+      window.history.pushState({ vcAiLock: true }, "", window.location.href);
+    } catch {
+      // Ignore history restriction
+    }
+
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (startedRef.current && statusRef.current !== "COMPLETED") {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+
+    const onPageHide = () => {
+      if (startedRef.current && statusRef.current !== "COMPLETED") {
+        sendAbandonBeacon();
+      }
+    };
+
+    const onPopState = () => {
+      if (!startedRef.current || statusRef.current === "COMPLETED") return;
+      sendAbandonBeacon();
+      statusRef.current = "COMPLETED";
+      setStatus("COMPLETED");
+      setStarted(false);
+      startedRef.current = false;
+      localStreamRef.current?.getTracks().forEach((t) => t.stop());
+      localStreamRef.current = null;
+      setCompletedInfo({
+        summary:
+          "Interview session was exited via browser Back navigation and is now marked Done. Re-attendance is not permitted.",
+        score: 0,
+        recordingUrl: null,
+      });
+    };
+
+    window.addEventListener("beforeunload", onBeforeUnload);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("popstate", onPopState);
+    };
+  }, [interviewMode, started, status, token, viewerRole]);
 
   useEffect(() => {
     localScreenSharingRef.current = isLocalScreenSharing;
@@ -1333,7 +1426,15 @@ export function AiInterviewerRoom({
               streamToRecord = new MediaStream(mixedTracks);
             }
           }
-          const recorder = new MediaRecorder(streamToRecord);
+          let recorder: MediaRecorder;
+          try {
+            recorder = new MediaRecorder(streamToRecord, {
+              videoBitsPerSecond: 400_000,
+              audioBitsPerSecond: 64_000,
+            });
+          } catch {
+            recorder = new MediaRecorder(streamToRecord);
+          }
           chunksRef.current = [];
           recorder.ondataavailable = (e) => {
             if (e.data.size > 0) chunksRef.current.push(e.data);
@@ -1440,11 +1541,44 @@ export function AiInterviewerRoom({
         fd.append("recording", videoBlob, `interview-${token}.webm`);
       }
 
-      const finishRes = await fetch(`/api/interview/${token}`, {
+      let finishRes = await fetch(`/api/interview/${token}`, {
         method: "POST",
         body: fd,
       });
-      const finishData = await finishRes.json().catch(() => ({}));
+      let finishData = await finishRes.json().catch(() => ({}));
+
+      // Fallback: if oversized/multipart FormData failed, commit the JSON transcript reliably first, then retry recording upload
+      if (!finishRes.ok) {
+        const jsonRes = await fetch(`/api/interview/${token}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            completeAiInterview: "1",
+            transcriptJson: JSON.stringify(finalTranscript),
+          }),
+        });
+        const jsonData = await jsonRes.json().catch(() => ({}));
+        if (jsonRes.ok) {
+          finishRes = jsonRes;
+          finishData = jsonData;
+          if (videoBlob && videoBlob.size > 0) {
+            try {
+              const recFd = new FormData();
+              recFd.append("recordingOnly", "1");
+              recFd.append("recording", videoBlob, `interview-${token}.webm`);
+              const recUp = await fetch(`/api/interview/${token}`, { method: "POST", body: recFd });
+              if (recUp.ok) {
+                const recData = await recUp.json().catch(() => ({}));
+                if (recData?.interview?.recordingUrl) {
+                  finishData = { ...finishData, interview: recData.interview, meta: recData.meta || finishData.meta };
+                }
+              }
+            } catch {
+              // Transcript saved even if video upload exceeded server limits
+            }
+          }
+        }
+      }
 
       if (finishRes.ok) {
         localStreamRef.current?.getTracks().forEach((t) => t.stop());

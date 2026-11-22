@@ -416,20 +416,43 @@ export function AdminClientManagementPanel({
                             <p className="text-slate-500">No active billing schedules or invoices.</p>
                           ) : (
                             <div className="space-y-2">
-                              {clientPlans.map((bp) => (
+                              {clientPlans.map((bp) => {
+                                const pType = bp.planType || "MONTHLY";
+                                const unitWord = pType === "WEEKLY" ? "wk" : pType === "TASK_BASED" ? "task" : "mo";
+                                return (
                                 <div
                                   key={bp.id}
-                                  className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2"
+                                  className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 space-y-0.5"
                                 >
-                                  <div className="font-bold text-[#0A0F1A]">
-                                    {bp.profileCode} — ${bp.fullMonthlyRateUsd}/mo ({bp.status})
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="font-bold text-[#0A0F1A]">
+                                      {bp.profileCode} — {pType.replace("_", "-")} Plan
+                                      {pType !== "TASK_BASED" && Number(bp.totalDurationCycles ?? 0) > 0
+                                        ? ` (${bp.totalDurationCycles} ${pType === "WEEKLY" ? "wks" : "mos"})`
+                                        : ""}{" "}
+                                      {bp.priceConfigured
+                                        ? `($${bp.fullMonthlyRateUsd}/${unitWord})`
+                                        : "(Awaiting Admin Price)"}
+                                    </div>
+                                    <span
+                                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                        bp.paymentGateLocked
+                                          ? "bg-rose-100 text-rose-800"
+                                          : "bg-emerald-100 text-emerald-800"
+                                      }`}
+                                    >
+                                      {bp.paymentGateLocked ? "Tasks Locked Until Paid" : bp.status}
+                                    </span>
                                   </div>
                                   <div className="text-[11px] text-slate-600">
-                                    Cycle #{bp.currentCycleNumber}: {bp.cycleLabel} · Due:{" "}
+                                    Cycle #{bp.currentCycleNumber}: {bp.cycleLabel} · Initial 20%:{" "}
+                                    <strong>${bp.initialDepositUsd}</strong> · 80% Balance:{" "}
+                                    <strong>${bp.firstMonthBalanceUsd}</strong> · Due:{" "}
                                     <strong>${bp.amountDueNowUsd}</strong> on {bp.nextDueDate}
                                   </div>
                                 </div>
-                              ))}
+                                );
+                              })}
                               {clientInvoices.slice(0, 5).map((inv) => (
                                 <div
                                   key={inv.id}

@@ -39,6 +39,24 @@ export function getPaymentProvidersStatus(): Record<PaymentProvider, ProviderSta
       mode: process.env.PAYPAL_MODE === "live" ? "live" : "sandbox",
       missingEnv: paypalMissing,
     },
+    BANK_TRANSFER: {
+      configured: true,
+      mode: "direct_transfer",
+      missingEnv: [],
+    },
+  };
+}
+
+export function getBankTransferDetails() {
+  return {
+    beneficiaryName: process.env.BANK_TRANSFER_ACCOUNT_NAME || "Via Codos (Pvt) Ltd",
+    bankName: process.env.BANK_TRANSFER_BANK_NAME || "Contact Via Codos Finance / Configured Bank",
+    accountNumber: process.env.BANK_TRANSFER_ACCOUNT_NO || "Available via info@viacodos.com",
+    swiftCode: process.env.BANK_TRANSFER_SWIFT || "Configured via .env (BANK_TRANSFER_SWIFT)",
+    branchName: process.env.BANK_TRANSFER_BRANCH || "Galle / Sri Lanka",
+    instructions:
+      process.env.BANK_TRANSFER_INSTRUCTIONS ||
+      "Include your Profile Code & Order Reference in the transfer remarks, then submit your bank receipt/reference number below for Admin verification.",
   };
 }
 

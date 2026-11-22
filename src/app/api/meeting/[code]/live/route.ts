@@ -222,12 +222,6 @@ export async function POST(
           { status: 403 }
         );
       }
-      if (auth.role === "engineer") {
-        return NextResponse.json(
-          { error: "Only Clients or Via Codos Managers can finalize the meeting session." },
-          { status: 403 }
-        );
-      }
 
       if (auth.meta.isThreeWay && auth.meta.pipelineMeetingId) {
         await prisma.managementMeeting.update({
@@ -247,7 +241,7 @@ export async function POST(
         await markManagementPortalRoomCompleted(code);
         const linkedInterviewMeta = await getInterviewMetaByMeetingCode(code);
         if (linkedInterviewMeta) {
-          await prisma.aiInterviewSession.update({
+          const updatedIv = await prisma.aiInterviewSession.update({
             where: { id: linkedInterviewMeta.interviewId },
             data: {
               status: "COMPLETED",
@@ -255,6 +249,11 @@ export async function POST(
               overallScore: 100,
               completedAt: new Date(),
             },
+            select: { pipelineRequestId: true },
+          });
+          await prisma.profileRequest.updateMany({
+            where: { id: updatedIv.pipelineRequestId, stage: "APPROVED" },
+            data: { stage: "INTERVIEW" },
           });
         }
       }

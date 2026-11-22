@@ -29,6 +29,7 @@ import {
 } from "../src/lib/security";
 import {
   anonymizeTalentProfile,
+  sanitizePhoneInput,
   sanitizeRichHtml,
   validateEmailAddress,
   validateNicOrPassport,
@@ -39,6 +40,15 @@ import {
 import { createPayHereCheckoutPayload, verifyPayHereNotifySignature } from "../src/lib/payments";
 import { parseAllowedClientIds } from "../src/lib/management-store";
 import { isNotificationVisibleToActor } from "../src/lib/notifications";
+import {
+  advanceDateByOneWeek,
+  computeBillingBreakdown,
+  computeNextBillingStateOnSettlement,
+  getCycleDueDetails,
+  isPlanCollaborationLocked,
+} from "../src/lib/payment-store";
+import { canAdminEditSignatureRequest } from "../src/lib/legal-templates";
+import { canEngineerAttendInterview } from "../src/lib/live-interview";
 import {
   decryptCompactPayloadWithAesKey,
   decryptTextMessageForDevice,
@@ -639,5 +649,147 @@ test("Notification Visibility Isolation: strict per-role and per-tenant isolatio
     isNotificationVisibleToActor(eng1TaskNotif, { role: "ENGINEER", talentId: "" }),
     false
   );
+});
+
+test("Billing Plans: Monthly/Weekly/Task-Based 20%-80%-100% split, admin pricing gate, and collaboration lock", () => {
+  const breakdownMonthly = computeBillingBreakdown(2500, "MONTHLY");
+  assert.equal(breakdownMonthly.planType, "MONTHLY");
+  assert.equal(breakdownMonthly.initialDepositUsd, 500); // 20%
+  assert.equal(breakdownMonthly.afterFinishBalanceUsd, 2000); // 80%
+  assert.equal(breakdownMonthly.subsequentFullUsd, 2500); // 100%
+
+  const breakdownWeekly = computeBillingBreakdown(1000, "WEEKLY");
+  assert.equal(breakdownWeekly.planType, "WEEKLY");
+  assert.equal(breakdownWeekly.initialDepositUsd, 200);
+  assert.equal(breakdownWeekly.afterFinishBalanceUsd, 800);
+  assert.equal(breakdownWeekly.subsequentFullUsd, 1000);
+
+  const breakdownTask = computeBillingBreakdown(1500, "TASK_BASED");
+  assert.equal(breakdownTask.planType, "TASK_BASED");
+  assert.equal(breakdownTask.initialDepositUsd, 300);
+  assert.equal(breakdownTask.afterFinishBalanceUsd, 1200);
+  assert.equal(breakdownTask.subsequentFullUsd, 1500);
+
+  const basePlan = {
+    id: "plan_1",
+    pipelineRequestId: "pipe_1",
+    clientId: "client_1",
+    talentId: "tal_1",
+    profileCode: "VC-IT-681",
+    roleTitle: "AI Specialist",
+    fullMonthlyRateUsd: 2000,
+    initialDepositUsd: 400,
+    firstMonthBalanceUsd: 1600,
+    currentCycleNumber: 0,
+    nextDueDate: "2026-11-29",
+    recurringDayOfMonth: 29,
+    reminderSentAt: null,
+    reminderMessage: null,
+    lastPaidAt: null,
+    status: "ACTIVE",
+    planType: "WEEKLY",
+    isPriceConfigured: 0,
+    paymentGateLocked: 0,
+    priceConfiguredAt: null,
+    createdAt: "2026-11-22T00:00:00.000Z",
+    updatedAt: "2026-11-22T00:00:00.000Z",
+  };
+
+  // Before Admin configures price -> locked at $0
+  const unconfigured = getCycleDueDetails(basePlan);
+  assert.equal(unconfigured.priceConfigured, false);
+  assert.equal(unconfigured.amountUsd, 0);
+
+  // Cycle 0 (20% initial), Cycle 1 (80% after 1st week), Cycle 2+ (100% full weekly)
+  const configured = { ...basePlan, isPriceConfigured: 1 };
+  assert.equal(getCycleDueDetails({ ...configured, currentCycleNumber: 0 }).amountUsd, 400);
+  assert.equal(getCycleDueDetails({ ...configured, currentCycleNumber: 1 }).amountUsd, 1600);
+  assert.equal(getCycleDueDetails({ ...configured, currentCycleNumber: 2 }).amountUsd, 2000);
+  assert.equal(advanceDateByOneWeek("2026-11-22"), "2026-11-29");
+
+  // Collaboration lock when Admin informs client to pay
+  assert.equal(isPlanCollaborationLocked({ paymentGateLocked: 0 }), false);
+  assert.equal(isPlanCollaborationLocked({ paymentGateLocked: 1 }), true);
+
+  // Automatic cycle progression for Monthly (fixed 2 months) & Weekly (1 week), while Task-Based stays manual
+  const m0 = computeNextBillingStateOnSettlement({
+    planType: "MONTHLY",
+    currentCycleNumber: 0,
+    totalDurationCycles: 2,
+    nextDueDate: "2026-12-30",
+    recurringDayOfMonth: 30,
+    firstMonthBalanceUsd: 1600,
+  });
+  assert.equal(m0.nextCycleNumber, 1);
+  assert.equal(m0.nextStatus, "ACTIVE");
+
+  const m1 = computeNextBillingStateOnSettlement({
+    planType: "MONTHLY",
+    currentCycleNumber: 1,
+    totalDurationCycles: 2,
+    nextDueDate: "2026-12-30",
+    recurringDayOfMonth: 30,
+    firstMonthBalanceUsd: 1600,
+  });
+  assert.equal(m1.nextCycleNumber, 2);
+  assert.equal(m1.nextDueDate, "2027-01-30");
+  assert.equal(m1.nextStatus, "ACTIVE");
+
+  const m2 = computeNextBillingStateOnSettlement({
+    planType: "MONTHLY",
+    currentCycleNumber: 2,
+    totalDurationCycles: 2,
+    nextDueDate: "2027-01-30",
+    recurringDayOfMonth: 30,
+    firstMonthBalanceUsd: 1600,
+  });
+  assert.equal(m2.nextStatus, "COMPLETED");
+  assert.equal(m2.nextCycleNumber, 3);
+
+  const w1 = computeNextBillingStateOnSettlement({
+    planType: "WEEKLY",
+    currentCycleNumber: 1,
+    totalDurationCycles: 1,
+    nextDueDate: "2026-11-29",
+    recurringDayOfMonth: 29,
+    firstMonthBalanceUsd: 800,
+  });
+  assert.equal(w1.nextStatus, "COMPLETED");
+  assert.equal(w1.nextCycleNumber, 2);
+
+  const t1 = computeNextBillingStateOnSettlement({
+    planType: "TASK_BASED",
+    currentCycleNumber: 1,
+    totalDurationCycles: 1,
+    nextDueDate: "2026-11-29",
+    recurringDayOfMonth: 29,
+    firstMonthBalanceUsd: 1200,
+  });
+  assert.equal(t1.nextStatus, "ACTIVE");
+  assert.equal(t1.nextCycleNumber, 2);
+  assert.equal(t1.nextDueDate, "2026-11-29");
+});
+
+test("Contract Pre-Send Editing: only unsigned client & engineer contracts can be edited by Admin", () => {
+  assert.equal(canAdminEditSignatureRequest({ status: "PENDING" }), true);
+  assert.equal(canAdminEditSignatureRequest({ status: "VIEWED" }), true);
+  assert.equal(canAdminEditSignatureRequest({ status: "SIGNED" }), false);
+  assert.equal(canAdminEditSignatureRequest(null), false);
+});
+
+test("Phone Input Sanitization: strips all letters while preserving digits & valid phone punctuation", () => {
+  assert.equal(sanitizePhoneInput("077abc123xyz4567", false), "0771234567");
+  assert.equal(sanitizePhoneInput("+94 77-ABC-1234", false), "94 77--1234");
+  assert.equal(sanitizePhoneInput("+94 77abc 123 4567", true), "+94 77 123 4567");
+  assert.equal(validatePhoneNumber("077abc1234", true).valid, false);
+});
+
+test("Single-Attempt Interview Policy: engineers cannot re-attend Completed or started AI interviews", () => {
+  assert.equal(canEngineerAttendInterview({ status: "SCHEDULED", interviewMode: "AI" }), true);
+  assert.equal(canEngineerAttendInterview({ status: "IN_PROGRESS", interviewMode: "AI" }), false);
+  assert.equal(canEngineerAttendInterview({ status: "COMPLETED", interviewMode: "AI" }), false);
+  assert.equal(canEngineerAttendInterview({ status: "SCHEDULED", interviewMode: "LIVE" }), true);
+  assert.equal(canEngineerAttendInterview({ status: "IN_PROGRESS", interviewMode: "LIVE" }), true);
+  assert.equal(canEngineerAttendInterview({ status: "COMPLETED", interviewMode: "LIVE" }), false);
 });
 

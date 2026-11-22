@@ -6,6 +6,14 @@ import {
   type PortalActorRole,
 } from "@/lib/management-store";
 
+export function formatManagerCallDisplayName(rawName: string | null | undefined): string {
+  const clean = String(rawName || "")
+    .replace(/\s*[\[(]?\s*super[\s_-]*admin\s*[\])]?/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  return `${clean || "Via Codos"} (Manager)`;
+}
+
 export interface AuthorizedParticipant {
   role: PortalActorRole;
   sessionKey: string;
@@ -108,7 +116,7 @@ export async function authorizeMeetingRoomParticipant(
         participant: {
           role: "manager",
           sessionKey: `mgr:${admin.userId}`,
-          name: `${admin.name} (Manager)`,
+          name: formatManagerCallDisplayName(admin.name),
           email: admin.email,
           clientId: primaryClientId,
           title,

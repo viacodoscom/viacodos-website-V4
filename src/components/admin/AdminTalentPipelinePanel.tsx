@@ -9,10 +9,17 @@ import {
   Download,
   ExternalLink,
   FileText,
+  FileEdit,
   Plus,
   Trash2,
   Users,
+  CreditCard,
 } from "lucide-react";
+import { RichTextEditor } from "@/components/RichTextEditor";
+import {
+  AdminBillingPlansPanel,
+  CompleteThreeWayMeetingModal,
+} from "./AdminBillingPlansPanel";
 
 function safeParseArray<T>(raw: string | null | undefined, fallback: T[]): T[] {
   if (!raw) return fallback;
@@ -45,8 +52,6 @@ export function AdminTalentPipelinePanel({
   onReload: () => void;
   notify: (msg: string) => void;
 }) {
-  const [planDrafts, setPlanDrafts] = useState<Record<string, any>>({});
-  const [unitDrafts, setUnitDrafts] = useState<Record<string, any>>({});
   const [reportMonth, setReportMonth] = useState(() => new Date().toISOString().slice(0, 7));
 
   // Approve & Create Custom CV modal state
@@ -69,6 +74,45 @@ export function AdminTalentPipelinePanel({
   const [cvNotes, setCvNotes] = useState("");
   const [cvPdfFile, setCvPdfFile] = useState<File | null>(null);
   const [cvSubmitting, setCvSubmitting] = useState(false);
+
+  // Step 4 Done Meeting + Admin Pricing modal state
+  const [doneMeetingModal, setDoneMeetingModal] = useState<{
+    requestId: string;
+    label: string;
+  } | null>(null);
+
+  // Admin Pre-Send / Unsigned Contract Editor Modals (Client NDA/MSA/SOW + Engineer Employment Agreement)
+  const [engContractModal, setEngContractModal] = useState<{
+    requestId: string;
+    label: string;
+    signatureId: string | null;
+    status: string;
+    alreadyReleased: boolean;
+    editable: boolean;
+    engineerName: string;
+    engineerEmail: string;
+    documentTitle: string;
+    renderedHtml: string;
+  } | null>(null);
+  const [savingEngContract, setSavingEngContract] = useState(false);
+
+  const [clientContractsModal, setClientContractsModal] = useState<{
+    requestId: string;
+    label: string;
+    contracts: Array<{
+      id: string;
+      token: string;
+      documentTitle: string;
+      documentVersion: string;
+      renderedHtml: string;
+      status: string;
+      editable: boolean;
+      signedAt: string | null;
+    }>;
+    selectedId: string;
+    notifyClient: boolean;
+  } | null>(null);
+  const [savingClientContract, setSavingClientContract] = useState(false);
 
   // Google Drive Recording Storage config state
   const [driveFolderInput, setDriveFolderInput] = useState("");
@@ -125,81 +169,6 @@ export function AdminTalentPipelinePanel({
     }
   };
 
-  const getPlanDraft = (p: any) =>
-    planDrafts[p.id] ?? {
-      fullMonthlyRateUsd: p.fullMonthlyRateUsd,
-      initialDepositUsd: p.initialDepositUsd,
-      firstMonthBalanceUsd: p.firstMonthBalanceUsd,
-      nextDueDate: p.nextDueDate,
-      currentCycleNumber: p.currentCycleNumber,
-      status: p.status,
-    };
-
-  const getUnitDraft = (u: any) =>
-    unitDrafts[u.id] ?? {
-      unitPriceUsd: u.unitPriceUsd,
-      taskUnitsCount: u.taskUnitsCount,
-      status: u.status,
-    };
-
-  const saveBillingPlan = async (p: any) => {
-    const draft = getPlanDraft(p);
-    const res = await fetch("/api/admin/pipeline", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "UPDATE_BILLING_PLAN",
-        planId: p.id,
-        fullMonthlyRateUsd: Number(draft.fullMonthlyRateUsd),
-        initialDepositUsd: Number(draft.initialDepositUsd),
-        firstMonthBalanceUsd: Number(draft.firstMonthBalanceUsd),
-        nextDueDate: draft.nextDueDate,
-        currentCycleNumber: Number(draft.currentCycleNumber),
-        status: draft.status,
-      }),
-    });
-    if (res.ok) {
-      notify(`Updated recurring schedule & pricing for ${p.profileCode}.`);
-      onReload();
-    } else {
-      notify("Failed to update billing schedule.");
-    }
-  };
-
-  const notifyBillingDue = async (p: any) => {
-    const res = await fetch("/api/admin/pipeline", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "NOTIFY_BILLING_DUE", planId: p.id }),
-    });
-    if (res.ok) {
-      notify(`Recurring payment notification emailed & posted to Client Portal for ${p.profileCode}.`);
-      onReload();
-    } else {
-      notify("Failed to send payment due notification.");
-    }
-  };
-
-  const saveProjectUnit = async (u: any) => {
-    const draft = getUnitDraft(u);
-    const res = await fetch("/api/admin/pipeline", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "UPDATE_PROJECT_UNIT",
-        unitId: u.id,
-        unitPriceUsd: Number(draft.unitPriceUsd),
-        taskUnitsCount: Number(draft.taskUnitsCount),
-        status: draft.status,
-      }),
-    });
-    if (res.ok) {
-      notify(`Updated task unit pricing for "${u.title}".`);
-      onReload();
-    } else {
-      notify("Failed to update project task unit.");
-    }
-  };
   const verifyClient = async (clientId: string, status: "VERIFIED" | "REJECTED") => {
     const res = await fetch("/api/admin/pipeline", {
       method: "POST",
@@ -370,19 +339,8 @@ export function AdminTalentPipelinePanel({
     }
   };
 
-  const completeThreeWaySession = async (requestId: string, label: string) => {
-    const res = await fetch("/api/admin/pipeline", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "COMPLETE_THREE_WAY_MEETING", requestId }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      notify(`3-Way Management session completed for ${label} — Client can now proceed to Step 5.`);
-      onReload();
-    } else {
-      notify(data.error || "Failed to complete 3-way session.");
-    }
+  const openCompleteThreeWayModal = (requestId: string, label: string) => {
+    setDoneMeetingModal({ requestId, label });
   };
 
   const markPlaced = async (requestId: string) => {
@@ -411,22 +369,125 @@ export function AdminTalentPipelinePanel({
     }
   };
 
-  const releaseEngineerContract = async (requestId: string) => {
+  const openEngineerContractEditor = async (requestId: string, label: string) => {
     const res = await fetch("/api/admin/pipeline", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "RELEASE_ENGINEER_CONTRACT", requestId }),
+      body: JSON.stringify({ action: "PREVIEW_ENGINEER_CONTRACT", requestId }),
     });
     const d = await res.json();
-    if (res.ok) {
-      notify(
-        d.alreadyReleased
-          ? "Employment Agreement was already released to the engineer."
-          : "Released Employment Agreement to Engineer Portal & emailed signing link!"
-      );
-      onReload();
+    if (res.ok && d.draft) {
+      setEngContractModal({
+        requestId,
+        label,
+        signatureId: d.draft.signatureId || null,
+        status: d.draft.status || "DRAFT",
+        alreadyReleased: Boolean(d.draft.alreadyReleased),
+        editable: Boolean(d.draft.editable),
+        engineerName: d.draft.engineerName || "",
+        engineerEmail: d.draft.engineerEmail || "",
+        documentTitle: d.draft.documentTitle || "",
+        renderedHtml: d.draft.renderedHtml || "",
+      });
     } else {
-      notify(d.error || "Failed to release Employment Agreement to engineer.");
+      notify(d.error || "Failed to load engineer employment contract draft.");
+    }
+  };
+
+  const submitEngineerContractRelease = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!engContractModal) return;
+    setSavingEngContract(true);
+    try {
+      const res = await fetch("/api/admin/pipeline", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          engContractModal.alreadyReleased && engContractModal.signatureId
+            ? {
+                action: "UPDATE_CONTRACT_CONTENT",
+                signatureId: engContractModal.signatureId,
+                documentTitle: engContractModal.documentTitle,
+                renderedHtml: engContractModal.renderedHtml,
+                notifyRecipient: true,
+              }
+            : {
+                action: "RELEASE_ENGINEER_CONTRACT",
+                requestId: engContractModal.requestId,
+                documentTitle: engContractModal.documentTitle,
+                renderedHtml: engContractModal.renderedHtml,
+              }
+        ),
+      });
+      const d = await res.json();
+      if (res.ok) {
+        notify(
+          engContractModal.alreadyReleased
+            ? "Updated unsigned Employment Agreement & notified Engineer!"
+            : "Saved & Released customized Employment Agreement to Engineer Portal!"
+        );
+        setEngContractModal(null);
+        onReload();
+      } else {
+        notify(d.error || "Failed to save & release Employment Agreement.");
+      }
+    } finally {
+      setSavingEngContract(false);
+    }
+  };
+
+  const openClientContractsEditor = async (requestId: string, label: string) => {
+    const res = await fetch("/api/admin/pipeline", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "PREPARE_CLIENT_CONTRACTS", requestId }),
+    });
+    const d = await res.json();
+    if (res.ok && Array.isArray(d.contracts) && d.contracts.length > 0) {
+      const firstEditable = d.contracts.find((c: any) => c.editable) || d.contracts[0];
+      setClientContractsModal({
+        requestId,
+        label,
+        contracts: d.contracts,
+        selectedId: firstEditable.id,
+        notifyClient: true,
+      });
+    } else {
+      notify(d.error || "Failed to load client contracts.");
+    }
+  };
+
+  const submitClientContractEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!clientContractsModal) return;
+    const current = clientContractsModal.contracts.find(
+      (c) => c.id === clientContractsModal.selectedId
+    );
+    if (!current || !current.editable) return;
+    setSavingClientContract(true);
+    try {
+      const res = await fetch("/api/admin/pipeline", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "UPDATE_CONTRACT_CONTENT",
+          signatureId: current.id,
+          documentTitle: current.documentTitle,
+          renderedHtml: current.renderedHtml,
+          notifyRecipient: clientContractsModal.notifyClient,
+        }),
+      });
+      const d = await res.json();
+      if (res.ok) {
+        notify(
+          `Saved "${current.documentTitle}"${clientContractsModal.notifyClient ? " & sent to Client Portal" : ""}.`
+        );
+        onReload();
+      } else {
+        notify(d.error || "Failed to update client contract.");
+      }
+    } finally {
+      setSavingClientContract(false);
     }
   };
 
@@ -487,20 +548,32 @@ export function AdminTalentPipelinePanel({
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => verifyClient(c.id, "VERIFIED")}
-                  className="inline-flex items-center gap-1 rounded-full bg-emerald-700 px-3 py-1.5 font-bold text-white"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" /> Verify
-                </button>
-                <button
-                  type="button"
-                  onClick={() => verifyClient(c.id, "REJECTED")}
-                  className="inline-flex items-center gap-1 rounded-full border border-red-300 px-3 py-1.5 font-semibold text-red-700"
-                >
-                  <XCircle className="h-3.5 w-3.5" /> Reject
-                </button>
+                {c.verificationStatus === "VERIFIED" ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 text-emerald-800 px-3 py-1.5 font-bold">
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Verified
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => verifyClient(c.id, "VERIFIED")}
+                    className="inline-flex items-center gap-1 rounded-full bg-emerald-700 px-3 py-1.5 font-bold text-white hover:bg-emerald-800 transition"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Verify
+                  </button>
+                )}
+                {c.verificationStatus !== "VERIFIED" && c.verificationStatus !== "REJECTED" ? (
+                  <button
+                    type="button"
+                    onClick={() => verifyClient(c.id, "REJECTED")}
+                    className="inline-flex items-center gap-1 rounded-full border border-red-300 px-3 py-1.5 font-semibold text-red-700 hover:bg-red-50 transition"
+                  >
+                    <XCircle className="h-3.5 w-3.5" /> Reject
+                  </button>
+                ) : c.verificationStatus === "REJECTED" ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-red-100 text-red-700 px-3 py-1.5 font-bold">
+                    <XCircle className="h-3.5 w-3.5" /> Rejected
+                  </span>
+                ) : null}
               </div>
             </div>
           ))}
@@ -625,6 +698,46 @@ export function AdminTalentPipelinePanel({
                       Engineer Agreement Pending Sign
                     </span>
                   )}
+                  {(() => {
+                    const plan = billingPlans.find((bp: any) => bp.pipelineRequestId === r.id);
+                    if (!plan && !["CONTRACT", "PAYMENT", "HIRED"].includes(r.stage)) return null;
+                    if (!plan || !plan.priceConfigured) {
+                      return (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            document
+                              .getElementById("admin-billing-plans-section")
+                              ?.scrollIntoView({ behavior: "smooth" })
+                          }
+                          className="inline-flex items-center gap-1 rounded-full bg-amber-100 text-amber-900 border border-amber-300 px-2.5 py-0.5 font-bold hover:bg-amber-200"
+                        >
+                          <CreditCard className="h-3 w-3" /> Set Plan &amp; Price →
+                        </button>
+                      );
+                    }
+                    return (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          document
+                            .getElementById("admin-billing-plans-section")
+                            ?.scrollIntoView({ behavior: "smooth" })
+                        }
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-bold border ${
+                          plan.paymentGateLocked
+                            ? "bg-rose-100 text-rose-800 border-rose-300 hover:bg-rose-200"
+                            : "bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100"
+                        }`}
+                      >
+                        <CreditCard className="h-3 w-3" />
+                        {String(plan.planType || "MONTHLY").replace("_", "-")} · $
+                        {Number(plan.fullMonthlyRateUsd || 0).toLocaleString()} (Due: $
+                        {Number(plan.amountDueNowUsd || 0).toLocaleString()})
+                        {plan.paymentGateLocked ? " · Locked" : ""}
+                      </button>
+                    );
+                  })()}
                 </div>
                 <div className="text-slate-500 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
                   <span>
@@ -714,7 +827,7 @@ export function AdminTalentPipelinePanel({
                     <button
                       type="button"
                       onClick={() =>
-                        void completeThreeWaySession(
+                        openCompleteThreeWayModal(
                           r.id,
                           `${r.client.companyName} / ${r.talent.profileCode}`
                         )
@@ -733,15 +846,35 @@ export function AdminTalentPipelinePanel({
                     Mark Placed
                   </button>
                 )}
+                {(r.meetings?.some((m: any) => m.status === "COMPLETED") ||
+                  ["CONTRACT", "PAYMENT", "HIRED"].includes(r.stage)) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void openClientContractsEditor(
+                        r.id,
+                        `${r.client.companyName} / ${r.talent.profileCode}`
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-full bg-[#0A192F] px-3.5 py-1.5 font-bold text-white hover:bg-[#1D4ED8]"
+                  >
+                    <FileEdit className="h-3.5 w-3.5" /> Edit Client Contracts (NDA · MSA · SOW)
+                  </button>
+                )}
                 {!r.engineerContract &&
                   (r.meetings?.some((m: any) => m.status === "COMPLETED") ||
                     ["CONTRACT", "PAYMENT", "HIRED"].includes(r.stage)) && (
                     <button
                       type="button"
-                      onClick={() => void releaseEngineerContract(r.id)}
+                      onClick={() =>
+                        void openEngineerContractEditor(
+                          r.id,
+                          `${r.client.companyName} / ${r.talent.profileCode}`
+                        )
+                      }
                       className="inline-flex items-center gap-1 rounded-full bg-indigo-700 px-3.5 py-1.5 font-bold text-white hover:bg-indigo-800"
                     >
-                      <FileText className="h-3.5 w-3.5" /> Release Employment Agreement to Engineer
+                      <FileEdit className="h-3.5 w-3.5" /> Edit &amp; Send Employment Agreement to Engineer
                     </button>
                   )}
                 {r.engineerContract?.status === "SIGNED" && r.engineerContract.pdfUrl && (
@@ -755,14 +888,28 @@ export function AdminTalentPipelinePanel({
                   </a>
                 )}
                 {r.engineerContract && r.engineerContract.status !== "SIGNED" && (
-                  <a
-                    href={`/sign/${r.engineerContract.token}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-3 py-1.5 font-semibold text-amber-800 hover:bg-amber-100"
-                  >
-                    <ExternalLink className="h-3 w-3" /> Engineer Sign Link
-                  </a>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void openEngineerContractEditor(
+                          r.id,
+                          `${r.client.companyName} / ${r.talent.profileCode}`
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-full border border-indigo-300 bg-indigo-50 px-3 py-1.5 font-bold text-indigo-800 hover:bg-indigo-100"
+                    >
+                      <FileEdit className="h-3 w-3" /> Edit Engineer Contract
+                    </button>
+                    <a
+                      href={`/sign/${r.engineerContract.token}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-3 py-1.5 font-semibold text-amber-800 hover:bg-amber-100"
+                    >
+                      <ExternalLink className="h-3 w-3" /> Engineer Sign Link
+                    </a>
+                  </>
                 )}
                 {(r.talent.placementStatus === "PLACED" ||
                   !["REJECTED", "RELEASED"].includes(r.stage)) && (
@@ -984,268 +1131,265 @@ export function AdminTalentPipelinePanel({
         )}
       </div>
 
-      {/* 4. Editable Monthly Recurring Payment Dates & Prices (1st Month Balance -> Full Monthly) */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
-        <div>
-          <h3 className="font-heading text-base font-bold text-[#0A0F1A]">
-            Monthly Recurring Dates &amp; Pricing ({billingPlans.length})
-          </h3>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Edit recurring payment dates, 1st month initial deposit / remaining balance, and full monthly price (applies Month 2 onward). Send due-date alerts directly to the client.
-          </p>
-        </div>
+      {/* 4 & 5. Admin Pricing Plans (Monthly / Weekly / Task-Based: 20% -> 80% -> 100%) & Project Task Units */}
+      <AdminBillingPlansPanel
+        billingPlans={billingPlans}
+        projectUnits={projectUnits}
+        onReload={onReload}
+        notify={notify}
+        showExtras
+      />
 
-        {billingPlans.length === 0 ? (
-          <p className="text-xs text-slate-500">
-            No active contract/payment/placed billing schedules yet.
-          </p>
-        ) : (
-          <div className="space-y-4">
-            {billingPlans.map((p: any) => {
-              const draft = getPlanDraft(p);
-              return (
-                <div
-                  key={p.id}
-                  className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4 space-y-3 text-xs"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <span className="font-mono font-bold bg-[#0A192F] text-white px-2 py-0.5 rounded mr-2">
-                        {p.profileCode}
-                      </span>
-                      <strong className="text-[#0A0F1A]">{p.clientCompany}</strong>
-                      <span className="text-slate-500 ml-2">({p.clientEmail})</span>
-                    </div>
-                    <span className="rounded-full bg-sky-100 text-[#1D4ED8] px-3 py-0.5 font-bold">
-                      Current Due: ${Number(p.amountDueNowUsd || 0).toLocaleString()} ({p.cycleLabel})
-                    </span>
+      {/* Modal: Edit & Send Client Agreements (NDA / MSA / SOW) */}
+      {clientContractsModal && (() => {
+        const activeContract =
+          clientContractsModal.contracts.find((c) => c.id === clientContractsModal.selectedId) ||
+          clientContractsModal.contracts[0];
+        if (!activeContract) return null;
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 overflow-y-auto">
+            <form
+              onSubmit={submitClientContractEdit}
+              className="w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl space-y-4 text-xs"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-3">
+                <div>
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-[#1D4ED8]">
+                    Admin Client Contract Editor (NDA · MSA · SOW)
                   </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-                    <div>
-                      <label className="block text-[10px] font-bold text-slate-600 mb-1">
-                        Full Monthly Price ($)
-                      </label>
-                      <input
-                        type="number"
-                        min={50}
-                        value={draft.fullMonthlyRateUsd}
-                        onChange={(e) =>
-                          setPlanDrafts({
-                            ...planDrafts,
-                            [p.id]: { ...draft, fullMonthlyRateUsd: e.target.value },
-                          })
-                        }
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-bold text-slate-600 mb-1">
-                        1st Payment Deposit ($)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={draft.initialDepositUsd}
-                        onChange={(e) =>
-                          setPlanDrafts({
-                            ...planDrafts,
-                            [p.id]: { ...draft, initialDepositUsd: e.target.value },
-                          })
-                        }
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-bold text-slate-600 mb-1">
-                        1st Month Balance ($)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={draft.firstMonthBalanceUsd}
-                        onChange={(e) =>
-                          setPlanDrafts({
-                            ...planDrafts,
-                            [p.id]: { ...draft, firstMonthBalanceUsd: e.target.value },
-                          })
-                        }
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-bold text-slate-600 mb-1">
-                        Next Recurring Due Date
-                      </label>
-                      <input
-                        type="date"
-                        value={draft.nextDueDate}
-                        onChange={(e) =>
-                          setPlanDrafts({
-                            ...planDrafts,
-                            [p.id]: { ...draft, nextDueDate: e.target.value },
-                          })
-                        }
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[10px] font-bold text-slate-600 mb-1">
-                        Billing Cycle
-                      </label>
-                      <select
-                        value={draft.currentCycleNumber}
-                        onChange={(e) =>
-                          setPlanDrafts({
-                            ...planDrafts,
-                            [p.id]: { ...draft, currentCycleNumber: Number(e.target.value) },
-                          })
-                        }
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
-                      >
-                        <option value={0}>0 · Onboarding Deposit</option>
-                        <option value={1}>1 · 1st Month Balance</option>
-                        <option value={2}>2 · Month 2 Full</option>
-                        <option value={3}>3 · Month 3 Full</option>
-                        <option value={4}>4 · Month 4 Full</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <div className="text-[11px] text-slate-500 space-y-0.5">
-                      <div>
-                        {p.reminderSentAt
-                          ? `Last client due notice sent: ${new Date(p.reminderSentAt).toLocaleString()}`
-                          : "No due reminder sent yet for current cycle."}
-                      </div>
-                      {p.activeInvoiceNo && (
-                        <div>
-                          Auto Invoice:{" "}
-                          <a
-                            href={`/api/portal/payments/invoice/${encodeURIComponent(p.activeInvoiceNo)}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="font-mono font-bold text-[#1D4ED8] hover:underline"
-                          >
-                            {p.activeInvoiceNo} (PDF) →
-                          </a>
-                        </div>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void saveBillingPlan(p)}
-                        className="rounded-full bg-[#0A192F] px-4 py-1.5 font-bold text-white hover:bg-[#1E3A8A]"
-                      >
-                        Save Dates &amp; Prices
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void notifyBillingDue(p)}
-                        className="rounded-full border border-[#1D4ED8] bg-white px-4 py-1.5 font-bold text-[#1D4ED8] hover:bg-sky-50"
-                      >
-                        Notify Client Due Date
-                      </button>
-                    </div>
-                  </div>
+                  <h3 className="font-heading text-base font-extrabold text-[#0A0F1A]">
+                    {clientContractsModal.label}
+                  </h3>
                 </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* 5. Editable Project Outsourcing Task-Unit Pricing & Status */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
-        <div>
-          <h3 className="font-heading text-base font-bold text-[#0A0F1A]">
-            Project Task-Unit Pricing &amp; Status ({projectUnits.length})
-          </h3>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Adjust per-unit pricing, task unit count, and delivery status for project-only outsourcing clients.
-          </p>
-        </div>
-
-        {projectUnits.length === 0 ? (
-          <p className="text-xs text-slate-500">No project task units created yet.</p>
-        ) : (
-          <div className="space-y-3">
-            {projectUnits.map((u: any) => {
-              const draft = getUnitDraft(u);
-              return (
-                <div
-                  key={u.id}
-                  className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+                <button
+                  type="button"
+                  onClick={() => setClientContractsModal(null)}
+                  className="rounded-full border border-slate-300 px-3 py-1 font-semibold text-slate-600"
                 >
-                  <div>
-                    <div className="font-bold text-[#0A0F1A]">
-                      {u.projectName} — {u.title}
-                    </div>
-                    <div className="text-slate-500">
-                      {u.clientCompany} · Total: <strong>${u.totalAmountUsd}</strong> · Payment:{" "}
-                      <strong>{u.paymentStatus}</strong>
-                    </div>
-                  </div>
+                  Close
+                </button>
+              </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label className="text-[10px] font-semibold text-slate-600">$/Unit</label>
-                    <input
-                      type="number"
-                      min={10}
-                      value={draft.unitPriceUsd}
-                      onChange={(e) =>
-                        setUnitDrafts({
-                          ...unitDrafts,
-                          [u.id]: { ...draft, unitPriceUsd: e.target.value },
-                        })
-                      }
-                      className="w-20 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs"
+              <div className="flex flex-wrap gap-2">
+                {clientContractsModal.contracts.map((c, idx) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() =>
+                      setClientContractsModal({
+                        ...clientContractsModal,
+                        selectedId: c.id,
+                      })
+                    }
+                    className={`rounded-full px-3.5 py-1.5 font-bold transition ${
+                      c.id === activeContract.id
+                        ? "bg-[#0A192F] text-white"
+                        : "border border-slate-300 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    {idx + 1}. {c.documentTitle.split("—")[0].trim()} ({c.status})
+                  </button>
+                ))}
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold mb-1">Agreement Title</label>
+                <input
+                  required
+                  disabled={!activeContract.editable}
+                  value={activeContract.documentTitle}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setClientContractsModal({
+                      ...clientContractsModal,
+                      contracts: clientContractsModal.contracts.map((c) =>
+                        c.id === activeContract.id ? { ...c, documentTitle: val } : c
+                      ),
+                    });
+                  }}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold disabled:bg-slate-100"
+                />
+              </div>
+
+              {!activeContract.editable ? (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 space-y-2">
+                  <div className="font-bold text-emerald-900">
+                    ✓ Already Signed by Client — Cryptographic PDF Archived
+                  </div>
+                  <a
+                    href={`/api/sign/${activeContract.token}/pdf`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-full bg-emerald-700 px-4 py-1.5 font-bold text-white"
+                  >
+                    <Download className="h-3.5 w-3.5" /> Download Signed PDF
+                  </a>
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <label className="block text-[11px] font-bold mb-1">
+                      Contract Content (Editable Before Client Signs)
+                    </label>
+                    <RichTextEditor
+                      value={activeContract.renderedHtml}
+                      onChange={(html) => {
+                        setClientContractsModal({
+                          ...clientContractsModal,
+                          contracts: clientContractsModal.contracts.map((c) =>
+                            c.id === activeContract.id ? { ...c, renderedHtml: html } : c
+                          ),
+                        });
+                      }}
                     />
-                    <label className="text-[10px] font-semibold text-slate-600">Units</label>
+                  </div>
+                  <label className="flex items-center gap-2 font-semibold text-slate-700">
                     <input
-                      type="number"
-                      min={1}
-                      value={draft.taskUnitsCount}
+                      type="checkbox"
+                      checked={clientContractsModal.notifyClient}
                       onChange={(e) =>
-                        setUnitDrafts({
-                          ...unitDrafts,
-                          [u.id]: { ...draft, taskUnitsCount: e.target.value },
+                        setClientContractsModal({
+                          ...clientContractsModal,
+                          notifyClient: e.target.checked,
                         })
                       }
-                      className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs"
                     />
-                    <select
-                      value={draft.status}
-                      onChange={(e) =>
-                        setUnitDrafts({
-                          ...unitDrafts,
-                          [u.id]: { ...draft, status: e.target.value },
-                        })
-                      }
-                      className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs"
-                    >
-                      <option value="SCOPED">SCOPED</option>
-                      <option value="IN_PROGRESS">IN_PROGRESS</option>
-                      <option value="DELIVERED">DELIVERED</option>
-                      <option value="PAID">PAID</option>
-                    </select>
+                    Send email &amp; Client Portal bell notification when saving
+                  </label>
+                  <div className="flex justify-end gap-2 pt-2">
                     <button
                       type="button"
-                      disabled={u.paymentStatus === "PAID"}
-                      onClick={() => void saveProjectUnit(u)}
-                      className="rounded-full bg-[#0A192F] px-3.5 py-1 font-bold text-white hover:bg-[#1E3A8A] disabled:opacity-45"
+                      onClick={() => setClientContractsModal(null)}
+                      className="rounded-full border border-slate-300 px-4 py-2 font-semibold"
                     >
-                      Save Price
+                      Close
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingClientContract}
+                      className="rounded-full bg-[#1D4ED8] px-5 py-2 font-bold text-white hover:bg-[#0A192F] disabled:opacity-50"
+                    >
+                      {savingClientContract
+                        ? "Saving..."
+                        : clientContractsModal.notifyClient
+                          ? "Save & Send to Client Portal"
+                          : "Save Contract Changes"}
                     </button>
                   </div>
-                </div>
-              );
-            })}
+                </>
+              )}
+            </form>
           </div>
-        )}
-      </div>
+        );
+      })()}
+
+      {/* Modal: Edit & Release Employment Agreement to Engineer */}
+      {engContractModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 overflow-y-auto">
+          <form
+            onSubmit={submitEngineerContractRelease}
+            className="w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl space-y-4 text-xs"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-3">
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-700">
+                  Admin Engineer / Employee Contract Editor
+                </div>
+                <h3 className="font-heading text-base font-extrabold text-[#0A0F1A]">
+                  {engContractModal.label} — {engContractModal.engineerName} ({engContractModal.engineerEmail})
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEngContractModal(null)}
+                className="rounded-full border border-slate-300 px-3 py-1 font-semibold text-slate-600"
+              >
+                Close
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold mb-1">Employment Agreement Title</label>
+              <input
+                required
+                disabled={!engContractModal.editable}
+                value={engContractModal.documentTitle}
+                onChange={(e) =>
+                  setEngContractModal({ ...engContractModal, documentTitle: e.target.value })
+                }
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold mb-1">
+                Employment Contract Clauses &amp; Terms (Edit Before Sending to Engineer)
+              </label>
+              <RichTextEditor
+                value={engContractModal.renderedHtml}
+                onChange={(html) =>
+                  setEngContractModal({ ...engContractModal, renderedHtml: html })
+                }
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEngContractModal(null)}
+                className="rounded-full border border-slate-300 px-4 py-2 font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingEngContract || !engContractModal.editable}
+                className="rounded-full bg-indigo-700 px-5 py-2 font-bold text-white hover:bg-indigo-800 disabled:opacity-50"
+              >
+                {savingEngContract
+                  ? "Saving..."
+                  : engContractModal.alreadyReleased
+                    ? "Save Updates & Notify Engineer"
+                    : "Save & Release Employment Agreement to Engineer →"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal: Complete 3-Way Management Meeting & Set Pricing Plan */}
+      {doneMeetingModal && (
+        <CompleteThreeWayMeetingModal
+          title={doneMeetingModal.label}
+          onClose={() => setDoneMeetingModal(null)}
+          onSubmit={async ({ planType, totalDurationCycles, fullPriceUsd, nextDueDate }) => {
+            const res = await fetch("/api/admin/pipeline", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                action: "COMPLETE_THREE_WAY_MEETING",
+                requestId: doneMeetingModal.requestId,
+                planType,
+                totalDurationCycles,
+                fullPriceUsd,
+                nextDueDate,
+              }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok) {
+              notify(
+                fullPriceUsd
+                  ? `Done Meeting ✓ & ${planType.replace("_", "-")} price ($${fullPriceUsd.toLocaleString()}) added to Payment Section for ${doneMeetingModal.label}.`
+                  : `3-Way Management session completed for ${doneMeetingModal.label} — set the price in Payments & Billing.`
+              );
+              setDoneMeetingModal(null);
+              onReload();
+            } else {
+              notify(data.error || "Failed to complete 3-way session.");
+            }
+          }}
+        />
+      )}
 
       {/* Modal: Approve Profile Release & Create / Edit Custom CV */}
       {cvModalReq && (

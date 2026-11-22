@@ -89,6 +89,12 @@ export async function POST(
         completedAt: completed ? new Date() : iv.completedAt,
       },
     });
+    if (completed) {
+      await prisma.profileRequest.updateMany({
+        where: { id: iv.pipelineRequestId, stage: "APPROVED" },
+        data: { stage: "INTERVIEW" },
+      });
+    }
 
     return NextResponse.json({ interview: updated, entries });
   } catch (err) {

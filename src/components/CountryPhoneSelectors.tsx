@@ -7,6 +7,7 @@ import {
   findCountryByCode,
   type CountryOption,
 } from "@/lib/countries";
+import { sanitizePhoneInput } from "@/lib/sanitize";
 
 /**
  * Renders a crisp inline SVG flag icon so country flags always appear reliably
@@ -416,9 +417,10 @@ export function PhoneCountryCodeInput({
           required
           type="tel"
           inputMode="tel"
+          pattern="[0-9\s().-]*"
           autoComplete="tel-national"
           value={phoneNumber}
-          onChange={(e) => onPhoneNumberChange(e.target.value)}
+          onChange={(e) => onPhoneNumberChange(sanitizePhoneInput(e.target.value, false))}
           onBlur={onBlur}
           placeholder="77 123 4567"
           className="flex-1 min-w-0 bg-white px-3.5 py-2.5 text-sm text-[#0A0F1A] focus:outline-none"

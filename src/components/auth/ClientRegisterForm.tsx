@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Building2 } from "lucide-react";
 import { ViaCodosLogo } from "@/components/ViaCodosLogo";
 import {
+  sanitizePhoneInput,
   validateEmailAddress,
   validateOptionalHttpUrl,
   validatePhoneNumber,
@@ -203,8 +204,11 @@ export function ClientRegisterForm() {
                 <input
                   type="tel"
                   inputMode="tel"
+                  pattern="[+0-9\s().-]*"
                   value={form.phone}
-                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                  onChange={(e) =>
+                    setForm({ ...form, phone: sanitizePhoneInput(e.target.value, true) })
+                  }
                   placeholder="e.g. +1 415 555 0199"
                   className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-[#0A192F] focus:outline-none"
                 />

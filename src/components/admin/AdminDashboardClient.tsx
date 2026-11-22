@@ -17,6 +17,7 @@ import {
   Video,
   Building2,
   UserCheck,
+  CreditCard,
 } from "lucide-react";
 import { ViaCodosLogo } from "@/components/ViaCodosLogo";
 import { ManagementPortalClient } from "@/components/ManagementPortalClient";
@@ -35,6 +36,10 @@ import {
   AdminTalentPipelinePanel,
   AdminCareersScreeningPanel,
 } from "./AdminTalentPipelinePanel";
+import {
+  AdminBillingPlansPanel,
+  CompleteThreeWayMeetingModal,
+} from "./AdminBillingPlansPanel";
 
 type AdminTab =
   | "OVERVIEW"
@@ -43,6 +48,7 @@ type AdminTab =
   | "MENUS_MEDIA"
   | "LEGAL"
   | "PIPELINE"
+  | "PAYMENTS"
   | "CLIENTS"
   | "EMPLOYEES"
   | "MANAGEMENT"
@@ -56,6 +62,7 @@ const VALID_TABS: AdminTab[] = [
   "MENUS_MEDIA",
   "LEGAL",
   "PIPELINE",
+  "PAYMENTS",
   "CLIENTS",
   "EMPLOYEES",
   "MANAGEMENT",
@@ -121,6 +128,11 @@ export function AdminDashboardClient({
   const [mfaEnabled, setMfaEnabled] = useState(false);
   const [mfaSetup, setMfaSetup] = useState<{ secret: string; otpAuthUri: string } | null>(null);
   const [mfaCodeInput, setMfaCodeInput] = useState("");
+  const [mgmtDoneModal, setMgmtDoneModal] = useState<{
+    meetingId: string;
+    pipelineRequestId?: string;
+    title: string;
+  } | null>(null);
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -174,6 +186,7 @@ export function AdminDashboardClient({
     { id: "MENUS_MEDIA", label: "Menus, Hero & Media", icon: Menu },
     { id: "LEGAL", label: "Legal & E-Sign", icon: Scale },
     { id: "PIPELINE", label: "Client Pipeline & Talent", icon: Users },
+    { id: "PAYMENTS", label: "Payments & Billing", icon: CreditCard },
     { id: "CLIENTS", label: "Client Management", icon: Building2 },
     { id: "EMPLOYEES", label: "Employee Management", icon: UserCheck },
     { id: "MANAGEMENT", label: "Management Portal", icon: Video },
@@ -253,6 +266,22 @@ export function AdminDashboardClient({
                   {managementMeetings.length}
                 </span>
               )}
+              {id === "PAYMENTS" &&
+                ((pipelineData.billingPlans || []).filter(
+                  (p: any) => !p.priceConfigured || p.paymentGateLocked
+                ).length +
+                  (pipelineData.paymentTransactions || []).filter(
+                    (tx: any) => tx.status === "PENDING_APPROVAL"
+                  ).length) > 0 && (
+                  <span className="rounded-full bg-amber-500 text-white px-2 py-0.5 text-[10px] font-bold">
+                    {(pipelineData.billingPlans || []).filter(
+                      (p: any) => !p.priceConfigured || p.paymentGateLocked
+                    ).length +
+                      (pipelineData.paymentTransactions || []).filter(
+                        (tx: any) => tx.status === "PENDING_APPROVAL"
+                      ).length}
+                  </span>
+                )}
             </button>
           ))}
         </aside>
@@ -402,21 +431,13 @@ export function AdminDashboardClient({
                                   ) : (
                                     <button
                                       type="button"
-                                      onClick={async () => {
-                                        const res = await fetch("/api/management", {
-                                          method: "POST",
-                                          headers: { "Content-Type": "application/json" },
-                                          body: JSON.stringify({
-                                            action: "COMPLETE_THREE_WAY_MEETING",
-                                            meetingId: m.id,
-                                            pipelineRequestId: m.pipelineRequestId || undefined,
-                                          }),
-                                        });
-                                        if (res.ok) {
-                                          notify("Marked Done Meeting ✓ — Client can now proceed to Step 5.");
-                                          await loadAll();
-                                        }
-                                      }}
+                                      onClick={() =>
+                                        setMgmtDoneModal({
+                                          meetingId: m.id,
+                                          pipelineRequestId: m.pipelineRequestId || undefined,
+                                          title: m.title,
+                                        })
+                                      }
                                       className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 transition"
                                     >
                                       Done Meeting ✓
@@ -612,6 +633,8 @@ export function AdminDashboardClient({
                   types={legalData.types}
                   documents={legalData.documents}
                   signatureRequests={legalData.signatureRequests}
+                  clients={pipelineData.clients || []}
+                  engineers={engineersData.engineers || []}
                   onReload={loadAll}
                   notify={notify}
                 />
@@ -628,6 +651,17 @@ export function AdminDashboardClient({
                   talentData={talentData}
                   onReload={loadAll}
                   notify={notify}
+                />
+              )}
+
+              {tab === "PAYMENTS" && (
+                <AdminBillingPlansPanel
+                  billingPlans={pipelineData.billingPlans || []}
+                  projectUnits={pipelineData.projectUnits || []}
+                  paymentTransactions={pipelineData.paymentTransactions || []}
+                  onReload={loadAll}
+                  notify={notify}
+                  showExtras
                 />
               )}
 
@@ -722,6 +756,40 @@ export function AdminDashboardClient({
           )}
         </main>
       </div>
+
+      {mgmtDoneModal && (
+        <CompleteThreeWayMeetingModal
+          title={mgmtDoneModal.title}
+          onClose={() => setMgmtDoneModal(null)}
+          onSubmit={async ({ planType, totalDurationCycles, fullPriceUsd, nextDueDate }) => {
+            const res = await fetch("/api/management", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                action: "COMPLETE_THREE_WAY_MEETING",
+                meetingId: mgmtDoneModal.meetingId,
+                pipelineRequestId: mgmtDoneModal.pipelineRequestId,
+                planType,
+                totalDurationCycles,
+                fullPriceUsd,
+                nextDueDate,
+              }),
+            });
+            if (res.ok) {
+              notify(
+                fullPriceUsd
+                  ? `Done Meeting ✓ & ${planType.replace("_", "-")} price ($${fullPriceUsd.toLocaleString()}) added to Payments & Billing.`
+                  : "Marked Done Meeting ✓ — Set plan & price in Payments & Billing."
+              );
+              setMgmtDoneModal(null);
+              await loadAll();
+            } else {
+              const err = await res.json().catch(() => ({}));
+              notify(err.error || "Failed to complete meeting.");
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

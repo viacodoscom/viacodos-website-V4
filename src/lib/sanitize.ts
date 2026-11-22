@@ -85,6 +85,19 @@ const EMAIL_RE = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9
 const PHONE_ALLOWED_CHARS_RE = /^\+?[\d\s().-]+$/;
 const NIC_PASSPORT_RE = /^(?:\d{9}[VX]|\d{12}|[A-Z0-9-]{5,20})$/;
 
+/**
+ * Strips letters and disallowed characters from phone inputs as the user types or pastes.
+ */
+export function sanitizePhoneInput(raw: string, allowLeadingPlus = true): string {
+  const value = String(raw || "");
+  if (!allowLeadingPlus) {
+    return value.replace(/[^\d\s().-]/g, "");
+  }
+  const hasLeadingPlus = value.trimStart().startsWith("+");
+  const stripped = value.replace(/[^\d\s().-]/g, "");
+  return hasLeadingPlus ? `+${stripped}` : stripped;
+}
+
 export function validateEmailAddress(raw: string | null | undefined): {
   valid: boolean;
   normalized: string;

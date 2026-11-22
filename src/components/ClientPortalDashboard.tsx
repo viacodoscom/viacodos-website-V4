@@ -24,6 +24,7 @@ import {
   Bell,
   Download,
   Lock,
+  Landmark,
 } from "lucide-react";
 import { PortalManagementConnectPanel } from "@/components/PortalManagementConnectPanel";
 import {
@@ -45,6 +46,10 @@ interface BillingPlanItem {
   pipelineRequestId: string;
   profileCode: string;
   roleTitle: string;
+  planType?: "MONTHLY" | "WEEKLY" | "TASK_BASED";
+  totalDurationCycles?: number;
+  priceConfigured?: boolean;
+  paymentGateLocked?: boolean;
   fullMonthlyRateUsd: number;
   initialDepositUsd: number;
   firstMonthBalanceUsd: number;
@@ -94,7 +99,16 @@ interface ProjectTaskUnitItem {
   paidAt: string | null;
 }
 
-type PaymentGatewayId = "PAYHERE" | "DODO" | "PAYPAL";
+type PaymentGatewayId = "PAYHERE" | "DODO" | "PAYPAL" | "BANK_TRANSFER";
+
+interface BankTransferInfo {
+  beneficiaryName: string;
+  bankName: string;
+  accountNumber: string;
+  swiftCode: string;
+  branchName: string;
+  instructions: string;
+}
 
 interface PaymentProviderStatus {
   configured: boolean;
@@ -111,6 +125,11 @@ interface PaymentTxItem {
   provider: string;
   amountUsd: number;
   status: string;
+  externalRef?: string | null;
+  bankSlipPath?: string | null;
+  bankSlipName?: string | null;
+  bankSlipUploadedAt?: string | null;
+  bankSlipExpiresAt?: string | null;
   paidAt: string | null;
 }
 
@@ -319,10 +338,21 @@ export function ClientPortalDashboard() {
   });
   const [creatingUnit, setCreatingUnit] = useState(false);
 
-  // Payment Gateway state (PayHere, Dodo Payments, PayPal — configured via .env)
+  // Payment Gateway state (PayHere, Dodo Payments, PayPal, Bank Transfer)
   const [providerStatuses, setProviderStatuses] = useState<
     Record<PaymentGatewayId, PaymentProviderStatus> | null
   >(null);
+  const [bankDetails, setBankDetails] = useState<BankTransferInfo | null>(null);
+  const [bankTransferSession, setBankTransferSession] = useState<{
+    orderRef: string;
+    amountUsd: number;
+    itemLabel: string;
+    expiresAt: string;
+  } | null>(null);
+  const [bankCountdownSec, setBankCountdownSec] = useState(0);
+  const [bankSlipFile, setBankSlipFile] = useState<File | null>(null);
+  const [senderBank, setSenderBank] = useState("");
+  const [bankSuccessMsg, setBankSuccessMsg] = useState<string | null>(null);
   const [paymentTransactions, setPaymentTransactions] = useState<PaymentTxItem[]>([]);
   const [invoices, setInvoices] = useState<BillingInvoiceItem[]>([]);
   const [paymentModal, setPaymentModal] = useState<{
@@ -341,6 +371,7 @@ export function ClientPortalDashboard() {
       if (res.ok) {
         const data = await res.json();
         setProviderStatuses(data.providers || null);
+        setBankDetails(data.bankDetails || null);
         setPaymentTransactions(data.transactions || []);
         setBillingPlans(data.billingPlans || []);
         setInvoices(data.invoices || []);
@@ -371,6 +402,21 @@ export function ClientPortalDashboard() {
         setMessagesByPipe(col.messagesByPipe || {});
         setTasksByPipe(col.tasksByPipe || {});
       }
+    } catch {
+      // Ignore transient poll errors
+    }
+  };
+
+  const refreshPipelineSilent = async () => {
+    if (typeof document !== "undefined" && document.hidden) return;
+    try {
+      const res = await fetch("/api/portal/requests", { cache: "no-store" });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.client) setClient(data.client);
+        if (Array.isArray(data.requests)) setRequests(data.requests);
+      }
+      await loadPaymentInfo();
     } catch {
       // Ignore transient poll errors
     }
@@ -429,10 +475,111 @@ export function ClientPortalDashboard() {
     }
   };
 
-  const handleGatewayCheckout = async () => {
+  useEffect(() => {
+    if (!bankTransferSession) {
+      setBankCountdownSec(0);
+      return;
+    }
+    const updateTimer = () => {
+      const rem = Math.max(
+        0,
+        Math.floor((new Date(bankTransferSession.expiresAt).getTime() - Date.now()) / 1000)
+      );
+      setBankCountdownSec(rem);
+    };
+    updateTimer();
+    const timer = window.setInterval(updateTimer, 1000);
+    return () => window.clearInterval(timer);
+  }, [bankTransferSession]);
+
+  const handleStartBankTransfer = async () => {
     if (!paymentModal) return;
     setProcessingGateway(true);
     setPaymentError(null);
+    setBankSuccessMsg(null);
+    try {
+      const res = await fetch("/api/portal/payments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "START_BANK_TRANSFER",
+          purpose: paymentModal.purpose,
+          targetId: paymentModal.targetId,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPaymentError(data.error || "Unable to start bank transfer session.");
+        return;
+      }
+      if (data.bankDetails) setBankDetails(data.bankDetails);
+      setBankTransferSession({
+        orderRef: String(data.orderRef),
+        amountUsd: Number(data.amountUsd || paymentModal.amountUsd),
+        itemLabel: String(data.itemLabel || paymentModal.title),
+        expiresAt: String(data.expiresAt),
+      });
+      setBankSlipFile(null);
+      setSenderBank("");
+      await loadPaymentInfo();
+    } catch {
+      setPaymentError("Network error starting 15-minute bank transfer window.");
+    } finally {
+      setProcessingGateway(false);
+    }
+  };
+
+  const handleBankSlipUpload = async () => {
+    if (!bankTransferSession) return;
+    if (bankCountdownSec <= 0) {
+      setPaymentError("The 15-minute upload window has expired. Please start a new Bank Transfer session.");
+      return;
+    }
+    if (!bankSlipFile) {
+      setPaymentError("Select your Bank Payslip / Digital Payslip file (PDF, PNG, JPG, or WEBP).");
+      return;
+    }
+    setProcessingGateway(true);
+    setPaymentError(null);
+    try {
+      const fd = new FormData();
+      fd.set("orderRef", bankTransferSession.orderRef);
+      if (senderBank.trim()) fd.set("senderBank", senderBank.trim());
+      fd.set("slipFile", bankSlipFile);
+
+      const res = await fetch("/api/portal/payments/bank-slip", {
+        method: "POST",
+        body: fd,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setPaymentError(data.error || "Failed to upload bank payslip.");
+        return;
+      }
+      setBankSuccessMsg(
+        data.message ||
+          `Bank payslip uploaded (${bankTransferSession.orderRef}). Please wait for Admin approval & task unlock.`
+      );
+      setBankTransferSession(null);
+      setBankSlipFile(null);
+      setSenderBank("");
+      await loadPaymentInfo();
+    } catch {
+      setPaymentError("Network error while uploading bank payslip.");
+    } finally {
+      setProcessingGateway(false);
+    }
+  };
+
+  const handleGatewayCheckout = async () => {
+    if (!paymentModal) return;
+    if (selectedGateway === "BANK_TRANSFER") {
+      await handleStartBankTransfer();
+      return;
+    }
+    setProcessingGateway(true);
+    setPaymentError(null);
+    setBankSuccessMsg(null);
     try {
       const res = await fetch("/api/portal/payments", {
         method: "POST",
@@ -516,7 +663,11 @@ export function ClientPortalDashboard() {
     }
 
     const timer = setInterval(() => void loadCollaboration(), 8000);
-    return () => clearInterval(timer);
+    const pipelineTimer = setInterval(() => void refreshPipelineSilent(), 12000);
+    return () => {
+      clearInterval(timer);
+      clearInterval(pipelineTimer);
+    };
   }, []);
 
   const { decryptMessages: decryptClientPipeMessages } = e2ee;
@@ -1069,9 +1220,10 @@ export function ClientPortalDashboard() {
         </button>
       </div>
 
-      {/* Persistent Recurring Payment Date Alert across Portal */}
+      {/* Persistent Payment Request / Due Date Alert across Portal */}
       {billingPlans.some((plan) => {
-        if (plan.reminderSentAt) return true;
+        if (!plan.priceConfigured || plan.amountDueNowUsd <= 0) return false;
+        if (plan.paymentGateLocked || plan.reminderSentAt) return true;
         const diffDays = (new Date(plan.nextDueDate).getTime() - Date.now()) / 86400000;
         return Number.isFinite(diffDays) && diffDays <= 7;
       }) && (
@@ -1079,9 +1231,15 @@ export function ClientPortalDashboard() {
           <div className="flex items-start gap-2.5">
             <Bell className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
             <div>
-              <strong>Recurring Payment Date Notice:</strong>{" "}
+              <strong>Payment Due / Action Required:</strong>{" "}
               {billingPlans
-                .filter((p) => p.reminderSentAt || (new Date(p.nextDueDate).getTime() - Date.now()) / 86400000 <= 7)
+                .filter(
+                  (p) =>
+                    Boolean(p.priceConfigured && p.amountDueNowUsd > 0) &&
+                    (Boolean(p.paymentGateLocked) ||
+                      Boolean(p.reminderSentAt) ||
+                      (new Date(p.nextDueDate).getTime() - Date.now()) / 86400000 <= 7)
+                )
                 .map(
                   (p) =>
                     `${p.profileCode}: $${p.amountDueNowUsd.toLocaleString()} USD (${p.cycleLabel}) due on ${p.nextDueDate}`
@@ -1227,13 +1385,16 @@ export function ClientPortalDashboard() {
 
                   {pipe.stage === "PAYMENT" && (() => {
                     const plan = billingPlans.find((b) => b.pipelineRequestId === pipe.id);
-                    const dueAmt = plan?.amountDueNowUsd ?? Math.round(pipe.talent.monthlyRateUsd * 0.5);
-                    const dueLabel = plan?.cycleLabel || "Initial Onboarding Payment";
+                    const priceReady = Boolean(plan?.priceConfigured && (plan?.amountDueNowUsd ?? 0) > 0);
+                    const dueAmt = priceReady ? (plan?.amountDueNowUsd ?? 0) : 0;
+                    const dueLabel = plan?.cycleLabel || "Initial 20% Deposit";
+                    const pType = plan?.planType || "MONTHLY";
+                    const pTypeLabel = pType === "WEEKLY" ? "Weekly Plan" : pType === "TASK_BASED" ? "Task-Based Plan" : "Monthly Plan";
+                    const unitWord = pType === "WEEKLY" ? "week" : pType === "TASK_BASED" ? "task" : "month";
                     const signedCnt = pipe.signatureRequests.filter((s) => s.status === "SIGNED").length;
                     const allClientSigned =
                       pipe.signatureRequests.length >= 3 && signedCnt === pipe.signatureRequests.length;
                     const engineerSigned = Boolean(pipe.engineerContractSigned);
-                    const readyToPay = allClientSigned && engineerSigned;
 
                     if (!allClientSigned) {
                       const nextBannerSig = pipe.signatureRequests.find(
@@ -1293,15 +1454,43 @@ export function ClientPortalDashboard() {
                       );
                     }
 
+                    if (!priceReady) {
+                      return (
+                        <div className="rounded-xl border-2 border-amber-300 bg-amber-50 p-4 flex flex-wrap items-center justify-between gap-4">
+                          <div className="flex items-start gap-3 text-xs text-amber-950">
+                            <Clock className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
+                            <div>
+                              <strong>Awaiting Admin Price &amp; Plan Setup:</strong>{" "}
+                              Agreements are complete. Via Codos Admin is finalizing your agreed pricing plan (Monthly, Weekly, or Task-Based). Once published, your <strong>20% initial payment</strong> will appear here. Meanwhile, you can communicate with Via Codos Management anytime.
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setPortalTab("management")}
+                            className="shrink-0 inline-flex items-center gap-1.5 rounded-full border border-amber-700 bg-white px-4 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                          >
+                            <MessageSquare className="h-3.5 w-3.5" /> Message Management
+                          </button>
+                        </div>
+                      );
+                    }
+
                     return (
                       <div className="rounded-xl border-2 border-[#1D4ED8] bg-sky-50/70 p-4 flex flex-wrap items-center justify-between gap-4">
                         <div className="flex items-start gap-3 text-xs text-[#0A192F]">
                           <CreditCard className="h-5 w-5 text-[#1D4ED8] shrink-0 mt-0.5" />
-                          <div>
-                            <strong>All Client &amp; Engineer Agreements Signed — Complete Step 6 Pipeline Payment:</strong> Settle{" "}
-                            <strong>{dueLabel} (${dueAmt.toLocaleString()} USD)</strong> via{" "}
-                            <strong>PayHere, Dodo Payments, or PayPal</strong> to mark this specialist{" "}
-                            <strong>HIRED / PLACED</strong>. Remaining 1st month balance &amp; monthly retainers appear in your Payments tab.
+                          <div className="space-y-1">
+                            <div>
+                              <span className="inline-block rounded-full bg-[#0A192F] text-white px-2 py-0.5 text-[10px] font-bold uppercase mr-2">
+                                {pTypeLabel}
+                              </span>
+                              <strong>Step 6 Payment Ready:</strong> Settle{" "}
+                              <strong>{dueLabel} (${dueAmt.toLocaleString()} USD)</strong> via{" "}
+                              <strong>PayHere, Dodo Payments, or PayPal</strong> to unlock direct engineer chat &amp; task assignment.
+                            </div>
+                            <div className="text-[11px] text-slate-600">
+                              Agreed Price: <strong>${plan!.fullMonthlyRateUsd.toLocaleString()}</strong> · Initial (20%): <strong>${plan!.initialDepositUsd.toLocaleString()}</strong> · After 1st {unitWord} finishes (80%): <strong>${plan!.firstMonthBalanceUsd.toLocaleString()}</strong> · Next {unitWord}s onward: <strong>100% (${plan!.fullMonthlyRateUsd.toLocaleString()})</strong>
+                            </div>
                           </div>
                         </div>
                         <button
@@ -1462,8 +1651,10 @@ export function ClientPortalDashboard() {
                     const step6Unlocked = (step5Unlocked && step5Done) || pipe.stage === "HIRED";
 
                     const plan = billingPlans.find((b) => b.pipelineRequestId === pipe.id);
-                    const dueAmt = plan?.amountDueNowUsd ?? Math.round(pipe.talent.monthlyRateUsd * 0.5);
-                    const dueLabel = plan?.cycleLabel || "Initial Onboarding Payment";
+                    const priceReady = Boolean(plan?.priceConfigured && (plan?.amountDueNowUsd ?? 0) > 0);
+                    const dueAmt = priceReady ? (plan?.amountDueNowUsd ?? 0) : 0;
+                    const dueLabel = plan?.cycleLabel || "Initial 20% Deposit";
+                    const step6ReadyToPay = step6Unlocked && priceReady;
 
                     return (
                       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1894,11 +2085,11 @@ export function ClientPortalDashboard() {
                           )}
                         </div>
 
-                        {/* Step 6: Pipeline Payment (Locked until Step 5 Contract Signed) */}
+                        {/* Step 6: Pipeline Payment (Locked until Step 5 Contract Signed & Admin Sets Price) */}
                         <div
                           className={`rounded-xl border p-4 space-y-3 flex flex-col justify-between transition ${
-                            !step6Unlocked
-                              ? "border-slate-200 bg-slate-50/75 opacity-65"
+                            !step6ReadyToPay
+                              ? "border-slate-200 bg-slate-50/75 opacity-75"
                               : "border-[#1D4ED8] bg-sky-50/40"
                           }`}
                         >
@@ -1908,19 +2099,31 @@ export function ClientPortalDashboard() {
                                 <CreditCard className="h-4 w-4 text-[#1D4ED8]" />
                                 Step 6: Pipeline Payment
                               </span>
-                              {!step6Unlocked && (
+                              {!step6Unlocked ? (
                                 <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-600">
                                   Locked
                                 </span>
-                              )}
+                              ) : !priceReady ? (
+                                <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                                  Awaiting Price
+                                </span>
+                              ) : null}
                             </div>
-                            <p className="text-xs text-slate-500">
-                              <strong>{dueLabel}:</strong> Pay <strong>${dueAmt.toLocaleString()} USD</strong> via PayHere, Dodo Payments, or PayPal inside Payments tab. Remaining 1st month balance &amp; subsequent full monthly retainers run from Payments.
-                            </p>
+                            {!priceReady ? (
+                              <p className="text-xs text-slate-500">
+                                After completing your Management Meeting, Admin sets your{" "}
+                                <strong>Monthly / Weekly / Task-Based</strong> price. Initial 20% payment appears here once Admin publishes the price.
+                              </p>
+                            ) : (
+                              <p className="text-xs text-slate-500">
+                                <strong>{dueLabel}:</strong> Pay{" "}
+                                <strong>${dueAmt.toLocaleString()} USD</strong> (20% initial of ${plan!.fullMonthlyRateUsd.toLocaleString()}). Remaining 80% is paid after 1st finish, then 100% onward.
+                              </p>
+                            )}
                           </div>
                           <button
                             type="button"
-                            disabled={!step6Unlocked}
+                            disabled={!step6ReadyToPay}
                             onClick={() => {
                               setPortalTab("payments");
                               setPaymentError(null);
@@ -1933,11 +2136,13 @@ export function ClientPortalDashboard() {
                             }}
                             className="w-full rounded-full bg-[#1D4ED8] py-2 text-xs font-bold text-white hover:bg-[#0A192F] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed transition"
                           >
-                            {step6Unlocked
-                              ? `Pay Full Cycle Due ($${dueAmt.toLocaleString()}) →`
+                            {step6ReadyToPay
+                              ? `Pay 20% Deposit ($${dueAmt.toLocaleString()}) →`
                               : !allSigsSigned
                                 ? "Sign Contract First"
-                                : "Awaiting Engineer Agreement"}
+                                : !engineerContractSigned
+                                  ? "Awaiting Engineer Agreement"
+                                  : "Awaiting Admin Pricing Setup"}
                           </button>
                         </div>
                       </div>
@@ -2059,19 +2264,71 @@ export function ClientPortalDashboard() {
                       </div>
                     ))}
 
-                  {/* Locked notice before full pipeline completion; Task Assignment & Direct Chat unlock at HIRED */}
-                  {isApprovedOrLater && pipe.stage !== "HIRED" && (
-                    <div className="rounded-xl border border-amber-200 bg-amber-50/75 px-4 py-3.5 text-xs text-amber-950 flex items-start gap-2.5">
-                      <Lock className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
-                      <div>
-                        <strong>Complete the Pipeline to Assign Tasks &amp; Message Directly:</strong>{" "}
-                        Finish the remaining steps above (AI Interview → 3-Way Management Meeting → Signed Agreements → Step 6 Payment) — once your pipeline is complete (<strong>HIRED</strong>), you can assign tasks and message <strong>{pipe.talent.profileCode}</strong> right here.
-                      </div>
-                    </div>
-                  )}
+                  {/* Locked notice before full pipeline completion OR when Admin requested cycle payment; Task Assignment & Direct Chat unlock once settled */}
+                  {(() => {
+                    const activePlan = billingPlans.find((b) => b.pipelineRequestId === pipe.id);
+                    const gateLocked = Boolean(activePlan?.paymentGateLocked);
+                    const collaborationUnlocked = pipe.stage === "HIRED" && !gateLocked;
 
-                  {/* Engineer Tasks & Live Client-Engineer Messaging (Only after Pipeline Complete / HIRED) */}
-                  {pipe.stage === "HIRED" && (
+                    if (isApprovedOrLater && !collaborationUnlocked) {
+                      return (
+                        <div className="rounded-xl border border-amber-200 bg-amber-50/75 px-4 py-3.5 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex items-start gap-2.5 flex-1">
+                            <Lock className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+                            <div>
+                              {gateLocked && activePlan ? (
+                                <>
+                                  <strong>Payment Required to Assign Tasks &amp; Message Engineer:</strong>{" "}
+                                  Admin requested settlement of{" "}
+                                  <strong>
+                                    ${activePlan.amountDueNowUsd.toLocaleString()} USD ({activePlan.cycleLabel})
+                                  </strong>{" "}
+                                  due <strong>{activePlan.nextDueDate}</strong>. Until this payment is completed, you can only communicate with <strong>Via Codos Management</strong>.
+                                </>
+                              ) : (
+                                <>
+                                  <strong>Complete Payment to Assign Tasks &amp; Message Engineer Directly:</strong>{" "}
+                                  Until your Initial 20% Step 6 Payment is completed (<strong>HIRED</strong>), you can only communicate with <strong>Via Codos Management</strong>. Direct engineer chat and task assignment unlock right after payment.
+                                </>
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            {gateLocked && activePlan && activePlan.priceConfigured && activePlan.amountDueNowUsd > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setPortalTab("payments");
+                                  setPaymentError(null);
+                                  setPaymentModal({
+                                    purpose: activePlan.nextPurpose,
+                                    targetId: activePlan.pipelineRequestId,
+                                    title: `${activePlan.cycleLabel} — ${activePlan.profileCode} (Due ${activePlan.nextDueDate})`,
+                                    amountUsd: activePlan.amountDueNowUsd,
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1 rounded-full bg-[#1D4ED8] px-4 py-1.5 text-xs font-bold text-white hover:bg-[#0A192F]"
+                              >
+                                <CreditCard className="h-3.5 w-3.5" /> Pay Now (${activePlan.amountDueNowUsd.toLocaleString()}) →
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setPortalTab("management")}
+                              className="inline-flex items-center gap-1 rounded-full border border-amber-700 bg-white px-3.5 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                            >
+                              <MessageSquare className="h-3.5 w-3.5" /> Message Management
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    }
+                    return null;
+                  })()}
+
+                  {/* Engineer Tasks & Live Client-Engineer Messaging (Only after Payment Complete & Not Payment-Gated) */}
+                  {pipe.stage === "HIRED" &&
+                    !billingPlans.find((b) => b.pipelineRequestId === pipe.id)?.paymentGateLocked && (
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-1">
                       {/* Tasks Assigned to Engineer */}
                       <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-4 space-y-3">
@@ -2518,34 +2775,43 @@ export function ClientPortalDashboard() {
             </div>
           </div>
 
-          {/* Monthly Retainer Schedules */}
+          {/* Monthly, Weekly & Task-Based Payment Schedules */}
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="font-heading text-base font-bold text-[#0A0F1A]">
-                Monthly Recurring Payment Schedules ({billingPlans.length})
+                Monthly, Weekly &amp; Task-Based Payment Schedules ({billingPlans.length})
               </h4>
               <span className="text-[11px] text-slate-500">
-                Dates &amp; rates synchronized with Via Codos Admin Billing
+                Admin-configured pricing: 20% Initial → 80% After 1st Finish → 100% Onward
               </span>
             </div>
 
             {billingPlans.length === 0 ? (
               <p className="text-xs text-slate-500">
-                No active Staff Augmentation payment schedules yet. Once a specialist reaches Contract / Payment / Hired stage, their recurring payment schedule appears here.
+                No active engagement payment schedules yet. Once a specialist finishes the Client Management Meeting and enters Contracts / Payment / Hired, their schedule appears here.
               </p>
             ) : (
               <div className="space-y-4">
                 {billingPlans.map((plan) => {
+                  const pType = plan.planType || "MONTHLY";
+                  const pTypeLabel =
+                    pType === "WEEKLY" ? "Weekly" : pType === "TASK_BASED" ? "Task-Based" : "Monthly";
+                  const unitWord =
+                    pType === "WEEKLY" ? "week" : pType === "TASK_BASED" ? "task" : "month";
+                  const priceReady = Boolean(plan.priceConfigured && plan.fullMonthlyRateUsd > 0);
                   const isUpcomingOrNotified =
+                    Boolean(plan.paymentGateLocked) ||
                     Boolean(plan.reminderSentAt) ||
                     (new Date(plan.nextDueDate).getTime() - Date.now()) / 86400000 <= 7;
                   return (
                     <div
                       key={plan.id}
                       className={`rounded-xl border-2 p-5 space-y-3 ${
-                        isUpcomingOrNotified
-                          ? "border-amber-300 bg-amber-50/40"
-                          : "border-slate-200 bg-[#F8FAFC]"
+                        plan.paymentGateLocked
+                          ? "border-rose-300 bg-rose-50/40"
+                          : isUpcomingOrNotified
+                            ? "border-amber-300 bg-amber-50/40"
+                            : "border-slate-200 bg-[#F8FAFC]"
                       }`}
                     >
                       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -2554,32 +2820,51 @@ export function ClientPortalDashboard() {
                             <span className="font-mono text-xs font-bold bg-[#0A192F] text-white px-2.5 py-0.5 rounded">
                               {plan.profileCode}
                             </span>
+                            <span className="rounded-full bg-[#0A192F] text-sky-200 px-2.5 py-0.5 text-[10px] font-bold uppercase">
+                              {pTypeLabel} Plan
+                              {pType !== "TASK_BASED" && Number(plan.totalDurationCycles ?? 0) > 0
+                                ? ` · ${plan.totalDurationCycles} ${pType === "WEEKLY" ? "Wks" : "Mos"}`
+                                : pType !== "TASK_BASED"
+                                  ? " · Auto Ongoing"
+                                  : " · Manual"}
+                            </span>
                             <span className="rounded-full bg-sky-100 text-[#1D4ED8] px-2.5 py-0.5 text-[10px] font-bold">
                               {plan.cycleLabel}
                             </span>
-                            {isUpcomingOrNotified && (
+                            {plan.paymentGateLocked && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-[10px] font-bold text-rose-800">
+                                <Lock className="h-3 w-3" /> Tasks &amp; Engineer Chat Paused Until Paid
+                              </span>
+                            )}
+                            {isUpcomingOrNotified && priceReady && (
                               <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-800">
-                                <Bell className="h-3 w-3" /> Recurring Date Notice: Due {plan.nextDueDate}
+                                <Bell className="h-3 w-3" /> Due Date: {plan.nextDueDate}
                               </span>
                             )}
                           </div>
                           <h5 className="font-heading text-sm font-bold text-[#0A0F1A]">
                             {plan.roleTitle}
                           </h5>
-                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 text-[11px] text-slate-600">
-                            <div>
-                              Full Monthly Price: <strong className="text-[#0A0F1A]">${plan.fullMonthlyRateUsd.toLocaleString()}/mo</strong>
+                          {!priceReady ? (
+                            <p className="text-xs text-amber-800 font-medium pt-1">
+                              Admin has not finalized and published the agreed price yet. Once published after your Management Meeting, full breakdown &amp; 20% initial payment appear here.
+                            </p>
+                          ) : (
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 text-[11px] text-slate-600">
+                              <div>
+                                Agreed {pTypeLabel} Price: <strong className="text-[#0A0F1A]">${plan.fullMonthlyRateUsd.toLocaleString()}/{unitWord}</strong>
+                              </div>
+                              <div>
+                                Initial Deposit (20%): <strong className="text-[#0A0F1A]">${plan.initialDepositUsd.toLocaleString()}</strong>
+                              </div>
+                              <div>
+                                After 1st {unitWord} (80%): <strong className="text-[#0A0F1A]">${plan.firstMonthBalanceUsd.toLocaleString()}</strong>
+                              </div>
+                              <div>
+                                Due Date (Next {unitWord}s 100%): <strong className="text-[#1D4ED8]">{plan.nextDueDate}</strong>
+                              </div>
                             </div>
-                            <div>
-                              Initial Deposit: <strong className="text-[#0A0F1A]">${plan.initialDepositUsd.toLocaleString()}</strong>
-                            </div>
-                            <div>
-                              1st Mo Balance: <strong className="text-[#0A0F1A]">${plan.firstMonthBalanceUsd.toLocaleString()}</strong>
-                            </div>
-                            <div>
-                              Next Recurring Date: <strong className="text-[#1D4ED8]">{plan.nextDueDate}</strong>
-                            </div>
-                          </div>
+                          )}
                           {plan.reminderMessage && (
                             <p className="text-[11px] text-amber-900 bg-white border border-amber-200 rounded-lg px-3 py-1.5 mt-2">
                               <strong>Admin Notice:</strong> {plan.reminderMessage}
@@ -2589,10 +2874,10 @@ export function ClientPortalDashboard() {
 
                         <div className="shrink-0 flex flex-col items-end gap-1.5">
                           <div className="text-right text-[11px] text-slate-500">
-                            Full Balance Due For This Cycle
+                            {priceReady ? "Amount Due For Current Cycle" : "Awaiting Admin Price"}
                           </div>
                           <div className="flex flex-wrap items-center justify-end gap-2">
-                            {plan.activeInvoiceNo && (
+                            {plan.activeInvoiceNo && priceReady && (
                               <a
                                 href={`/api/portal/payments/invoice/${encodeURIComponent(plan.activeInvoiceNo)}`}
                                 target="_blank"
@@ -2604,12 +2889,27 @@ export function ClientPortalDashboard() {
                               </a>
                             )}
                             {(() => {
+                              if (plan.status === "COMPLETED") {
+                                return (
+                                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-4 py-2 text-xs font-bold text-emerald-800">
+                                    <CheckCircle2 className="h-3.5 w-3.5" /> All Scheduled Cycles Paid ✓
+                                  </span>
+                                );
+                              }
+                              if (!priceReady) {
+                                return (
+                                  <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-200 px-4 py-2 text-xs font-bold text-slate-600">
+                                    <Clock className="h-3.5 w-3.5" /> Awaiting Admin Price
+                                  </span>
+                                );
+                              }
                               const linkedReq = requests.find((r) => r.id === plan.pipelineRequestId);
                               const contractsComplete =
                                 linkedReq?.stage === "HIRED" ||
                                 (linkedReq &&
                                   linkedReq.signatureRequests.length >= 3 &&
-                                  linkedReq.signatureRequests.every((s) => s.status === "SIGNED"));
+                                  linkedReq.signatureRequests.every((s) => s.status === "SIGNED") &&
+                                  Boolean(linkedReq.engineerContractSigned));
                               if (!contractsComplete) {
                                 return (
                                   <button
@@ -2618,7 +2918,7 @@ export function ClientPortalDashboard() {
                                     className="inline-flex items-center gap-1.5 rounded-full bg-amber-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-amber-700 transition"
                                   >
                                     <FileSignature className="h-3.5 w-3.5" />
-                                    Sign All 3 Agreements First →
+                                    Sign All Agreements First →
                                   </button>
                                 );
                               }
@@ -2637,7 +2937,7 @@ export function ClientPortalDashboard() {
                                   className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#0A192F] transition"
                                 >
                                   <CreditCard className="h-3.5 w-3.5" />
-                                  Pay Full Balance (${plan.amountDueNowUsd.toLocaleString()}) →
+                                  Pay Now (${plan.amountDueNowUsd.toLocaleString()}) →
                                 </button>
                               );
                             })()}
@@ -2784,11 +3084,18 @@ export function ClientPortalDashboard() {
                       </span>
                       <span className="font-semibold text-slate-800">{tx.itemLabel}</span>
                       <div className="text-[11px] text-slate-500 mt-0.5">
-                        Gateway: {tx.provider} ·{" "}
-                        {tx.paidAt ? `Paid: ${new Date(tx.paidAt).toLocaleString()}` : "Awaiting Gateway Confirmation"}
+                        Method: {tx.provider === "BANK_TRANSFER" ? "Bank Transfer" : tx.provider}
+                        {tx.externalRef ? ` · Ref: ${tx.externalRef}` : ""} ·{" "}
+                        {tx.status === "PAID" && tx.paidAt
+                          ? `Approved & Paid: ${new Date(tx.paidAt).toLocaleString()}`
+                          : tx.status === "PENDING_APPROVAL"
+                            ? "Payslip Uploaded — Awaiting Admin Approval"
+                            : tx.status === "FAILED"
+                              ? "Expired / Declined"
+                              : "Awaiting Confirmation"}
                       </div>
                     </div>
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2.5">
                       <strong className="text-[#0A0F1A]">
                         ${tx.amountUsd.toLocaleString()} USD
                       </strong>
@@ -2798,11 +3105,53 @@ export function ClientPortalDashboard() {
                             ? "bg-emerald-100 text-emerald-800"
                             : tx.status === "FAILED"
                               ? "bg-red-100 text-red-700"
-                              : "bg-amber-100 text-amber-800"
+                              : tx.status === "PENDING_APPROVAL"
+                                ? "bg-sky-100 text-[#1D4ED8]"
+                                : "bg-amber-100 text-amber-800"
                         }`}
                       >
-                        {tx.status}
+                        {tx.status === "PENDING_APPROVAL" ? "AWAITING ADMIN APPROVAL" : tx.status}
                       </span>
+                      {tx.provider === "BANK_TRANSFER" &&
+                        tx.status === "PENDING" &&
+                        tx.bankSlipExpiresAt &&
+                        new Date(tx.bankSlipExpiresAt).getTime() > Date.now() && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPaymentError(null);
+                              setBankSuccessMsg(null);
+                              setSelectedGateway("BANK_TRANSFER");
+                              setPaymentModal({
+                                purpose: tx.purpose as "PROJECT_TASK_UNIT" | "STAFF_ONBOARDING" | "STAFF_MONTH_END",
+                                targetId: tx.targetId,
+                                title: tx.itemLabel,
+                                amountUsd: tx.amountUsd,
+                              });
+                              setBankTransferSession({
+                                orderRef: tx.orderRef,
+                                amountUsd: tx.amountUsd,
+                                itemLabel: tx.itemLabel,
+                                expiresAt: tx.bankSlipExpiresAt!,
+                              });
+                            }}
+                            className="inline-flex items-center gap-1 rounded-full bg-[#1D4ED8] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#0A192F]"
+                          >
+                            <Clock className="h-3 w-3" />
+                            Upload Payslip (Active Timer) →
+                          </button>
+                        )}
+                      {tx.bankSlipPath && (
+                        <a
+                          href={`/api/portal/payments/bank-slip/${encodeURIComponent(tx.orderRef)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-full border border-[#0A192F] bg-white px-3 py-1.5 text-[11px] font-bold text-[#0A192F] hover:bg-slate-50"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                          View Uploaded Payslip
+                        </a>
+                      )}
                       {tx.status === "PAID" && (
                         <a
                           href={`/api/portal/payments/payslip/${tx.orderRef}`}
@@ -3368,14 +3717,16 @@ export function ClientPortalDashboard() {
         </div>
       )}
 
-      {/* Modal: 3-Provider Payment Checkout (PayHere · Dodo Payments · PayPal) */}
+      {/* Modal: 4-Method Payment Checkout (PayHere · Dodo Payments · PayPal · Bank Transfer 15-Min Upload) */}
       {paymentModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl space-y-5">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto">
+          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl space-y-5 my-auto">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]">
-                  Choose Payment Gateway
+                  {bankTransferSession
+                    ? "Bank Transfer — 15-Minute Payslip Upload"
+                    : "Choose Payment Gateway"}
                 </div>
                 <h3 className="font-heading text-lg font-bold text-[#0A0F1A] mt-0.5">
                   {paymentModal.title}
@@ -3386,87 +3737,206 @@ export function ClientPortalDashboard() {
               </div>
               <button
                 type="button"
-                onClick={() => setPaymentModal(null)}
+                onClick={() => {
+                  setPaymentModal(null);
+                  setBankTransferSession(null);
+                  setBankSlipFile(null);
+                  setBankSuccessMsg(null);
+                  setPaymentError(null);
+                }}
                 className="text-xs font-semibold text-slate-500 hover:text-[#0A0F1A]"
               >
                 Close
               </button>
             </div>
 
-            <div className="space-y-2.5">
-              {(
-                [
-                  {
-                    id: "PAYHERE" as const,
-                    name: "PayHere",
-                    desc: "Sri Lanka & International Visa / Mastercard / Mobile Wallet",
-                    logo: "/assets/payments/payhere-logo.png",
-                    darkBg: false,
-                  },
-                  {
-                    id: "DODO" as const,
-                    name: "Dodo Payments",
-                    desc: "Global Merchant-of-Record Card & Invoice Checkout",
-                    logo: "/assets/payments/dodo-logo.jpg",
-                    darkBg: true,
-                  },
-                  {
-                    id: "PAYPAL" as const,
-                    name: "PayPal",
-                    desc: "PayPal Business / Express Checkout in USD",
-                    logo: "/assets/payments/paypal-logo.jpg",
-                    darkBg: false,
-                  },
-                ]
-              ).map((gw) => {
-                const st = providerStatuses?.[gw.id];
-                const isSelected = selectedGateway === gw.id;
-                return (
-                  <button
-                    key={gw.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedGateway(gw.id);
-                      setPaymentError(null);
-                    }}
-                    className={`w-full text-left rounded-xl border-2 p-3.5 transition flex items-center justify-between gap-3 ${
-                      isSelected
-                        ? "border-[#1D4ED8] bg-sky-50/70"
-                        : "border-slate-200 hover:border-slate-300"
-                    }`}
-                  >
-                    <div className="flex items-center gap-3.5 min-w-0">
-                      <div
-                        className={`shrink-0 h-14 w-36 rounded-lg border flex items-center justify-center px-2.5 py-2 overflow-hidden ${
-                          gw.darkBg
-                            ? "bg-[#0D0D0D] border-slate-800"
-                            : "bg-white border-slate-200"
-                        }`}
-                      >
-                        <img
-                          src={`${gw.logo}?v=2`}
-                          alt={`${gw.name} logo`}
-                          className="h-full w-full object-contain"
-                        />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-sm font-bold text-[#0A0F1A]">{gw.name}</div>
-                        <div className="text-[11px] text-slate-600">{gw.desc}</div>
-                      </div>
-                    </div>
-                    <span
-                      className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                        st?.configured
-                          ? "bg-emerald-100 text-emerald-800"
-                          : "bg-amber-100 text-amber-800"
+            {!bankTransferSession && !bankSuccessMsg && (
+              <div className="space-y-2.5">
+                {(
+                  [
+                    {
+                      id: "PAYHERE" as const,
+                      name: "PayHere",
+                      desc: "Sri Lanka & International Visa / Mastercard / Mobile Wallet",
+                      logo: "/assets/payments/payhere-logo.png",
+                      darkBg: false,
+                    },
+                    {
+                      id: "DODO" as const,
+                      name: "Dodo Payments",
+                      desc: "Global Merchant-of-Record Card & Invoice Checkout",
+                      logo: "/assets/payments/dodo-logo.jpg",
+                      darkBg: true,
+                    },
+                    {
+                      id: "PAYPAL" as const,
+                      name: "PayPal",
+                      desc: "PayPal Business / Express Checkout in USD",
+                      logo: "/assets/payments/paypal-logo.jpg",
+                      darkBg: false,
+                    },
+                    {
+                      id: "BANK_TRANSFER" as const,
+                      name: "Bank Transfer",
+                      desc: "Direct Wire / SWIFT Deposit · 15-Min Payslip Upload & Admin Approval",
+                      logo: "/assets/payments/bank-transfer-logo.png",
+                      darkBg: false,
+                    },
+                  ]
+                ).map((gw) => {
+                  const st = providerStatuses?.[gw.id];
+                  const isSelected = selectedGateway === gw.id;
+                  return (
+                    <button
+                      key={gw.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedGateway(gw.id);
+                        setPaymentError(null);
+                        setBankSuccessMsg(null);
+                      }}
+                      className={`w-full text-left rounded-xl border-2 p-3.5 transition flex items-center justify-between gap-3 ${
+                        isSelected
+                          ? "border-[#1D4ED8] bg-sky-50/70"
+                          : "border-slate-200 hover:border-slate-300"
                       }`}
                     >
-                      {st?.configured ? `Ready (${st.mode})` : "Keys needed in .env"}
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div
+                          className={`shrink-0 h-14 w-36 rounded-lg border flex items-center justify-center px-2.5 py-2 overflow-hidden ${
+                            gw.darkBg
+                              ? "bg-[#0D0D0D] border-slate-800"
+                              : "bg-white border-slate-200"
+                          }`}
+                        >
+                          <img
+                            src={`${gw.logo}?v=2`}
+                            alt={`${gw.name} logo`}
+                            className="h-full w-full object-contain"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-[#0A0F1A]">{gw.name}</div>
+                          <div className="text-[11px] text-slate-600">{gw.desc}</div>
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                          gw.id === "BANK_TRANSFER" || st?.configured
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-amber-100 text-amber-800"
+                        }`}
+                      >
+                        {gw.id === "BANK_TRANSFER"
+                          ? "Direct Transfer"
+                          : st?.configured
+                            ? `Ready (${st.mode})`
+                            : "Keys needed in .env"}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {bankTransferSession && !bankSuccessMsg && (() => {
+              const mins = String(Math.floor(bankCountdownSec / 60)).padStart(2, "0");
+              const secs = String(bankCountdownSec % 60).padStart(2, "0");
+              const expired = bankCountdownSec <= 0;
+              return (
+                <div className="rounded-xl border-2 border-[#1D4ED8]/30 bg-slate-50 p-4 space-y-3.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-bold text-[#0A192F] flex items-center gap-1.5">
+                      <Landmark className="h-4 w-4 text-[#1D4ED8]" />
+                      Order Ref: <span className="font-mono text-[#1D4ED8]">{bankTransferSession.orderRef}</span>
+                    </div>
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-3 py-1 font-mono text-xs font-extrabold ${
+                        expired
+                          ? "bg-red-100 text-red-700"
+                          : bankCountdownSec <= 180
+                            ? "bg-amber-100 text-amber-900"
+                            : "bg-[#0A192F] text-white"
+                      }`}
+                    >
+                      <Clock className="h-3.5 w-3.5" />
+                      {expired ? "00:00 EXPIRED" : `${mins}:${secs} Left to Upload`}
                     </span>
-                  </button>
-                );
-              })}
-            </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-slate-700 bg-white rounded-lg border border-slate-200 p-3">
+                    <div>
+                      <strong>Beneficiary:</strong> {bankDetails?.beneficiaryName || "Via Codos (Pvt) Ltd"}
+                    </div>
+                    <div>
+                      <strong>Bank:</strong> {bankDetails?.bankName || "Commercial Bank / Global Wire"}
+                    </div>
+                    <div>
+                      <strong>Account / IBAN:</strong> {bankDetails?.accountNumber || "info@viacodos.com"}
+                    </div>
+                    <div>
+                      <strong>SWIFT / Branch:</strong> {bankDetails?.swiftCode || "Check Invoice"} ({bankDetails?.branchName || "Galle"})
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] text-slate-600">
+                    Complete your bank transfer for <strong>${bankTransferSession.amountUsd.toLocaleString()} USD</strong> and upload your <strong>Bank Payslip / Digital Payslip</strong> before the 15-minute timer expires. After uploading, Admin will review your payslip and approve to unlock task assignment.
+                  </p>
+
+                  {expired ? (
+                    <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-red-800 space-y-2">
+                      <div className="font-bold">The 15-minute transfer upload window expired.</div>
+                      <button
+                        type="button"
+                        disabled={processingGateway}
+                        onClick={() => void handleStartBankTransfer()}
+                        className="rounded-full bg-[#1D4ED8] px-4 py-1.5 text-[11px] font-bold text-white hover:bg-[#0A192F]"
+                      >
+                        Start New 15-Minute Bank Transfer Session →
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-700 mb-1">
+                          Upload Bank Payslip / Digital Payslip (PDF, PNG, JPG, WEBP) *
+                        </label>
+                        <input
+                          type="file"
+                          accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"
+                          onChange={(e) => setBankSlipFile(e.target.files?.[0] || null)}
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs file:mr-3 file:rounded-full file:border-0 file:bg-[#0A192F] file:px-3 file:py-1 file:text-[11px] file:font-bold file:text-white"
+                        />
+                        {bankSlipFile && (
+                          <div className="text-[10px] text-emerald-700 font-semibold mt-1">
+                            Selected: {bankSlipFile.name} ({Math.round(bankSlipFile.size / 1024)} KB)
+                          </div>
+                        )}
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-700 mb-1">
+                          Sender Bank Name (Optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={senderBank}
+                          onChange={(e) => setSenderBank(e.target.value)}
+                          placeholder="e.g. HSBC / BOC / Wise"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                        />
+                      </div>
+                    </>
+                  )}
+                </div>
+              );
+            })()}
+
+            {bankSuccessMsg && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900 space-y-1">
+                <div className="font-bold">✓ Payslip Submitted — Waiting for Admin Approval</div>
+                <div>{bankSuccessMsg}</div>
+              </div>
+            )}
 
             {paymentError && (
               <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700 font-medium">
@@ -3475,30 +3945,64 @@ export function ClientPortalDashboard() {
             )}
 
             <div className="flex justify-end gap-2 pt-1">
+              {bankTransferSession && !bankSuccessMsg && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBankTransferSession(null);
+                    setPaymentError(null);
+                  }}
+                  className="mr-auto rounded-full border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  ← Change Method
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setPaymentModal(null)}
+                onClick={() => {
+                  setPaymentModal(null);
+                  setBankTransferSession(null);
+                  setBankSlipFile(null);
+                  setBankSuccessMsg(null);
+                  setPaymentError(null);
+                }}
                 className="rounded-full border border-slate-300 px-4 py-2 text-xs font-semibold"
               >
-                Cancel
+                {bankSuccessMsg ? "Done" : "Cancel"}
               </button>
-              <button
-                type="button"
-                disabled={processingGateway}
-                onClick={() => void handleGatewayCheckout()}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#0A192F] disabled:opacity-50"
-              >
-                <CreditCard className="h-3.5 w-3.5" />
-                {processingGateway
-                  ? "Connecting to Gateway..."
-                  : `Continue with ${
-                      selectedGateway === "PAYHERE"
-                        ? "PayHere"
-                        : selectedGateway === "DODO"
-                          ? "Dodo Payments"
-                          : "PayPal"
-                    } →`}
-              </button>
+              {!bankSuccessMsg && (
+                bankTransferSession ? (
+                  <button
+                    type="button"
+                    disabled={processingGateway || bankCountdownSec <= 0}
+                    onClick={() => void handleBankSlipUpload()}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    {processingGateway ? "Uploading Payslip..." : "Upload Payslip & Submit for Approval →"}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={processingGateway}
+                    onClick={() => void handleGatewayCheckout()}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#0A192F] disabled:opacity-50"
+                  >
+                    <CreditCard className="h-3.5 w-3.5" />
+                    {processingGateway
+                      ? "Processing..."
+                      : selectedGateway === "BANK_TRANSFER"
+                        ? "Proceed with Bank Transfer →"
+                        : `Continue with ${
+                            selectedGateway === "PAYHERE"
+                              ? "PayHere"
+                              : selectedGateway === "DODO"
+                                ? "Dodo Payments"
+                                : "PayPal"
+                          } →`}
+                  </button>
+                )
+              )}
             </div>
           </div>
         </div>

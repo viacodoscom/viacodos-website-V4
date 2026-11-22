@@ -119,9 +119,51 @@ export async function POST(
     const existingMeta = await getInterviewMetaById(session.id);
     const interviewMode = existingMeta?.interviewMode ?? "AI";
 
-    const formData = await req.formData();
-    const recordingOnly = String(formData.get("recordingOnly") || "") === "1";
-    const completeAiInterview = String(formData.get("completeAiInterview") || "") === "1";
+    const contentType = String(req.headers.get("content-type") || "").toLowerCase();
+    let recordingOnly = false;
+    let completeAiInterview = false;
+    let transcriptStr = "[]";
+    let recordingFile: File | null = null;
+
+    if (contentType.includes("application/json")) {
+      const jsonBody = (await req.json().catch(() => ({}))) as {
+        recordingOnly?: boolean | string;
+        completeAiInterview?: boolean | string;
+        transcriptJson?: string | unknown[];
+      };
+      recordingOnly =
+        jsonBody.recordingOnly === true || String(jsonBody.recordingOnly || "") === "1";
+      completeAiInterview =
+        jsonBody.completeAiInterview === true ||
+        String(jsonBody.completeAiInterview || "") === "1";
+      transcriptStr =
+        typeof jsonBody.transcriptJson === "string"
+          ? jsonBody.transcriptJson
+          : JSON.stringify(Array.isArray(jsonBody.transcriptJson) ? jsonBody.transcriptJson : []);
+    } else {
+      let formData: FormData;
+      try {
+        formData = await req.formData();
+      } catch (fdErr) {
+        console.error("Interview FormData parse error:", fdErr);
+        return NextResponse.json(
+          {
+            error:
+              "Recording upload exceeded buffer or was interrupted. Retrying transcript save automatically...",
+            code: "FORMDATA_PARSE_FAILED",
+          },
+          { status: 400 }
+        );
+      }
+      recordingOnly = String(formData.get("recordingOnly") || "") === "1";
+      completeAiInterview = String(formData.get("completeAiInterview") || "") === "1";
+      transcriptStr = String(formData.get("transcriptJson") || "[]");
+      const rawFile = formData.get("recording");
+      recordingFile =
+        rawFile && typeof rawFile === "object" && "arrayBuffer" in rawFile
+          ? (rawFile as File)
+          : null;
+    }
 
     if (!recordingOnly && !isOwningClient && !(completeAiInterview && interviewMode === "AI")) {
       return NextResponse.json(
@@ -129,9 +171,12 @@ export async function POST(
         { status: 403 }
       );
     }
-
-    const transcriptStr = String(formData.get("transcriptJson") || "[]");
-    const recordingFile = formData.get("recording") as File | null;
+    if (!recordingOnly && session.status === "COMPLETED") {
+      return NextResponse.json(
+        { error: "This interview is already marked Done and cannot be resubmitted." },
+        { status: 409 }
+      );
+    }
 
     let recordingUrl: string | null = session.recordingUrl;
     let updatedMeta = existingMeta;
@@ -215,6 +260,11 @@ export async function POST(
         overallScore,
         completedAt: new Date(),
       },
+    });
+
+    await prisma.profileRequest.updateMany({
+      where: { id: session.pipelineRequestId, stage: "APPROVED" },
+      data: { stage: "INTERVIEW" },
     });
 
     const profileCode = session.pipelineRequest.talent.profileCode;

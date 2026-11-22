@@ -420,7 +420,13 @@ export function OnlineMeetingRoom({
           rawPeers.map(async (p) => {
             const peerKeyEntry = peerMediaKeysRef.current.get(p.sessionKey);
             if (peerKeyEntry) verifiedPeerCount += 1;
-            const next = { ...p };
+            const next = {
+              ...p,
+              name: String(p.name || "")
+                .replace(/\s*[\[(]?\s*super[\s_-]*admin\s*[\])]?/gi, "")
+                .replace(/\s{2,}/g, " ")
+                .trim(),
+            };
             if (p.frameDataUrl && isE2eePayload(p.frameDataUrl)) {
               next.frameDataUrl = peerKeyEntry
                 ? await decryptCompactPayloadWithAesKey(p.frameDataUrl, peerKeyEntry.key)
@@ -867,7 +873,9 @@ export function OnlineMeetingRoom({
                 </span>
               )
             ) : (
-              selfInfo?.role !== "engineer" && (
+              (selfInfo?.role === "client" ||
+                selfInfo?.role === "manager" ||
+                selfInfo?.role === "engineer") && (
                 <button
                   type="button"
                   disabled={completingMeeting}
@@ -875,7 +883,7 @@ export function OnlineMeetingRoom({
                   className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 transition"
                 >
                   <CheckCircle2 className="h-3.5 w-3.5" />
-                  {completingMeeting ? "Completing..." : "Complete Meeting Session"}
+                  {completingMeeting ? "Completing..." : "Mark Done ✓"}
                 </button>
               )
             ))}

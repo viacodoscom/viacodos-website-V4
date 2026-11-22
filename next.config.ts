@@ -16,6 +16,7 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   experimental: {
     optimizePackageImports: ["lucide-react"],
+    middlewareClientMaxBodySize: "100mb",
   },
   images: {
     unoptimized: true,

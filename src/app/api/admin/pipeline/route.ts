@@ -12,16 +12,19 @@ import {
   lookupEngineerNotificationContact,
 } from "@/lib/notifications";
 import { safeJsonParse } from "@/lib/sanitize";
-import { resolveUploadStorageDir, validateAndScanUploadBuffer } from "@/lib/security";
+import { resolveUploadStorageDir, sanitizeRichHtml, validateAndScanUploadBuffer } from "@/lib/security";
 import type { CustomCvDossierData } from "@/lib/custom-cv-pdf";
 import {
+  createPaymentTransaction,
   ensureCycleInvoiceForPlan,
   getCycleDueDetails,
   listAllBillingPlansForAdmin,
   listAllInvoicesForAdmin,
   listAllPaymentTransactionsForAdmin,
   markBillingReminderSent,
+  markPaymentTransactionPaid,
   pauseActiveBillingPlansForTalent,
+  setBillingCollaborationLock,
   updateBillingPlanByAdmin,
 } from "@/lib/payment-store";
 import {
@@ -34,7 +37,13 @@ import {
   releaseEngineerToAvailableBench,
 } from "@/lib/admin-cleanup";
 import { listInterviewMetaMap } from "@/lib/google-drive";
-import { releaseEngineerEmploymentContractForPipeline } from "@/lib/legal-templates";
+import {
+  canAdminEditSignatureRequest,
+  ensurePipelineSignatureSuiteForRequest,
+  prepareEngineerEmploymentContractDraft,
+  releaseEngineerEmploymentContractForPipeline,
+  sortPipelineSignatureRequests,
+} from "@/lib/legal-templates";
 
 const PIPELINE_ROLES = ["SUPER_ADMIN", "RECRUITER"];
 
@@ -216,6 +225,9 @@ export async function GET() {
     );
     return {
       ...plan,
+      planType: due.planType,
+      priceConfigured: due.priceConfigured,
+      paymentGateLocked: Boolean(Number(plan.paymentGateLocked ?? 0) === 1),
       amountDueNowUsd: due.amountUsd,
       cycleLabel: due.cycleLabel,
       clientCompany: c?.companyName || "Client",
@@ -234,6 +246,15 @@ export async function GET() {
     };
   });
 
+  const enrichedTransactions = paymentTransactions.map((tx) => {
+    const c = clientMap.get(tx.clientId);
+    return {
+      ...tx,
+      clientCompany: c?.companyName || "Client",
+      clientEmail: c?.email || "",
+    };
+  });
+
   return NextResponse.json({
     clients,
     requests,
@@ -241,7 +262,7 @@ export async function GET() {
     billingPlans,
     projectUnits: enrichedProjectUnits,
     invoices: rawInvoices,
-    paymentTransactions,
+    paymentTransactions: enrichedTransactions,
   });
 }
 
@@ -590,9 +611,171 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true });
     }
 
+    if (action === "PREVIEW_ENGINEER_CONTRACT") {
+      const prep = await prepareEngineerEmploymentContractDraft(String(body.requestId || ""));
+      if ("error" in prep) {
+        return NextResponse.json({ error: prep.error }, { status: prep.status });
+      }
+      return NextResponse.json({
+        draft: {
+          requestId: prep.pipe.id,
+          signatureId: prep.existing?.id || null,
+          status: prep.existing?.status || "DRAFT",
+          alreadyReleased: Boolean(prep.existing),
+          editable: prep.existing ? canAdminEditSignatureRequest(prep.existing) : true,
+          engineerName: prep.engineerName,
+          engineerEmail: prep.engineerEmail,
+          documentTitle: prep.documentTitle,
+          renderedHtml: prep.renderedHtml,
+          token: prep.existing?.token || null,
+        },
+      });
+    }
+
+    if (action === "PREPARE_CLIENT_CONTRACTS") {
+      const requestId = String(body.requestId || "").trim();
+      const pipe = await prisma.profileRequest.findUnique({
+        where: { id: requestId },
+        include: { client: true, talent: true, meetings: true },
+      });
+      if (!pipe) {
+        return NextResponse.json({ error: "Pipeline request not found." }, { status: 404 });
+      }
+      const meetingFinished =
+        pipe.meetings.some((m) => m.status === "COMPLETED") ||
+        ["CONTRACT", "PAYMENT", "HIRED"].includes(pipe.stage);
+      if (!meetingFinished) {
+        return NextResponse.json(
+          { error: "Finish the Step 4 Client Management meeting before preparing Client Contracts." },
+          { status: 400 }
+        );
+      }
+      await ensurePipelineSignatureSuiteForRequest({ ...pipe, client: pipe.client }, session.email);
+      const docs = sortPipelineSignatureRequests(
+        await prisma.signatureRequest.findMany({
+          where: { pipelineRequestId: pipe.id },
+          include: { document: { select: { slug: true } } },
+          orderBy: { createdAt: "asc" },
+        })
+      );
+      return NextResponse.json({
+        contracts: docs.map((d) => ({
+          id: d.id,
+          token: d.token,
+          documentTitle: d.documentTitle,
+          documentVersion: d.documentVersion,
+          renderedHtml: d.renderedHtml,
+          status: d.status,
+          editable: canAdminEditSignatureRequest(d),
+          signedAt: d.signedAt,
+          slug: d.document?.slug || null,
+        })),
+      });
+    }
+
+    if (action === "UPDATE_CONTRACT_CONTENT") {
+      const signatureId = String(body.signatureId || "").trim();
+      const sig = await prisma.signatureRequest.findUnique({ where: { id: signatureId } });
+      if (!sig) {
+        return NextResponse.json({ error: "Contract signature record not found." }, { status: 404 });
+      }
+      if (!canAdminEditSignatureRequest(sig)) {
+        return NextResponse.json(
+          { error: "Signed contracts are sealed for audit compliance and cannot be edited." },
+          { status: 400 }
+        );
+      }
+      const nextTitle = String(body.documentTitle || "").trim() || sig.documentTitle;
+      const nextHtml = sanitizeRichHtml(String(body.renderedHtml || ""));
+      if (!nextHtml || nextHtml.length < 20) {
+        return NextResponse.json(
+          { error: "Contract content cannot be empty." },
+          { status: 400 }
+        );
+      }
+
+      const preserveEngineerTag = String(sig.createdBy || "").startsWith("engineer-engagement:") ||
+        String(sig.createdBy || "").startsWith("careers-registration:");
+      const updated = await prisma.signatureRequest.update({
+        where: { id: sig.id },
+        data: {
+          documentTitle: nextTitle,
+          renderedHtml: nextHtml,
+          createdBy: preserveEngineerTag ? sig.createdBy : `admin-edited:${session.email}`,
+        },
+      });
+
+      if (body.notifyRecipient) {
+        const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || "").replace(/\/$/, "");
+        const signLink = siteUrl ? `${siteUrl}/sign/${updated.token}` : `/sign/${updated.token}`;
+        try {
+          await dispatchEmail({
+            toEmail: updated.clientEmail,
+            ccEmail: await lookupAdminNotifyEmail(),
+            subject: `Contract Ready for Signature: ${updated.documentTitle}`,
+            bodyText: `Dear ${updated.clientName},\n\nVia Codos Management has prepared/updated your agreement "${updated.documentTitle}" for review and electronic signature.\n\nSign inside your portal or directly at:\n${signLink}\n\nRegards,\nVia Codos Legal & Management`,
+            relatedEntity: `SignatureRequest:${updated.id}`,
+          });
+        } catch (emailErr) {
+          console.error("Contract update email warning:", emailErr);
+        }
+
+        if (updated.pipelineRequestId) {
+          const p = await prisma.profileRequest.findUnique({
+            where: { id: updated.pipelineRequestId },
+            select: { clientId: true },
+          });
+          if (p) {
+            await createPortalNotifications([
+              {
+                recipientRole: "CLIENT",
+                recipientId: p.clientId,
+                category: "AGREEMENT",
+                title: `Agreement Ready: ${updated.documentTitle}`,
+                message: `Admin finalized "${updated.documentTitle}". Review and sign it in Step 5.`,
+                linkUrl: `/sign/${updated.token}`,
+              },
+            ]);
+          }
+        } else if (String(updated.createdBy || "").startsWith("engineer-engagement:")) {
+          const parts = String(updated.createdBy).split(":");
+          const talentId = parts[2];
+          if (talentId) {
+            await createPortalNotifications([
+              {
+                recipientRole: "ENGINEER",
+                recipientId: talentId,
+                category: "AGREEMENT",
+                title: `Employment Agreement Ready: ${updated.documentTitle}`,
+                message: `Management updated your Employment Agreement for review & signature.`,
+                linkUrl: `/sign/${updated.token}`,
+              },
+            ]);
+          }
+        }
+      }
+
+      await recordAuditLog({
+        actorId: session.userId,
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: "UPDATE_CONTRACT_CONTENT",
+        entityType: "SignatureRequest",
+        entityId: updated.id,
+        entityLabel: updated.documentTitle,
+        summary: `Admin edited contract "${updated.documentTitle}" before signing (${updated.clientEmail}).`,
+      });
+
+      return NextResponse.json({ signatureRequest: updated });
+    }
+
     if (action === "RELEASE_ENGINEER_CONTRACT") {
       const result = await releaseEngineerEmploymentContractForPipeline(
-        String(body.requestId || "")
+        String(body.requestId || ""),
+        {
+          documentTitle: body.documentTitle ? String(body.documentTitle) : undefined,
+          renderedHtml: body.renderedHtml ? String(body.renderedHtml) : undefined,
+        }
       );
       if ("error" in result) {
         return NextResponse.json({ error: result.error }, { status: result.status });
@@ -716,8 +899,19 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "UPDATE_BILLING_PLAN") {
+      const existingPlan = (await listAllBillingPlansForAdmin()).find(
+        (p) => p.id === String(body.planId || "")
+      );
+      if (!existingPlan) {
+        return NextResponse.json({ error: "Billing schedule not found." }, { status: 404 });
+      }
+      const wasConfigured = getCycleDueDetails(existingPlan).priceConfigured;
+
       const updated = await updateBillingPlanByAdmin({
-        planId: String(body.planId || ""),
+        planId: existingPlan.id,
+        planType: body.planType ? String(body.planType) : undefined,
+        totalDurationCycles:
+          body.totalDurationCycles !== undefined ? Number(body.totalDurationCycles) : undefined,
         fullMonthlyRateUsd:
           body.fullMonthlyRateUsd !== undefined ? Number(body.fullMonthlyRateUsd) : undefined,
         initialDepositUsd:
@@ -729,11 +923,60 @@ export async function POST(req: NextRequest) {
           body.recurringDayOfMonth !== undefined ? Number(body.recurringDayOfMonth) : undefined,
         currentCycleNumber:
           body.currentCycleNumber !== undefined ? Number(body.currentCycleNumber) : undefined,
+        paymentGateLocked:
+          body.paymentGateLocked !== undefined ? Boolean(body.paymentGateLocked) : undefined,
         status: body.status ? String(body.status) : undefined,
       });
       if (!updated) {
         return NextResponse.json({ error: "Billing schedule not found." }, { status: 404 });
       }
+
+      const updatedDue = getCycleDueDetails(updated);
+      const client = await prisma.clientUser.findUnique({ where: { id: updated.clientId } });
+      if (client && updatedDue.priceConfigured) {
+        const planTypeLabel =
+          updatedDue.planType === "WEEKLY"
+            ? "Weekly"
+            : updatedDue.planType === "TASK_BASED"
+              ? "Task-Based"
+              : "Monthly";
+        const cycleUnit =
+          updatedDue.planType === "WEEKLY"
+            ? "week"
+            : updatedDue.planType === "TASK_BASED"
+              ? "task"
+              : "month";
+        try {
+          await dispatchEmail({
+            toEmail: client.email,
+            ccEmail: await lookupAdminNotifyEmail(),
+            subject: `${wasConfigured ? "Updated" : "Published"} Payment Plan (${planTypeLabel}): ${updated.profileCode}`,
+            bodyText: `Dear ${client.name},\n\nVia Codos Management has ${wasConfigured ? "updated" : "set"} your engagement pricing for ${updated.profileCode} (${updated.roleTitle}).\n\nPlan Type: ${planTypeLabel}\nFull Agreed Rate: $${updated.fullMonthlyRateUsd.toLocaleString()} USD / ${cycleUnit}\n- Initial Pipeline Deposit (20%): $${updated.initialDepositUsd.toLocaleString()} USD\n- After 1st ${cycleUnit} finishes (80%): $${updated.firstMonthBalanceUsd.toLocaleString()} USD\n- Subsequent ${cycleUnit}s (100%): $${updated.fullMonthlyRateUsd.toLocaleString()} USD\n\nCurrent Amount Due (${updatedDue.cycleLabel}): $${updatedDue.amountUsd.toLocaleString()} USD (Due: ${updated.nextDueDate})\n\nView and settle in your Client Portal (/portal -> Payments).\n\nRegards,\nVia Codos Finance`,
+            relatedEntity: `MonthlyBillingPlan:${updated.id}`,
+          });
+        } catch (emailErr) {
+          console.error("Billing plan published email warning:", emailErr);
+        }
+        await createPortalNotifications([
+          {
+            recipientRole: "CLIENT",
+            recipientId: client.id,
+            category: "PAYMENT",
+            title: `${wasConfigured ? "Pricing Updated" : "Payment Plan Ready"} (${planTypeLabel}): ${updated.profileCode}`,
+            message: `Admin set $${updated.fullMonthlyRateUsd.toLocaleString()} (${planTypeLabel}) — 20% initial ($${updated.initialDepositUsd.toLocaleString()}), 80% after 1st ${cycleUnit} ($${updated.firstMonthBalanceUsd.toLocaleString()}), 100% next ${cycleUnit}s onward.`,
+            linkUrl: "/portal",
+          },
+          {
+            recipientRole: "ADMIN",
+            recipientId: "ALL_ADMINS",
+            category: "PAYMENT",
+            title: `Saved ${planTypeLabel} Plan (${updated.profileCode})`,
+            message: `Published $${updated.fullMonthlyRateUsd.toLocaleString()} (${updated.initialDepositUsd}/${updated.firstMonthBalanceUsd} 20%/80%) for ${client.companyName}.`,
+            linkUrl: "/admin",
+          },
+        ]);
+      }
+
       await recordAuditLog({
         actorId: session.userId,
         actorEmail: session.email,
@@ -742,9 +985,73 @@ export async function POST(req: NextRequest) {
         entityType: "MonthlyBillingPlan",
         entityId: updated.id,
         entityLabel: updated.profileCode,
-        summary: `Updated recurring date (${updated.nextDueDate}) & pricing ($${updated.fullMonthlyRateUsd}/mo, 1st mo bal $${updated.firstMonthBalanceUsd}) for ${updated.profileCode}.`,
+        summary: `Updated ${updatedDue.planType} plan (${updated.nextDueDate}) & pricing ($${updated.fullMonthlyRateUsd}, 20% $${updated.initialDepositUsd}, 80% $${updated.firstMonthBalanceUsd}) for ${updated.profileCode}.`,
       });
       return NextResponse.json({ plan: updated });
+    }
+
+    if (action === "APPROVE_PAYMENT_TRANSACTION") {
+      const orderRef = String(body.orderRef || "").trim();
+      if (!orderRef) {
+        return NextResponse.json({ error: "orderRef is required." }, { status: 400 });
+      }
+      const { getPaymentTransactionByOrderRef } = await import("@/lib/payment-store");
+      const existingTx = await getPaymentTransactionByOrderRef(orderRef);
+      if (!existingTx) {
+        return NextResponse.json({ error: "Transaction not found." }, { status: 404 });
+      }
+      if (existingTx.status === "PAID") {
+        return NextResponse.json({ ok: true, transaction: existingTx });
+      }
+      const settled = await markPaymentTransactionPaid(
+        existingTx.orderRef,
+        existingTx.externalRef || `ADMIN-APPROVED-${existingTx.orderRef}`
+      );
+      await recordAuditLog({
+        actorId: session.userId,
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: "APPROVE_PAYMENT_TRANSACTION",
+        entityType: "PaymentTransaction",
+        entityId: existingTx.id,
+        entityLabel: `${existingTx.orderRef} (${existingTx.provider})`,
+        summary: `Admin verified payslip & marked ${existingTx.provider} payment ${existingTx.orderRef} ($${existingTx.amountUsd} USD — ${existingTx.itemLabel}) PAID; tasks unlocked.`,
+      });
+      return NextResponse.json({ ok: true, transaction: settled });
+    }
+
+    if (action === "REJECT_PAYMENT_TRANSACTION") {
+      const orderRef = String(body.orderRef || "").trim();
+      const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+      if (!orderRef) {
+        return NextResponse.json({ error: "orderRef is required." }, { status: 400 });
+      }
+      const { rejectBankTransferTransaction } = await import("@/lib/payment-store");
+      const declined = await rejectBankTransferTransaction(orderRef, reason);
+      if (!declined) {
+        return NextResponse.json({ error: "Transaction not found or already paid." }, { status: 404 });
+      }
+      await createPortalNotifications([
+        {
+          recipientRole: "CLIENT",
+          recipientId: declined.clientId,
+          category: "PAYMENT",
+          title: `Bank Slip Declined (${declined.orderRef})`,
+          message: `Admin declined bank slip for ${declined.itemLabel}${reason ? `: ${reason}` : ""}. Please start a new Bank Transfer and upload a clear receipt.`,
+          linkUrl: "/portal",
+        },
+      ]);
+      await recordAuditLog({
+        actorId: session.userId,
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: "REJECT_PAYMENT_TRANSACTION",
+        entityType: "PaymentTransaction",
+        entityId: declined.id,
+        entityLabel: `${declined.orderRef} (${declined.provider})`,
+        summary: `Admin rejected bank transfer slip ${declined.orderRef}${reason ? ` (${reason})` : ""}.`,
+      });
+      return NextResponse.json({ ok: true, transaction: declined });
     }
 
     if (action === "NOTIFY_BILLING_DUE") {
@@ -754,24 +1061,41 @@ export async function POST(req: NextRequest) {
       if (!target) {
         return NextResponse.json({ error: "Billing schedule not found." }, { status: 404 });
       }
+      const due = getCycleDueDetails(target);
+      if (!due.priceConfigured || due.amountUsd <= 0) {
+        return NextResponse.json(
+          {
+            error:
+              "Please decide and save the Plan Type (Monthly / Weekly / Task-Based) and Full Price first before notifying the client.",
+          },
+          { status: 400 }
+        );
+      }
       const client = await prisma.clientUser.findUnique({ where: { id: target.clientId } });
       if (!client) {
         return NextResponse.json({ error: "Client not found." }, { status: 404 });
       }
-      const due = getCycleDueDetails(target);
+      const planTypeLabel =
+        due.planType === "WEEKLY"
+          ? "Weekly"
+          : due.planType === "TASK_BASED"
+            ? "Task-Based"
+            : "Monthly";
       const customNote =
         typeof body.message === "string" && body.message.trim()
           ? body.message.trim()
-          : `Recurring payment reminder: $${due.amountUsd.toLocaleString()} USD (${due.cycleLabel}) for ${target.profileCode} is due on ${target.nextDueDate}. Please complete full cycle payment in Client Portal -> Payments.`;
+          : `${planTypeLabel} Payment Reminder: $${due.amountUsd.toLocaleString()} USD (${due.cycleLabel}) for ${target.profileCode} is due on ${target.nextDueDate}. Complete payment in Client Portal -> Payments (PayHere, Dodo Payments, PayPal, or Bank Transfer).`;
 
-      const updated = await markBillingReminderSent(target.id, customNote);
+      const lockCollaboration =
+        typeof body.lockCollaboration === "boolean" ? body.lockCollaboration : undefined;
+      const updated = await markBillingReminderSent(target.id, customNote, lockCollaboration);
       const cycleInvoice = await ensureCycleInvoiceForPlan(target);
 
       await dispatchEmail({
         toEmail: client.email,
         ccEmail: await lookupAdminNotifyEmail(),
-        subject: `Recurring Payment Due Notification (${target.nextDueDate}) — ${target.profileCode}`,
-        bodyText: `Dear ${client.name},\n\nThis is your scheduled recurring billing notice for ${target.profileCode} (${target.roleTitle}).\n\nInvoice No.: ${cycleInvoice?.invoiceNo || "Auto-Generated"}\nCycle: ${due.cycleLabel}\nDue Date: ${target.nextDueDate}\nFull Balance Amount Due: $${due.amountUsd.toLocaleString()} USD\n\nPlease review the attached official Invoice PDF and sign in to your Client Portal (/portal -> Payments tab) to settle the full due amount via PayHere, Dodo Payments, or PayPal.\n\nRegards,\nVia Codos Legal & Finance`,
+        subject: `Payment Required [${planTypeLabel}] (${target.nextDueDate}) — ${target.profileCode}`,
+        bodyText: `Dear ${client.name},\n\nVia Codos Management is reminding you to complete your ${planTypeLabel} billing cycle for ${target.profileCode} (${target.roleTitle}).\n\nInvoice No.: ${cycleInvoice?.invoiceNo || "Auto-Generated"}\nCycle: ${due.cycleLabel}\nDue Date: ${target.nextDueDate}\nAmount Due: $${due.amountUsd.toLocaleString()} USD\n\nPlease settle this payment in your Client Portal (/portal -> Payments tab) via PayHere, Dodo Payments, PayPal, or Bank Transfer.\n\nRegards,\nVia Codos Legal & Finance`,
         attachmentPath: cycleInvoice?.pdfPath
           ? path.join(process.cwd(), cycleInvoice.pdfPath)
           : undefined,
@@ -784,16 +1108,16 @@ export async function POST(req: NextRequest) {
           recipientRole: "CLIENT",
           recipientId: client.id,
           category: "PAYMENT",
-          title: `Payment Due Reminder: ${target.profileCode} ($${due.amountUsd.toLocaleString()} USD)`,
-          message: `Invoice ${cycleInvoice?.invoiceNo || "pending"} (${due.cycleLabel}) is due ${target.nextDueDate}. Please complete settlement in Client Portal -> Payments.`,
+          title: `Payment Reminder (${planTypeLabel}): ${target.profileCode} ($${due.amountUsd.toLocaleString()} USD)`,
+          message: `Admin sent a payment notice for ${due.cycleLabel} (Due ${target.nextDueDate}). Pay in Payments tab (PayHere, Dodo, PayPal, or Bank Transfer).`,
           linkUrl: "/portal",
         },
         {
           recipientRole: "ADMIN",
           recipientId: "ALL_ADMINS",
           category: "PAYMENT",
-          title: `Billing Due Notice Sent (${target.profileCode})`,
-          message: `Sent $${due.amountUsd.toLocaleString()} USD reminder (due ${target.nextDueDate}) to ${client.companyName}.`,
+          title: `Payment Notice Sent (${target.profileCode})`,
+          message: `Informed ${client.companyName} to pay $${due.amountUsd.toLocaleString()} (${due.cycleLabel}).`,
           linkUrl: "/admin",
         },
       ]);
@@ -806,9 +1130,86 @@ export async function POST(req: NextRequest) {
         entityType: "MonthlyBillingPlan",
         entityId: target.id,
         entityLabel: target.profileCode,
-        summary: `Sent recurring due notification ($${due.amountUsd} due ${target.nextDueDate}) to ${client.email}.`,
+        summary: `Sent ${planTypeLabel} payment notice ($${due.amountUsd} due ${target.nextDueDate}) to ${client.email}.`,
       });
       return NextResponse.json({ plan: updated });
+    }
+
+    if (action === "TOGGLE_BILLING_LOCK") {
+      const planId = String(body.planId || "");
+      const locked = Boolean(body.locked);
+      const updated = await setBillingCollaborationLock(planId, locked);
+      if (!updated) {
+        return NextResponse.json({ error: "Billing schedule not found." }, { status: 404 });
+      }
+      const client = await prisma.clientUser.findUnique({ where: { id: updated.clientId } });
+      if (client) {
+        await createPortalNotifications([
+          {
+            recipientRole: "CLIENT",
+            recipientId: client.id,
+            category: "PAYMENT",
+            title: locked
+              ? `Tasks & Direct Engineer Chat Locked (${updated.profileCode})`
+              : `Tasks & Direct Engineer Chat Unlocked (${updated.profileCode})`,
+            message: locked
+              ? `Via Codos Admin locked task assignment & engineer chat for ${updated.profileCode} pending payment settlement. Via Codos Management remains available.`
+              : `Via Codos Admin unlocked task assignment & direct engineer chat for ${updated.profileCode}.`,
+            linkUrl: "/portal",
+          },
+        ]);
+      }
+      await recordAuditLog({
+        actorId: session.userId,
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: locked ? "LOCK_BILLING_COLLABORATION" : "UNLOCK_BILLING_COLLABORATION",
+        entityType: "MonthlyBillingPlan",
+        entityId: updated.id,
+        entityLabel: updated.profileCode,
+        summary: `Admin manually ${locked ? "locked" : "unlocked"} tasks & engineer chat for ${updated.profileCode}.`,
+      });
+      return NextResponse.json({ plan: updated });
+    }
+
+    if (action === "MARK_PLAN_CYCLE_PAID") {
+      const planId = String(body.planId || "");
+      const plans = await listAllBillingPlansForAdmin();
+      const target = plans.find((p) => p.id === planId);
+      if (!target) {
+        return NextResponse.json({ error: "Billing schedule not found." }, { status: 404 });
+      }
+      const due = getCycleDueDetails(target);
+      if (!due.priceConfigured || due.amountUsd <= 0) {
+        return NextResponse.json(
+          { error: "Save a valid Agreed Price ($) before recording payment settlement." },
+          { status: 400 }
+        );
+      }
+      const tx = await createPaymentTransaction({
+        clientId: target.clientId,
+        purpose: due.purpose,
+        targetId: target.pipelineRequestId,
+        itemLabel: `${due.cycleLabel} — ${target.profileCode} (${target.roleTitle})`,
+        provider: "DODO",
+        amountUsd: due.amountUsd,
+        currency: "USD",
+      });
+      const settled = await markPaymentTransactionPaid(
+        tx.orderRef,
+        `ADMIN-CONFIRMED-${tx.orderRef}`
+      );
+      await recordAuditLog({
+        actorId: session.userId,
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: "MARK_PLAN_CYCLE_PAID",
+        entityType: "MonthlyBillingPlan",
+        entityId: target.id,
+        entityLabel: target.profileCode,
+        summary: `Admin recorded settlement of $${due.amountUsd} (${due.cycleLabel}) for ${target.profileCode}; unlocked client tasks & engineer chat.`,
+      });
+      return NextResponse.json({ ok: true, transaction: settled });
     }
 
     if (action === "UPDATE_PROJECT_UNIT") {
@@ -875,6 +1276,25 @@ export async function POST(req: NextRequest) {
         await prisma.profileRequest.update({
           where: { id: pipe.id },
           data: { stage: "CONTRACT" },
+        });
+      }
+
+      const { ensureMonthlyBillingPlanForPipeline } = await import("@/lib/payment-store");
+      const createdPlan = await ensureMonthlyBillingPlanForPipeline({
+        id: pipe.id,
+        clientId: pipe.clientId,
+        talentId: pipe.talentId,
+        stage: "CONTRACT",
+        talent: pipe.talent,
+      });
+      if (Number(body.fullPriceUsd || 0) > 0 && createdPlan) {
+        await updateBillingPlanByAdmin({
+          planId: createdPlan.id,
+          planType: body.planType ? String(body.planType) : "MONTHLY",
+          totalDurationCycles:
+            body.totalDurationCycles !== undefined ? Number(body.totalDurationCycles) : undefined,
+          fullMonthlyRateUsd: Number(body.fullPriceUsd),
+          nextDueDate: body.nextDueDate ? String(body.nextDueDate) : undefined,
         });
       }
 

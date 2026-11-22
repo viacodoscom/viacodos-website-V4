@@ -295,3 +295,20 @@ export function readLiveSnapshot(
   };
 }
 
+/**
+ * Single-attempt interview policy for engineers:
+ * - Completed (Done) interviews cannot be re-attended.
+ * - AI interviews already IN_PROGRESS (started, then left/back-button pressed) cannot be restarted.
+ * - Scheduled interviews (and ongoing Live calls while not COMPLETED) remain accessible.
+ */
+export function canEngineerAttendInterview(input: {
+  status?: string | null;
+  interviewMode?: string | null;
+}): boolean {
+  const status = String(input.status || "SCHEDULED").toUpperCase();
+  if (status === "COMPLETED") return false;
+  const mode = String(input.interviewMode || "AI").toUpperCase();
+  if (mode === "AI" && status === "IN_PROGRESS") return false;
+  return true;
+}
+
