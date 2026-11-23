@@ -20,6 +20,7 @@ import {
   AdminBillingPlansPanel,
   CompleteThreeWayMeetingModal,
 } from "./AdminBillingPlansPanel";
+import { CustomInquiryCard, AddCustomRequestModal } from "./AdminCustomRequestsSection";
 
 function safeParseArray<T>(raw: string | null | undefined, fallback: T[]): T[] {
   if (!raw) return fallback;
@@ -53,9 +54,17 @@ export function AdminTalentPipelinePanel({
   notify: (msg: string) => void;
 }) {
   const [reportMonth, setReportMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [pipelineTypeFilter, setPipelineTypeFilter] = useState<"ALL" | "NORMAL" | "CUSTOM">("ALL");
+  const [pipelineStageFilter, setPipelineStageFilter] = useState<string>("ALL");
+  const [inquiryStatusFilter, setInquiryStatusFilter] = useState<string>("ALL");
+  const [pipelineSearch, setPipelineSearch] = useState<string>("");
+  const [showAddCustomReqModal, setShowAddCustomReqModal] = useState(false);
 
-  // Approve & Create Custom CV modal state
+  // Approve & Create Custom CV modal state (also reused for Custom Client Requests -> Pipeline)
   const [cvModalReq, setCvModalReq] = useState<any | null>(null);
+  const [cvModalInquiry, setCvModalInquiry] = useState<any | null>(null);
+  const [cvSelectedTalentId, setCvSelectedTalentId] = useState("");
+  const [cvTalentSearch, setCvTalentSearch] = useState("");
   const [cvHeadline, setCvHeadline] = useState("");
   const [cvYearsExp, setCvYearsExp] = useState("5");
   const [cvAvailability, setCvAvailability] = useState("IMMEDIATE");
@@ -186,6 +195,74 @@ export function AdminTalentPipelinePanel({
     }
   };
 
+  const applyTalentDefaultsForInquiry = (talent: any, inq: any) => {
+    const talentSkills = safeParseArray<string>(talent?.skillsJson, []);
+    const talentProjects = safeParseArray<{ title: string; scope: string; outcome: string }>(
+      talent?.projectsJson,
+      []
+    );
+    const talentIndustries = safeParseArray<string>(talent?.industriesJson, []);
+    const reqSkills = String(inq?.skillsText || "")
+      .split(",")
+      .map((s: string) => s.trim())
+      .filter(Boolean);
+    const mergedSkills = Array.from(new Set([...reqSkills, ...talentSkills]));
+
+    setCvHeadline(inq?.roleNeeded || talent?.roleTitle || "");
+    setCvYearsExp(String(talent?.yearsExperience ?? 5));
+    setCvAvailability(talent?.availability || "IMMEDIATE");
+    setCvTimezone(inq?.timezoneOverlap || "4–8 hours overlap with US / UK / EU / AU");
+    setCvSummary(talent?.summary || "");
+    setCvSkillsText(mergedSkills.join(", "));
+    setCvIndustriesText(talentIndustries.join(", "));
+    setCvProjects(
+      talentProjects.length > 0
+        ? talentProjects
+        : [
+            {
+              title: `${talent?.domainName || inq?.domain || "Enterprise"} Delivery Engagement`,
+              scope: `Matched for ${inq?.company || inq?.name} (${inq?.referenceCode}) requirements.`,
+              outcome: "Production-grade architecture with automated QA & CI/CD.",
+            },
+          ]
+    );
+    setCvEduText("");
+    setCvCustomHighlights(
+      `Tailored for ${inq?.company || inq?.name} (${inq?.referenceCode}): ${inq?.roleNeeded || inq?.domain || "Dedicated Specialist"}${inq?.timeline ? ` · Timeline: ${inq.timeline}` : ""}.`
+    );
+    setCvScoreTech("95/100");
+    setCvScoreDesign("93/100");
+    setCvScoreComm("96/100");
+    setCvNotes(
+      `Custom CV matched & tailored from request ${inq?.referenceCode || ""} for AI interview & 6-stage pipeline.`
+    );
+  };
+
+  const openCustomCvFromInquiry = (inq: any) => {
+    const profiles = talentData.profiles || [];
+    const domainLower = String(inq?.domain || "").toLowerCase();
+    const roleLower = String(inq?.roleNeeded || "").toLowerCase();
+    const bestMatch =
+      profiles.find(
+        (p) =>
+          p.placementStatus === "AVAILABLE" &&
+          ((domainLower && String(p.domainName || "").toLowerCase().includes(domainLower.split(" ")[0])) ||
+            (roleLower && String(p.roleTitle || "").toLowerCase().includes(roleLower.split(" ")[0])))
+      ) ||
+      profiles.find((p) => p.placementStatus === "AVAILABLE") ||
+      profiles[0] ||
+      null;
+
+    setCvModalReq(null);
+    setCvModalInquiry(inq);
+    setCvTalentSearch("");
+    setCvSelectedTalentId(bestMatch?.id || "");
+    setCvPdfFile(null);
+    if (bestMatch) {
+      applyTalentDefaultsForInquiry(bestMatch, inq);
+    }
+  };
+
   const openCustomCvModal = (r: any) => {
     const released = r.releasedDossier || null;
     const talentSkills = safeParseArray<string>(r.talent?.skillsJson, []);
@@ -198,6 +275,9 @@ export function AdminTalentPipelinePanel({
       ? r.submittedCv.skills
       : [];
 
+    setCvModalInquiry(null);
+    setCvSelectedTalentId("");
+    setCvTalentSearch("");
     setCvModalReq(r);
     setCvHeadline(released?.headline || r.talent?.roleTitle || "");
     setCvYearsExp(
@@ -262,17 +342,28 @@ export function AdminTalentPipelinePanel({
 
   const handleReleaseCustomCv = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!cvModalReq) return;
+    if (!cvModalReq && !cvModalInquiry) return;
+    if (cvModalInquiry && !cvSelectedTalentId) {
+      notify("Please select an engineer / specialist profile to match this custom request.");
+      return;
+    }
     setCvSubmitting(true);
     try {
-      const action =
-        cvModalReq.stage === "REQUESTED"
+      const action = cvModalInquiry
+        ? "PROMOTE_CUSTOM_REQUEST"
+        : cvModalReq.stage === "REQUESTED"
           ? "APPROVE_PROFILE_REQUEST"
           : "UPDATE_RELEASED_CUSTOM_CV";
 
-      const payload = {
+      const payload: Record<string, any> = {
         action,
-        requestId: cvModalReq.id,
+        ...(cvModalInquiry
+          ? {
+              inquiryId: cvModalInquiry.id,
+              talentId: cvSelectedTalentId,
+              clientId: cvModalInquiry.matchedClientId || undefined,
+            }
+          : { requestId: cvModalReq.id }),
         notes: cvNotes.trim(),
         customCv: {
           headline: cvHeadline.trim(),
@@ -310,7 +401,7 @@ export function AdminTalentPipelinePanel({
       if (cvPdfFile) {
         const fd = new FormData();
         fd.append("action", action);
-        fd.append("requestId", cvModalReq.id);
+        if (cvModalReq?.id) fd.append("requestId", cvModalReq.id);
         fd.append("payload", JSON.stringify(payload));
         fd.append("customCvFile", cvPdfFile);
         res = await fetch("/api/admin/pipeline", { method: "POST", body: fd });
@@ -324,11 +415,16 @@ export function AdminTalentPipelinePanel({
 
       const data = await res.json();
       if (res.ok) {
+        const wasInquiry = Boolean(cvModalInquiry);
         setCvModalReq(null);
+        setCvModalInquiry(null);
+        setCvSelectedTalentId("");
         notify(
-          action === "APPROVE_PROFILE_REQUEST"
-            ? "Approved profile & released Custom CV to Client Portal!"
-            : "Updated released Custom CV for Client Portal!"
+          wasInquiry
+            ? `Sent Custom CV & added ${data?.dossier?.profileCode || "specialist"} to 6-Stage Client Pipeline!`
+            : action === "APPROVE_PROFILE_REQUEST"
+              ? "Approved profile & released Custom CV to Client Portal!"
+              : "Updated released Custom CV for Client Portal!"
         );
         onReload();
       } else {
@@ -666,20 +762,193 @@ export function AdminTalentPipelinePanel({
         </div>
       </form>
 
-      {/* 2. Client Profile Requests & Hiring Pipeline */}
+      {/* 2. Client Profile Requests & Hiring Pipeline (Normal + Custom Requests unified) */}
+      {(() => {
+        const isCustomReq = (reqItem: any) =>
+          String(reqItem?.requestNotes || "").includes("[Custom Request ");
+        const extractCustomRef = (reqItem: any) => {
+          const match = String(reqItem?.requestNotes || "").match(
+            /\[Custom Request (VC-REQ-[A-Z0-9-]+)\]/i
+          );
+          return match?.[1] || "Custom";
+        };
+        const pendingInquiries = inquiries.filter(
+          (inq) => !Array.isArray(inq.linkedRequests) || inq.linkedRequests.length === 0
+        );
+        const normalCount = requests.filter((reqItem) => !isCustomReq(reqItem)).length;
+        const promotedCustomCount = requests.filter((reqItem) => isCustomReq(reqItem)).length;
+        const customTotalCount = promotedCustomCount + pendingInquiries.length;
+        const allTotalCount = requests.length + pendingInquiries.length;
+
+        const filteredRequests = requests.filter((reqItem) => {
+          const isCustom = isCustomReq(reqItem);
+          if (pipelineTypeFilter === "NORMAL" && isCustom) return false;
+          if (pipelineTypeFilter === "CUSTOM" && !isCustom) return false;
+          if (
+            pipelineStageFilter !== "ALL" &&
+            String(reqItem.stage || "").toUpperCase() !== pipelineStageFilter
+          ) {
+            return false;
+          }
+          const q = pipelineSearch.trim().toLowerCase();
+          if (q) {
+            const hay = `${reqItem.talent?.profileCode || ""} ${reqItem.client?.companyName || ""} ${reqItem.client?.name || ""} ${reqItem.talent?.roleTitle || ""} ${reqItem.requestNotes || ""}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+
+        const filteredPendingInquiries =
+          pipelineTypeFilter === "NORMAL" ||
+          (pipelineStageFilter !== "ALL" && pipelineStageFilter !== "REQUESTED")
+            ? []
+            : pendingInquiries.filter((inq) => {
+                if (
+                  pipelineTypeFilter === "CUSTOM" &&
+                  inquiryStatusFilter !== "ALL" &&
+                  String(inq.status || "NEW").toUpperCase() !== inquiryStatusFilter
+                ) {
+                  return false;
+                }
+                const q = pipelineSearch.trim().toLowerCase();
+                if (q) {
+                  const hay = `${inq.referenceCode || ""} ${inq.name || ""} ${inq.email || ""} ${inq.company || ""} ${inq.domain || ""} ${inq.roleNeeded || ""} ${inq.skillsText || ""} ${inq.message || ""}`.toLowerCase();
+                  if (!hay.includes(q)) return false;
+                }
+                return true;
+              });
+
+        const totalFiltered = filteredRequests.length + filteredPendingInquiries.length;
+
+        const TYPE_TABS: Array<{ id: "ALL" | "NORMAL" | "CUSTOM"; label: string; count: number }> = [
+          { id: "ALL", label: "ALL", count: allTotalCount },
+          { id: "NORMAL", label: "NORMAL REQUEST", count: normalCount },
+          { id: "CUSTOM", label: "CUSTOM REQUEST", count: customTotalCount },
+        ];
+
+        return (
       <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
-        <h3 className="font-heading text-base font-bold text-[#0A0F1A]">
-          Profile Requests &amp; 6-Stage Pipeline ({requests.length})
-        </h3>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="font-heading text-base font-bold text-[#0A0F1A]">
+              Profile Requests &amp; 6-Stage Pipeline ({totalFiltered}
+              {totalFiltered !== allTotalCount ? ` of ${allTotalCount}` : ""})
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Unified view of normal bench requests and custom client requests — filter by type, customize &amp; release CVs, and manage all 6 stages.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowAddCustomReqModal(true)}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#0A192F] px-4 py-2 text-xs font-bold text-white hover:bg-[#1D4ED8] transition"
+          >
+            <Plus className="h-3.5 w-3.5" /> Add Custom Request
+          </button>
+        </div>
+
+        {/* Request Type Pill Tabs (All / Normal Request / Custom Request) & Stage / Search Filters */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {TYPE_TABS.map((t) => {
+              const active = pipelineTypeFilter === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setPipelineTypeFilter(t.id)}
+                  className={`rounded-full px-3.5 py-1.5 text-[11px] font-bold transition ${
+                    active
+                      ? "bg-[#0A192F] text-white"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  }`}
+                >
+                  {t.label} ({t.count})
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {pipelineTypeFilter === "CUSTOM" && (
+              <select
+                value={inquiryStatusFilter}
+                onChange={(e) => setInquiryStatusFilter(e.target.value)}
+                className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-700"
+              >
+                <option value="ALL">All Custom Statuses</option>
+                <option value="NEW">NEW</option>
+                <option value="CONTACTED">CONTACTED</option>
+                <option value="QUALIFIED">QUALIFIED</option>
+                <option value="CLOSED">CLOSED</option>
+              </select>
+            )}
+            <select
+              value={pipelineStageFilter}
+              onChange={(e) => setPipelineStageFilter(e.target.value)}
+              className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-700"
+            >
+              <option value="ALL">All Stages</option>
+              <option value="REQUESTED">REQUESTED</option>
+              <option value="APPROVED">APPROVED</option>
+              <option value="INTERVIEW">INTERVIEW</option>
+              <option value="MEETING">MEETING</option>
+              <option value="CONTRACT">CONTRACT</option>
+              <option value="PAYMENT">PAYMENT</option>
+              <option value="HIRED">HIRED</option>
+            </select>
+            <input
+              type="text"
+              value={pipelineSearch}
+              onChange={(e) => setPipelineSearch(e.target.value)}
+              placeholder="Filter by VC code, company, role, skills..."
+              className="w-56 rounded-full border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-[11px] focus:border-[#0A192F] focus:bg-white focus:outline-none"
+            />
+          </div>
+        </div>
+
+        {totalFiltered === 0 ? (
+          <div className="text-xs text-slate-500 py-6 text-center border border-dashed border-slate-200 rounded-xl space-y-2">
+            <p>No requests match the selected tab/filter.</p>
+            <button
+              type="button"
+              onClick={() => {
+                setPipelineTypeFilter("ALL");
+                setPipelineStageFilter("ALL");
+                setInquiryStatusFilter("ALL");
+                setPipelineSearch("");
+              }}
+              className="rounded-full border border-slate-300 px-3 py-1 font-semibold text-[#0A192F] hover:bg-slate-50"
+            >
+              Reset Filters
+            </button>
+          </div>
+        ) : (
         <div className="divide-y divide-slate-100">
-          {requests.map((r) => (
+          {filteredPendingInquiries.map((inq) => (
+            <CustomInquiryCard
+              key={`inq-${inq.id}`}
+              inq={inq}
+              onUpdateStatus={updateInquiry}
+              onOpenSendCustomCv={openCustomCvFromInquiry}
+            />
+          ))}
+          {filteredRequests.map((r) => (
             <div key={r.id} className="py-4 flex flex-wrap items-center justify-between gap-4 text-xs">
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono font-bold bg-[#0A192F] text-white px-2 py-0.5 rounded">
                     {r.talent.profileCode}
                   </span>
                   <strong className="text-sm text-[#0A0F1A]">{r.client.companyName}</strong>
+                  {isCustomReq(r) ? (
+                    <span className="rounded-full bg-indigo-100 text-indigo-800 px-2.5 py-0.5 font-bold">
+                      Custom Request ({extractCustomRef(r)})
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-slate-100 text-slate-700 px-2.5 py-0.5 font-bold">
+                      Normal Request
+                    </span>
+                  )}
                   <span className="rounded-full bg-sky-100 text-sky-800 px-2.5 py-0.5 font-bold">
                     {r.stage}
                   </span>
@@ -801,13 +1070,19 @@ export function AdminTalentPipelinePanel({
                   </button>
                 ) : r.stage !== "REJECTED" ? (
                   <>
-                    <button
-                      type="button"
-                      onClick={() => openCustomCvModal(r)}
-                      className="inline-flex items-center gap-1 rounded-full border border-[#1D4ED8] bg-white px-3 py-1.5 font-bold text-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white transition"
-                    >
-                      <FileText className="h-3.5 w-3.5" /> Edit / Release Custom CV
-                    </button>
+                    {!(r.isCustomCvLocked ?? Boolean(r.releasedDossierJson)) ? (
+                      <button
+                        type="button"
+                        onClick={() => openCustomCvModal(r)}
+                        className="inline-flex items-center gap-1 rounded-full border border-[#1D4ED8] bg-white px-3 py-1.5 font-bold text-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white transition"
+                      >
+                        <FileText className="h-3.5 w-3.5" /> Edit / Release Custom CV
+                      </button>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 font-bold text-emerald-800">
+                        <CheckCircle2 className="h-3.5 w-3.5" /> Custom CV Released (Locked)
+                      </span>
+                    )}
                     {r.releasedDossierJson && (
                       <a
                         href={`/api/portal/requests/${r.id}/cv`}
@@ -856,9 +1131,21 @@ export function AdminTalentPipelinePanel({
                         `${r.client.companyName} / ${r.talent.profileCode}`
                       )
                     }
-                    className="inline-flex items-center gap-1 rounded-full bg-[#0A192F] px-3.5 py-1.5 font-bold text-white hover:bg-[#1D4ED8]"
+                    className={`inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 font-bold transition ${
+                      r.isClientContractsLocked
+                        ? "border border-slate-300 bg-white text-slate-700 hover:border-[#0A192F]"
+                        : "bg-[#0A192F] text-white hover:bg-[#1D4ED8]"
+                    }`}
                   >
-                    <FileEdit className="h-3.5 w-3.5" /> Edit Client Contracts (NDA · MSA · SOW)
+                    {r.isClientContractsLocked ? (
+                      <>
+                        <ExternalLink className="h-3.5 w-3.5" /> View Client Contracts (Locked)
+                      </>
+                    ) : (
+                      <>
+                        <FileEdit className="h-3.5 w-3.5" /> Edit Client Contracts (NDA · MSA · SOW)
+                      </>
+                    )}
                   </button>
                 )}
                 {!r.engineerContract &&
@@ -889,25 +1176,16 @@ export function AdminTalentPipelinePanel({
                 )}
                 {r.engineerContract && r.engineerContract.status !== "SIGNED" && (
                   <>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void openEngineerContractEditor(
-                          r.id,
-                          `${r.client.companyName} / ${r.talent.profileCode}`
-                        )
-                      }
-                      className="inline-flex items-center gap-1 rounded-full border border-indigo-300 bg-indigo-50 px-3 py-1.5 font-bold text-indigo-800 hover:bg-indigo-100"
-                    >
-                      <FileEdit className="h-3 w-3" /> Edit Engineer Contract
-                    </button>
+                    <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1.5 font-bold text-indigo-800">
+                      <CheckCircle2 className="h-3 w-3" /> Engineer Contract Released (Locked)
+                    </span>
                     <a
                       href={`/sign/${r.engineerContract.token}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-3 py-1.5 font-semibold text-amber-800 hover:bg-amber-100"
                     >
-                      <ExternalLink className="h-3 w-3" /> Engineer Sign Link
+                      <ExternalLink className="h-3 w-3" /> View Engineer Agreement
                     </a>
                   </>
                 )}
@@ -957,7 +1235,10 @@ export function AdminTalentPipelinePanel({
             </div>
           ))}
         </div>
+        )}
       </div>
+        );
+      })()}
 
       {/* 2B. Assigned Engineers — Full Work Details, Onboarding/Offboarding Checklists & Monthly Performance Reports */}
       <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
@@ -1087,51 +1368,7 @@ export function AdminTalentPipelinePanel({
         )}
       </div>
 
-      {/* 3. Structured Staff Augmentation Inquiries */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-6 space-y-4">
-        <h3 className="font-heading text-base font-bold text-[#0A0F1A]">
-          Structured Staff Augmentation Inquiries ({inquiries.length})
-        </h3>
-        {inquiries.length === 0 ? (
-          <p className="text-xs text-slate-500">No inquiries submitted yet.</p>
-        ) : (
-          <div className="divide-y divide-slate-100">
-            {inquiries.map((inq) => (
-              <div key={inq.id} className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-                <div>
-                  <span className="font-mono font-bold text-[#1D4ED8] mr-2">
-                    {inq.referenceCode}
-                  </span>
-                  <strong>{inq.name}</strong> ({inq.email}) — {inq.company || "Individual"}
-                  {inq.engagementModel && (
-                    <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-[#0A192F]">
-                      {inq.engagementModel}
-                    </span>
-                  )}
-                  <div className="text-slate-500 mt-0.5">
-                    {inq.domain} · {inq.roleNeeded || inq.serviceLine} ·{" "}
-                    {inq.engagementModel?.includes("Task Unit")
-                      ? `Task Units: ${inq.headcount}`
-                      : `Headcount: ${inq.headcount}`}
-                  </div>
-                </div>
-                <select
-                  value={inq.status}
-                  onChange={(e) => updateInquiry(inq.id, e.target.value)}
-                  className="rounded-lg border border-slate-300 px-2.5 py-1 font-semibold"
-                >
-                  <option value="NEW">NEW</option>
-                  <option value="CONTACTED">CONTACTED</option>
-                  <option value="QUALIFIED">QUALIFIED</option>
-                  <option value="CLOSED">CLOSED</option>
-                </select>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* 4 & 5. Admin Pricing Plans (Monthly / Weekly / Task-Based: 20% -> 80% -> 100%) & Project Task Units */}
+      {/* 3 & 4. Admin Pricing Plans (Monthly / Weekly / Task-Based: 20% -> 80% -> 100%) & Project Task Units */}
       <AdminBillingPlansPanel
         billingPlans={billingPlans}
         projectUnits={projectUnits}
@@ -1139,6 +1376,16 @@ export function AdminTalentPipelinePanel({
         notify={notify}
         showExtras
       />
+
+      {showAddCustomReqModal && (
+        <AddCustomRequestModal
+          clients={clients}
+          onClose={() => setShowAddCustomReqModal(false)}
+          onReload={onReload}
+          notify={notify}
+          onCreatedOpenCustomCv={openCustomCvFromInquiry}
+        />
+      )}
 
       {/* Modal: Edit & Send Client Agreements (NDA / MSA / SOW) */}
       {clientContractsModal && (() => {
@@ -1212,18 +1459,33 @@ export function AdminTalentPipelinePanel({
               </div>
 
               {!activeContract.editable ? (
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 space-y-2">
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 space-y-2.5">
                   <div className="font-bold text-emerald-900">
-                    ✓ Already Signed by Client — Cryptographic PDF Archived
+                    {activeContract.status === "SIGNED"
+                      ? "✓ Already Signed by Client — Cryptographic PDF Archived (Locked)"
+                      : "✓ Agreement Released to Client — Locked from Further Editing"}
                   </div>
-                  <a
-                    href={`/api/sign/${activeContract.token}/pdf`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 rounded-full bg-emerald-700 px-4 py-1.5 font-bold text-white"
-                  >
-                    <Download className="h-3.5 w-3.5" /> Download Signed PDF
-                  </a>
+                  <div className="flex flex-wrap gap-2">
+                    {activeContract.status === "SIGNED" ? (
+                      <a
+                        href={`/api/sign/${activeContract.token}/pdf`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-full bg-emerald-700 px-4 py-1.5 font-bold text-white"
+                      >
+                        <Download className="h-3.5 w-3.5" /> Download Signed PDF
+                      </a>
+                    ) : (
+                      <a
+                        href={`/sign/${activeContract.token}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-full bg-[#0A192F] px-4 py-1.5 font-bold text-white"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" /> View Released Agreement
+                      </a>
+                    )}
+                  </div>
                 </div>
               ) : (
                 <>
@@ -1391,8 +1653,19 @@ export function AdminTalentPipelinePanel({
         />
       )}
 
-      {/* Modal: Approve Profile Release & Create / Edit Custom CV */}
-      {cvModalReq && (
+      {/* Modal: Approve Profile Release & Create / Edit Custom CV (also promotes Custom Client Requests) */}
+      {(cvModalReq || cvModalInquiry) && (() => {
+        const activeTalent = cvModalInquiry
+          ? (talentData.profiles || []).find((p) => p.id === cvSelectedTalentId) || null
+          : cvModalReq?.talent;
+        const filteredProfiles = (talentData.profiles || []).filter((p) => {
+          const q = cvTalentSearch.trim().toLowerCase();
+          if (!q) return true;
+          return `${p.profileCode} ${p.displayName || ""} ${p.roleTitle} ${p.domainName} ${p.skillsJson}`
+            .toLowerCase()
+            .includes(q);
+        });
+        return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 overflow-y-auto">
           <form
             onSubmit={handleReleaseCustomCv}
@@ -1401,32 +1674,91 @@ export function AdminTalentPipelinePanel({
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-3">
               <div>
                 <div className="text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]">
-                  Anonymized Client Release &amp; Custom CV Builder
+                  {cvModalInquiry
+                    ? `Custom Request ${cvModalInquiry.referenceCode} → Pipeline Custom CV Builder`
+                    : "Anonymized Client Release & Custom CV Builder"}
                 </div>
                 <h3 className="font-heading text-lg font-extrabold text-[#0A0F1A] mt-0.5">
-                  {cvModalReq.talent?.profileCode} — Custom CV for{" "}
-                  {cvModalReq.client?.companyName}
+                  {cvModalInquiry
+                    ? `${activeTalent?.profileCode || "Select Specialist"} — Custom CV for ${cvModalInquiry.company || cvModalInquiry.name}`
+                    : `${cvModalReq?.talent?.profileCode} — Custom CV for ${cvModalReq?.client?.companyName}`}
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  Craft or upload an anonymized Custom CV according to the engineer&apos;s submitted CV. The client will immediately see &amp; download this Custom CV upon release.
+                  {cvModalInquiry
+                    ? "Select a specialist profile, tailor their anonymized Custom CV to this client's request, and release directly into the 6-stage Client Pipeline."
+                    : "Craft or upload an anonymized Custom CV according to the engineer's submitted CV. The client will immediately see & download this Custom CV upon release."}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setCvModalReq(null)}
+                onClick={() => {
+                  setCvModalReq(null);
+                  setCvModalInquiry(null);
+                  setCvSelectedTalentId("");
+                }}
                 className="rounded-full border border-slate-300 px-3 py-1 font-semibold text-slate-600 hover:bg-slate-100"
               >
                 Close
               </button>
             </div>
 
+            {cvModalInquiry && (
+              <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-bold text-[#0A192F] text-xs">
+                    Client Custom Request Brief ({cvModalInquiry.referenceCode}) — {cvModalInquiry.name} ({cvModalInquiry.email})
+                  </div>
+                  <span className="rounded-full bg-white border border-sky-200 px-2.5 py-0.5 text-[10px] font-bold text-[#1D4ED8]">
+                    {cvModalInquiry.domain} · {cvModalInquiry.headcount} Specialist(s)
+                  </span>
+                </div>
+                <div className="text-[11px] text-slate-700 space-y-1">
+                  <div>
+                    <strong>Requested Role:</strong> {cvModalInquiry.roleNeeded || cvModalInquiry.serviceLine}
+                    {cvModalInquiry.skillsText ? ` · Skills: ${cvModalInquiry.skillsText}` : ""}
+                  </div>
+                  <div>
+                    <strong>Scope:</strong> {cvModalInquiry.message}
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                  <input
+                    type="text"
+                    value={cvTalentSearch}
+                    onChange={(e) => setCvTalentSearch(e.target.value)}
+                    placeholder="Filter specialists by code, skill, role..."
+                    className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                  />
+                  <select
+                    required
+                    value={cvSelectedTalentId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setCvSelectedTalentId(nextId);
+                      const picked = (talentData.profiles || []).find((p) => p.id === nextId);
+                      if (picked) applyTalentDefaultsForInquiry(picked, cvModalInquiry);
+                    }}
+                    className="sm:col-span-2 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold"
+                  >
+                    <option value="">-- Select Vetted Specialist Profile * --</option>
+                    {filteredProfiles.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.profileCode} · {p.roleTitle} ({p.domainName}, {p.yearsExperience}y · {p.placementStatus})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+
             {/* Internal Reference: Submitted Engineer CV */}
+            {!cvModalInquiry && (
             <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="font-bold text-[#0A192F] text-xs">
                   Admin-Only Reference: Submitted Engineer CV &amp; Application
                 </div>
-                {cvModalReq.submittedCv?.cvFileUrl ? (
+                {cvModalReq?.submittedCv?.cvFileUrl ? (
                   <a
                     href={cvModalReq.submittedCv.cvFileUrl}
                     target="_blank"
@@ -1443,7 +1775,7 @@ export function AdminTalentPipelinePanel({
                   </span>
                 )}
               </div>
-              {cvModalReq.submittedCv ? (
+              {cvModalReq?.submittedCv ? (
                 <div className="text-[11px] text-slate-700 space-y-1">
                   <div>
                     <strong>Applicant:</strong> {cvModalReq.submittedCv.applicantName} (
@@ -1502,10 +1834,11 @@ export function AdminTalentPipelinePanel({
                 </div>
               ) : (
                 <div className="text-[11px] text-slate-600">
-                  Pre-populated from bench profile <strong>{cvModalReq.talent?.profileCode}</strong>. Customize any section below before releasing to the client.
+                  Pre-populated from bench profile <strong>{cvModalReq?.talent?.profileCode}</strong>. Customize any section below before releasing to the client.
                 </div>
               )}
             </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="sm:col-span-2">
@@ -1741,7 +2074,7 @@ export function AdminTalentPipelinePanel({
                   onChange={(e) => setCvPdfFile(e.target.files?.[0] || null)}
                   className="w-full rounded-xl border border-slate-300 bg-[#F8FAFC] px-3 py-1.5 text-xs"
                 />
-                {cvModalReq.releasedDossier?.uploadedCustomCvName && !cvPdfFile && (
+                {cvModalReq?.releasedDossier?.uploadedCustomCvName && !cvPdfFile && (
                   <p className="text-[10px] text-emerald-700 mt-1">
                     Current uploaded custom PDF:{" "}
                     <strong>{cvModalReq.releasedDossier.uploadedCustomCvName}</strong>
@@ -1764,7 +2097,11 @@ export function AdminTalentPipelinePanel({
             <div className="flex flex-wrap justify-end gap-2.5 pt-2 border-t border-slate-200">
               <button
                 type="button"
-                onClick={() => setCvModalReq(null)}
+                onClick={() => {
+                  setCvModalReq(null);
+                  setCvModalInquiry(null);
+                  setCvSelectedTalentId("");
+                }}
                 className="rounded-full border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
                 Cancel
@@ -1777,14 +2114,17 @@ export function AdminTalentPipelinePanel({
                 <UserCheck className="h-3.5 w-3.5" />
                 {cvSubmitting
                   ? "Releasing..."
-                  : cvModalReq.stage === "REQUESTED"
-                    ? "Approve & Release Custom CV →"
-                    : "Save & Release Updated Custom CV →"}
+                  : cvModalInquiry
+                    ? "Send Custom CV & Continue Pipeline →"
+                    : cvModalReq?.stage === "REQUESTED"
+                      ? "Approve & Release Custom CV →"
+                      : "Save & Release Updated Custom CV →"}
               </button>
             </div>
           </form>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

@@ -43,11 +43,21 @@ export interface PublicTalentProfile {
   inActivePipeline?: boolean;
 }
 
+function uniqueStrings(values: string[]): string[] {
+  return Array.from(new Set(values));
+}
+
 /**
  * Strips any internal/private candidate linkage and exposes only anonymized
  * engineering/management attributes under the public Profile ID.
  */
 export function anonymizeTalentProfile(p: TalentProfile): PublicTalentProfile {
+  const projects = safeJsonParse<PublicTalentProfile["projects"]>(p.projectsJson, []).map(
+    (proj) => ({
+      ...proj,
+      stack: Array.isArray(proj.stack) ? uniqueStrings(proj.stack) : proj.stack,
+    })
+  );
   return {
     id: p.id,
     profileCode: p.profileCode,
@@ -57,10 +67,10 @@ export function anonymizeTalentProfile(p: TalentProfile): PublicTalentProfile {
     domainName: p.domainName,
     roleTitle: p.roleTitle,
     summary: p.summary,
-    skills: safeJsonParse<string[]>(p.skillsJson, []),
+    skills: uniqueStrings(safeJsonParse<string[]>(p.skillsJson, [])),
     yearsExperience: p.yearsExperience,
-    projects: safeJsonParse<PublicTalentProfile["projects"]>(p.projectsJson, []),
-    industries: safeJsonParse<string[]>(p.industriesJson, []),
+    projects,
+    industries: uniqueStrings(safeJsonParse<string[]>(p.industriesJson, [])),
     availability: p.availability,
     hourlyRateUsd: p.hourlyRateUsd,
     monthlyRateUsd: p.monthlyRateUsd,
@@ -218,5 +228,42 @@ export function validateRequiredHttpUrl(
       error: `Please enter a valid ${label}${example ? ` (e.g. ${example})` : " (e.g. https://...)"}.`,
     };
   }
+}
+
+/**
+ * Sanitizes a CSS object-position value ("X% Y%") for circular avatars,
+ * clamping X and Y percentages to [0, 100] and defaulting to "50% 0%".
+ */
+export function normalizeImagePosition(raw: string | null | undefined): string {
+  const value = String(raw || "").trim();
+  const match = value.match(/^(\d{1,3})%\s+(\d{1,3})%$/);
+  if (!match) return "50% 0%";
+  const x = Math.min(100, Math.max(0, Number(match[1])));
+  const y = Math.min(100, Math.max(0, Number(match[2])));
+  return `${x}% ${y}%`;
+}
+
+/** Parses a normalized "X% Y%" object-position string into numeric X and Y percentages. */
+export function parseImagePosition(raw: string | null | undefined): { x: number; y: number } {
+  const [xStr, yStr] = normalizeImagePosition(raw).split(" ");
+  return { x: Number(xStr.replace("%", "")), y: Number(yStr.replace("%", "")) };
+}
+
+/** Validates an uploaded or curated image URL for team member cards. */
+export function sanitizeTeamImageUrl(raw: string | null | undefined): string | null {
+  const value = String(raw || "").trim();
+  if (!value) return null;
+  if (value.startsWith("/assets/") || value.startsWith("/api/media/")) {
+    return value.includes("..") ? null : value;
+  }
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString();
+    }
+  } catch {
+    // Reject malformed URLs
+  }
+  return null;
 }
 

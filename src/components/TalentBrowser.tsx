@@ -198,27 +198,14 @@ export function TalentBrowser({
 
   return (
     <div className="space-y-8">
-      {/* Privacy & Anonymization Notice */}
-      <div className="rounded-2xl border border-[#0A192F]/15 bg-[#F8FAFC] p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <Lock className="h-5 w-5 text-[#1D4ED8] mt-0.5 shrink-0" />
-          <div>
-            <div className="text-sm font-bold text-[#0A0F1A]">
-              Protected Talent Bench — Contact Details &amp; Photos Restricted Until Approved
-            </div>
-            <p className="text-xs text-slate-600 mt-0.5">
-              Every specialist is listed strictly by their Staff Profile ID, skills, experience, and anonymized projects—while names, photos, CVs, and contact details remain locked until Admin approval. Click <strong>Request Full Profile</strong> to initiate dossier release.
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <Link
-            href="/contact"
-            className="rounded-full bg-[#0A192F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E3A8A] transition"
-          >
-            Custom Team Inquiry →
-          </Link>
-        </div>
+      {/* Custom Request Action */}
+      <div className="flex justify-end">
+        <Link
+          href="/contact"
+          className="rounded-full bg-[#0A192F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E3A8A] transition"
+        >
+          Custom Request →
+        </Link>
       </div>
 
       {/* Category Switcher + Domain Quick Links */}
@@ -336,37 +323,6 @@ export function TalentBrowser({
         </div>
       </div>
 
-      {/* Domain Pills */}
-      <div className="flex flex-wrap gap-2">
-        <Link
-          href="/talent"
-          className={`rounded-full px-3 py-1 text-[11px] font-semibold border transition ${
-            domainSlug === "ALL"
-              ? "bg-[#0A192F] text-white border-[#0A192F]"
-              : "bg-white text-slate-600 border-slate-200 hover:border-[#0A192F]"
-          }`}
-        >
-          All Domains
-        </Link>
-        {filteredDomains.map((d) => (
-          <Link
-            key={d.slug}
-            href={`/talent/${d.slug}`}
-            onClick={(e) => {
-              e.preventDefault();
-              setDomainSlug(d.slug);
-            }}
-            className={`rounded-full px-3 py-1 text-[11px] font-semibold border transition ${
-              domainSlug === d.slug
-                ? "bg-[#0A192F] text-white border-[#0A192F]"
-                : "bg-white text-slate-600 border-slate-200 hover:border-[#0A192F]"
-            }`}
-          >
-            {d.name}
-          </Link>
-        ))}
-      </div>
-
       {/* Profiles Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {filteredProfiles.map((p) => (
@@ -380,7 +336,7 @@ export function TalentBrowser({
                   {p.profileCode}
                 </span>
                 {(p.placementStatus === "PLACED" || p.inActivePipeline) && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 text-amber-800 px-2.5 py-0.5 text-[10px] font-bold uppercase">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase text-red-600">
                     <Lock className="h-2.5 w-2.5" />
                     Already Assigned
                   </span>
@@ -410,9 +366,9 @@ export function TalentBrowser({
               </p>
 
               <div className="mt-4 flex flex-wrap gap-1.5">
-                {p.skills.slice(0, 6).map((sk) => (
+                {p.skills.slice(0, 6).map((sk, idx) => (
                   <span
-                    key={sk}
+                    key={`${sk}-${idx}`}
                     className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700"
                   >
                     {sk}
@@ -423,7 +379,7 @@ export function TalentBrowser({
 
             {p.placementStatus === "PLACED" || p.inActivePipeline ? (
               <div className="mt-5 pt-4 border-t border-slate-100 space-y-2">
-                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-medium text-amber-900">
+                <div className="text-[11px] font-medium text-slate-500">
                   Engineer already assigned — temporarily blocked until released.
                 </div>
                 <div className="flex items-center justify-between gap-2">
@@ -431,7 +387,7 @@ export function TalentBrowser({
                     type="button"
                     disabled
                     title="Engineer already assigned — temporarily blocked until released"
-                    className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-100 px-3 py-1.5 text-[11px] font-bold text-slate-400 cursor-not-allowed"
+                    className="inline-flex items-center gap-1 px-1 py-1.5 text-[11px] font-bold text-slate-400 cursor-not-allowed"
                   >
                     + Select
                   </button>
@@ -439,7 +395,7 @@ export function TalentBrowser({
                     type="button"
                     disabled
                     title="Already assigned — temporarily blocked until released"
-                    className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-700 cursor-not-allowed"
+                    className="inline-flex items-center gap-1.5 py-1.5 text-xs font-semibold text-red-600 cursor-not-allowed"
                   >
                     <Lock className="h-3 w-3" />
                     Already Assigned
@@ -601,9 +557,9 @@ export function TalentBrowser({
                     {selectedProfile.industries.length > 0 && (
                       <div className="pt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
                         <span className="font-semibold text-slate-500 mr-1">Industries:</span>
-                        {selectedProfile.industries.map((ind) => (
+                        {selectedProfile.industries.map((ind, idx) => (
                           <span
-                            key={ind}
+                            key={`${ind}-${idx}`}
                             className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-slate-700"
                           >
                             {ind}
@@ -620,9 +576,9 @@ export function TalentBrowser({
                       Core Tech Stack &amp; Competencies
                     </h4>
                     <div className="flex flex-wrap gap-1.5">
-                      {selectedProfile.skills.map((s) => (
+                      {selectedProfile.skills.map((s, idx) => (
                         <span
-                          key={s}
+                          key={`${s}-${idx}`}
                           className="rounded-md border border-slate-200 bg-[#F8FAFC] px-2.5 py-1 text-xs font-semibold text-[#0A192F]"
                         >
                           {s}
@@ -658,9 +614,9 @@ export function TalentBrowser({
                           </p>
                           {proj.stack && proj.stack.length > 0 && (
                             <div className="flex flex-wrap gap-1 pt-0.5">
-                              {proj.stack.map((tech) => (
+                              {proj.stack.map((tech, tIdx) => (
                                 <span
-                                  key={tech}
+                                  key={`${tech}-${tIdx}`}
                                   className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700"
                                 >
                                   {tech}
@@ -716,8 +672,8 @@ export function TalentBrowser({
                   Request Full Profile &amp; Start Client Pipeline
                 </div>
                 {selectedProfile.placementStatus === "PLACED" || selectedProfile.inActivePipeline ? (
-                  <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900 space-y-1">
-                    <div className="font-bold inline-flex items-center gap-1.5">
+                  <div className="text-xs text-slate-600 space-y-1">
+                    <div className="font-bold inline-flex items-center gap-1.5 text-slate-700">
                       <Lock className="h-3.5 w-3.5" />
                       Engineer Already Assigned — Temporarily Blocked
                     </div>

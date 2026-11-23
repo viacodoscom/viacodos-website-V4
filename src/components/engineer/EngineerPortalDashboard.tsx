@@ -383,9 +383,9 @@ export function EngineerPortalDashboard() {
               Engineer Workspace — {data.engineer.roleTitle}
             </h1>
             <div className="flex flex-wrap gap-1.5 pt-1">
-              {data.engineer.skills.slice(0, 8).map((s) => (
+              {data.engineer.skills.slice(0, 8).map((s, idx) => (
                 <span
-                  key={s}
+                  key={`${s}-${idx}`}
                   className="rounded bg-white/10 px-2 py-0.5 text-[11px] font-medium text-slate-200"
                 >
                   {s}

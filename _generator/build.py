@@ -1256,7 +1256,7 @@ hero.mp4                        Homepage hero background (in place)
 hero-poster.jpg                 Optional poster frame for the hero video
 
 PEOPLE PHOTOS (square, ~600x600, JPG)
-team_1.jpg .. team_4.jpg        Team page (Aadil, Aabid, Hiruna, Sachintha)
+team_1.jpg .. team_4.jpg        Team page (Aadil, Oshan, Gevindu, Sachintha)
 client_1.jpg .. client_6.jpg    Feedback page (Fayazil, Sachin, Mohamed, Marie, Abdul, Mackhem)
 
 Already in place: logo.png (transparent, generated from your logo.jpeg).

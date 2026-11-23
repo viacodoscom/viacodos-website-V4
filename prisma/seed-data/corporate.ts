@@ -817,21 +817,21 @@ export const SEED_TEAM = [
     bio: "Sets the company's direction and oversees client partnerships, with a focus on making sure every engagement delivers measurable business value, not just delivered code.",
   },
   {
-    name: "Aabid Rizam",
+    name: "Oshan Ekanayake",
     role: "Head of Engineering — Full Stack Development",
-    imageUrl: "/assets/team_2.jpg",
+    imageUrl: "/assets/oshan-ekanayake.jpg",
     bio: "Leads engineering standards and architecture review across every project, ensuring what we ship is maintainable long after launch, not just functional on delivery day.",
   },
   {
-    name: "Hiruna Weerakoon",
+    name: "Gevindu Jayarathna",
     role: "AI & Automation Lead — Machine Learning",
-    imageUrl: "/assets/team_3.jpg",
-    bio: "Directs the design and deployment of AI systems including the AI Call Colleague platform, with particular focus on safe escalation design and real-world reliability.",
+    imageUrl: "/assets/gevindu-jayarathna.jpg",
+    bio: "Directs the design and deployment of enterprise AI systems, with particular focus on safe escalation design and real-world reliability.",
   },
   {
     name: "Sachintha Fernando",
     role: "Head of Outsourcing — Talent Acquisition",
-    imageUrl: "/assets/team_4.jpg",
+    imageUrl: "/assets/sachintha-fernando.jpg",
     bio: "Owns the vetting pipeline that keeps our engineer bench at the standard clients expect — technical assessment, live coding, and culture-fit review for every placement.",
   },
 ];

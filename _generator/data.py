@@ -503,11 +503,11 @@ INSIGHTS = [
 TEAM = [
  dict(name="Aadil Rizam", role="CEO & Founder — Strategic Leadership", img="team_1.jpg",
   bio="Sets the company's direction and oversees client partnerships, with a focus on making sure every engagement delivers measurable business value, not just delivered code."),
- dict(name="Aabid Rizam", role="Head of Engineering — Full Stack Development", img="team_2.jpg",
+ dict(name="Oshan Ekanayake", role="Head of Engineering — Full Stack Development", img="oshan-ekanayake.jpg",
   bio="Leads engineering standards and architecture review across every project, ensuring what we ship is maintainable long after launch, not just functional on delivery day."),
- dict(name="Hiruna Weerakoon", role="AI & Automation Lead — Machine Learning", img="team_3.jpg",
-  bio="Directs the design and deployment of AI systems including the AI Call Colleague platform, with particular focus on safe escalation design and real-world reliability."),
- dict(name="Sachintha Fernando", role="Head of Outsourcing — Talent Acquisition", img="team_4.jpg",
+ dict(name="Gevindu Jayarathna", role="AI & Automation Lead — Machine Learning", img="gevindu-jayarathna.jpg",
+  bio="Directs the design and deployment of enterprise AI systems, with particular focus on safe escalation design and real-world reliability."),
+ dict(name="Sachintha Fernando", role="Head of Outsourcing — Talent Acquisition", img="sachintha-fernando.jpg",
   bio="Owns the vetting pipeline that keeps our engineer bench at the standard clients expect — technical assessment, live coding, and culture-fit review for every placement."),
 ]
 

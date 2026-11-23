@@ -18,6 +18,7 @@ import {
   Building2,
   UserCheck,
   CreditCard,
+  UserCog,
 } from "lucide-react";
 import { ViaCodosLogo } from "@/components/ViaCodosLogo";
 import { ManagementPortalClient } from "@/components/ManagementPortalClient";
@@ -28,6 +29,7 @@ import {
   AdminPagesBuilderPanel,
   AdminCatalogEditorPanel,
   AdminMenusMediaPanel,
+  AdminTeamTab,
 } from "./AdminCmsPanels";
 import { AdminLegalPanel } from "./AdminLegalPanel";
 import { AdminClientManagementPanel } from "./AdminClientManagementPanel";
@@ -46,6 +48,7 @@ type AdminTab =
   | "PAGES"
   | "CATALOG"
   | "MENUS_MEDIA"
+  | "TEAM"
   | "LEGAL"
   | "PIPELINE"
   | "PAYMENTS"
@@ -60,6 +63,7 @@ const VALID_TABS: AdminTab[] = [
   "PAGES",
   "CATALOG",
   "MENUS_MEDIA",
+  "TEAM",
   "LEGAL",
   "PIPELINE",
   "PAYMENTS",
@@ -98,6 +102,7 @@ export function AdminDashboardClient({
     insights: [],
     saasProducts: [],
     media: [],
+    teamMembers: [],
   });
   const [legalData, setLegalData] = useState<any>({
     types: [],
@@ -184,6 +189,7 @@ export function AdminDashboardClient({
     { id: "PAGES", label: "Pages & Categories", icon: FileText },
     { id: "CATALOG", label: "Services, SaaS & Content", icon: Layers },
     { id: "MENUS_MEDIA", label: "Menus, Hero & Media", icon: Menu },
+    { id: "TEAM", label: "Meet Our Team", icon: UserCog },
     { id: "LEGAL", label: "Legal & E-Sign", icon: Scale },
     { id: "PIPELINE", label: "Client Pipeline & Talent", icon: Users },
     { id: "PAYMENTS", label: "Payments & Billing", icon: CreditCard },
@@ -613,6 +619,8 @@ export function AdminDashboardClient({
                   caseStudies={contentData.caseStudies}
                   insights={contentData.insights}
                   saasProducts={contentData.saasProducts}
+                  teamMembers={contentData.teamMembers || []}
+                  settings={contentData.settings || []}
                   onReload={loadAll}
                   notify={notify}
                 />
@@ -623,6 +631,15 @@ export function AdminDashboardClient({
                   menus={contentData.menus}
                   settings={contentData.settings}
                   media={contentData.media}
+                  onReload={loadAll}
+                  notify={notify}
+                />
+              )}
+
+              {tab === "TEAM" && (
+                <AdminTeamTab
+                  teamMembers={contentData.teamMembers || []}
+                  settings={contentData.settings || []}
                   onReload={loadAll}
                   notify={notify}
                 />

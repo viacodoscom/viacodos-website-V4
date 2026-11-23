@@ -11,6 +11,7 @@ import {
   Check,
 } from "lucide-react";
 import { RichTextEditor } from "@/components/RichTextEditor";
+import { AdminTeamPanel } from "@/components/admin/AdminTeamPanel";
 
 interface VersionItem {
   id: string;
@@ -503,6 +504,8 @@ export function AdminCatalogEditorPanel({
   caseStudies,
   insights,
   saasProducts,
+  teamMembers = [],
+  settings = [],
   onReload,
   notify,
 }: {
@@ -511,12 +514,14 @@ export function AdminCatalogEditorPanel({
   caseStudies: any[];
   insights: any[];
   saasProducts: any[];
+  teamMembers?: any[];
+  settings?: any[];
   onReload: () => void;
   notify: (msg: string) => void;
 }) {
-  const [subTab, setSubTab] = useState<"SAAS" | "SERVICES" | "INDUSTRIES" | "PORTFOLIO" | "INSIGHTS">(
-    "SAAS"
-  );
+  const [subTab, setSubTab] = useState<
+    "SAAS" | "SERVICES" | "INDUSTRIES" | "PORTFOLIO" | "INSIGHTS" | "TEAM"
+  >("SAAS");
   const [editing, setEditing] = useState<any | null>(null);
   const [versionTarget, setVersionTarget] = useState<{
     type: string;
@@ -550,6 +555,7 @@ export function AdminCatalogEditorPanel({
           { id: "INDUSTRIES", label: `Industries (${industries.length})` },
           { id: "PORTFOLIO", label: `Portfolio (${caseStudies.length})` },
           { id: "INSIGHTS", label: `Insights (${insights.length})` },
+          { id: "TEAM", label: `Meet Our Team (${teamMembers.length})` },
         ].map((t) => (
           <button
             key={t.id}
@@ -803,6 +809,14 @@ export function AdminCatalogEditorPanel({
             Save &amp; Snapshot Version
           </button>
         </form>
+      ) : subTab === "TEAM" ? (
+        <AdminTeamPanel
+          teamMembers={teamMembers}
+          settings={settings}
+          onReload={onReload}
+          notify={notify}
+          onOpenVersions={(target) => setVersionTarget(target)}
+        />
       ) : (
         <div className="space-y-3">
           {subTab === "INSIGHTS" && (
@@ -901,6 +915,46 @@ export function AdminCatalogEditorPanel({
         />
       )}
     </div>
+  );
+}
+
+/** Standalone Admin tab wrapper for Meet Our Team with built-in version history modal. */
+export function AdminTeamTab({
+  teamMembers,
+  settings,
+  onReload,
+  notify,
+}: {
+  teamMembers: any[];
+  settings: any[];
+  onReload: () => void;
+  notify: (msg: string) => void;
+}) {
+  const [versionTarget, setVersionTarget] = useState<{
+    type: string;
+    id: string;
+    title: string;
+  } | null>(null);
+
+  return (
+    <>
+      <AdminTeamPanel
+        teamMembers={teamMembers}
+        settings={settings}
+        onReload={onReload}
+        notify={notify}
+        onOpenVersions={(target) => setVersionTarget(target)}
+      />
+      {versionTarget && (
+        <VersionHistoryModal
+          entityType={versionTarget.type}
+          entityId={versionTarget.id}
+          title={versionTarget.title}
+          onClose={() => setVersionTarget(null)}
+          onRolledBack={onReload}
+        />
+      )}
+    </>
   );
 }
 

@@ -636,6 +636,30 @@ export function canAdminEditSignatureRequest(
   return String(sigReq.status || "").toUpperCase() !== "SIGNED";
 }
 
+/** Custom CV cannot be edited once released past REQUESTED stage. */
+export function isCustomCvReleasedLocked(
+  pipe: { stage?: string | null; releasedDossierJson?: string | null } | null | undefined
+): boolean {
+  if (!pipe) return false;
+  return String(pipe.stage || "").toUpperCase() !== "REQUESTED" && Boolean(pipe.releasedDossierJson);
+}
+
+/** Checks if a client or engineer contract is already released or signed and therefore locked from editing. */
+export function isPipelineContractReleasedLocked(
+  sigReq: { status?: string | null; createdBy?: string | null } | null | undefined,
+  pipelineStage?: string | null
+): boolean {
+  if (!sigReq) return false;
+  const status = String(sigReq.status || "").toUpperCase();
+  if (status === "SIGNED") return true;
+  const createdBy = String(sigReq.createdBy || "");
+  if (createdBy.startsWith("engineer-engagement:") || createdBy.startsWith("admin-released:")) {
+    return true;
+  }
+  const stage = String(pipelineStage || "").toUpperCase();
+  return stage === "PAYMENT" || stage === "HIRED";
+}
+
 export async function prepareEngineerEmploymentContractDraft(pipelineRequestId: string) {
   const pipe = await prisma.profileRequest.findUnique({
     where: { id: pipelineRequestId },
@@ -736,23 +760,6 @@ export async function releaseEngineerEmploymentContractForPipeline(
     : prep.renderedHtml;
 
   if (existing) {
-    if (canAdminEditSignatureRequest(existing) && (custom?.documentTitle || custom?.renderedHtml)) {
-      const updated = await prisma.signatureRequest.update({
-        where: { id: existing.id },
-        data: {
-          documentTitle: finalTitle,
-          renderedHtml: finalHtml,
-        },
-      });
-      return {
-        signatureRequest: updated,
-        alreadyReleased: true,
-        updatedContent: true,
-        engineerEmail,
-        engineerName,
-        pipe,
-      };
-    }
     return {
       signatureRequest: existing,
       alreadyReleased: true,

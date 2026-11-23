@@ -134,7 +134,7 @@ export function StaffAugRequestForm() {
     >
       <div className="border-b border-slate-100 pb-4">
         <h2 className="font-heading text-xl font-bold text-[#0A0F1A]">
-          Request Consultation or Delivery Brief
+          Request Staff or Custom Team
         </h2>
         <p className="text-xs text-slate-500 mt-1">
           Specify your project requirements, stack, seniority, or browse our Talent Bench directly.
@@ -324,7 +324,7 @@ export function StaffAugRequestForm() {
         disabled={submitting}
         className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#0A192F] px-6 py-3.5 text-sm font-bold text-white hover:bg-[#1E3A8A] disabled:opacity-50 transition"
       >
-        {submitting ? "Submitting Request..." : "Submit Request"}
+        {submitting ? "Submitting Custom Request..." : "Custom Request"}
         <ArrowRight className="h-4 w-4" />
       </button>
     </form>

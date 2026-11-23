@@ -304,8 +304,8 @@ export function CareersApplyClient({
               </div>
 
               <div className="mt-4 flex flex-wrap gap-1.5">
-                {job.skills.map((s) => (
-                  <span key={s} className="rounded-md bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-700">
+                {job.skills.map((s, idx) => (
+                  <span key={`${s}-${idx}`} className="rounded-md bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-700">
                     {s}
                   </span>
                 ))}

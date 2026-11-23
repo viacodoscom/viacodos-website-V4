@@ -3287,7 +3287,7 @@ export function ClientPortalDashboard() {
                             <span className="font-bold text-[#0A0F1A]">{bp.roleTitle}</span>
                             <span className="text-[11px] text-slate-500">({bp.domainName})</span>
                             {isAlreadyAssigned ? (
-                              <span className="rounded-full bg-amber-100 text-amber-800 px-2 py-0.5 text-[10px] font-bold">
+                              <span className="text-[10px] font-bold text-red-600">
                                 Already Assigned · Until Released
                               </span>
                             ) : hasOpenRequest ? (

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAdminSession, hasAdminRole } from "@/lib/auth";
 import { recordAuditLog, saveContentVersion } from "@/lib/audit";
+import { saveTeamMember } from "@/lib/team-store";
 
 export async function GET(req: NextRequest) {
   const session = await getAdminSession();
@@ -125,6 +126,17 @@ export async function POST(req: NextRequest) {
           status: String(snap.status || "PUBLISHED"),
           updatedBy: session.email,
         },
+      });
+    } else if (entityType === "TeamMember") {
+      await saveTeamMember({
+        id: entityId,
+        name: String(snap.name),
+        role: String(snap.role),
+        imageUrl: snap.imageUrl ? String(snap.imageUrl) : null,
+        imagePosition: snap.imagePosition ? String(snap.imagePosition) : null,
+        bio: String(snap.bio),
+        sortOrder: Number(snap.sortOrder || 0),
+        isVisible: Boolean(snap.isVisible ?? true),
       });
     }
 

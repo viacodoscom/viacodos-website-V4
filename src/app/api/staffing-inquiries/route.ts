@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { dispatchEmail } from "@/lib/email";
+import { createPortalNotifications } from "@/lib/notifications";
 import { checkRateLimit, getClientIp } from "@/lib/security";
 import { validateEmailAddress, validatePhoneNumber } from "@/lib/sanitize";
 
@@ -79,6 +80,34 @@ export async function POST(req: NextRequest) {
       bodyText: `Hello ${name},\n\nThank you for submitting your staff augmentation / engineering inquiry (${referenceCode}).\n\nOur delivery leadership team has received your requirements (${roleNeeded || serviceLine}) and will contact you shortly with suitable vetted engineering or management resources${ndaRequired ? " under NDA" : ""}.\n\nRegards,\nVia Codos (PVT) LTD`,
       relatedEntity: `StaffingInquiry:${inquiry.id}`,
     });
+
+    const existingClient = await prisma.clientUser.findUnique({
+      where: { email: emailCheck.normalized },
+      select: { id: true },
+    });
+
+    await createPortalNotifications([
+      {
+        recipientRole: "ADMIN",
+        recipientId: "ALL_ADMINS",
+        category: "PIPELINE",
+        title: `New Custom Request: ${referenceCode}`,
+        message: `${inquiry.name} (${inquiry.company || "Individual"}) requested ${inquiry.roleNeeded || inquiry.domain || inquiry.serviceLine}. Open Client Pipeline to match & release a Custom CV.`,
+        linkUrl: "/admin?tab=PIPELINE",
+      },
+      ...(existingClient
+        ? [
+            {
+              recipientRole: "CLIENT" as const,
+              recipientId: existingClient.id,
+              category: "PIPELINE" as const,
+              title: `Custom Request Logged: ${referenceCode}`,
+              message: `Your custom request (${inquiry.roleNeeded || inquiry.domain || inquiry.serviceLine}) has been sent to Via Codos Management.`,
+              linkUrl: "/portal",
+            },
+          ]
+        : []),
+    ]);
 
     return NextResponse.json({ inquiry, referenceCode });
   } catch (err) {

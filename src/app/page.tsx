@@ -17,13 +17,16 @@ import { ParallaxLogoHero } from "@/components/ParallaxLogoHero";
 import { DynamicIcon } from "@/components/IconResolver";
 import { Reveal, CountUpStat } from "@/components/ScrollAnimator";
 import { HiringWorkflowDiagram } from "@/components/HiringWorkflowDiagram";
+import { TeamMemberCard } from "@/components/TeamMemberCard";
+import { listTeamMembers } from "@/lib/team-store";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  const [heroSetting, services, industries, caseStudies, saasProducts, talentCounts, testimonials] =
+  const [heroSetting, teamSectionSetting, services, industries, caseStudies, saasProducts, talentCounts, teamMembers] =
     await Promise.all([
       prisma.siteSetting.findUnique({ where: { key: "hero" } }),
+      prisma.siteSetting.findUnique({ where: { key: "team_section" } }),
       prisma.service.findMany({
         where: { status: "PUBLISHED" },
         orderBy: { sortOrder: "asc" },
@@ -49,13 +52,14 @@ export default async function HomePage() {
         where: { status: "PUBLISHED", placementStatus: "AVAILABLE" },
         _count: true,
       }),
-      prisma.testimonial.findMany({
-        where: { isVisible: true },
-        orderBy: { sortOrder: "asc" },
-        take: 3,
-        select: { id: true, name: true, role: true, company: true, country: true, imageUrl: true, quote: true },
-      }),
+      listTeamMembers({ onlyVisible: true }),
     ]);
+
+  const teamSectionConfig = safeJsonParse<{
+    eyebrow?: string;
+    heading?: string;
+    subtitle?: string;
+  }>(teamSectionSetting?.valueJson, {});
 
   const heroConfig = safeJsonParse<{
     badge?: string;
@@ -423,42 +427,33 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {/* 8. Client Testimonials */}
+      {/* 8. Meet Our Team */}
       <section className="py-20 bg-[#F8FAFC] border-b border-slate-200 overflow-hidden">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <Reveal>
             <div className="text-center max-w-2xl mx-auto mb-12">
               <span className="text-xs font-bold uppercase tracking-[0.18em] text-[#1D4ED8]">
-                Client Validation
+                {teamSectionConfig.eyebrow || "Leadership"}
               </span>
               <h2 className="font-heading mt-2 text-3xl font-extrabold text-[#0A0F1A]">
-                Trusted Across Six Time Zones
+                {teamSectionConfig.heading || "Meet Our Team"}
               </h2>
+              {teamSectionConfig.subtitle && (
+                <p className="mt-2 text-sm text-slate-600">{teamSectionConfig.subtitle}</p>
+              )}
             </div>
           </Reveal>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {testimonials.map((t, idx) => (
-              <Reveal key={t.id} delay={idx * 100} className="h-full">
-                <div className="h-full rounded-2xl border border-slate-200 bg-white p-6 shadow-sm flex flex-col justify-between">
-                  <p className="text-sm text-slate-700 leading-relaxed italic">
-                    &ldquo;{t.quote}&rdquo;
-                  </p>
-                  <div className="mt-6 pt-4 border-t border-slate-100 flex items-center gap-3">
-                    <img
-                      src={t.imageUrl || "/assets/client_1.jpg"}
-                      alt={t.name}
-                      loading="lazy"
-                      decoding="async"
-                      className="h-10 w-10 rounded-full object-cover border border-slate-200"
-                    />
-                    <div>
-                      <div className="text-sm font-bold text-[#0A0F1A]">{t.name}</div>
-                      <div className="text-xs text-slate-500">
-                        {[t.role, t.company, t.country].filter(Boolean).join(" · ")}
-                      </div>
-                    </div>
-                  </div>
-                </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+            {teamMembers.map((m, idx) => (
+              <Reveal key={m.id} delay={idx * 100} className="h-full">
+                <TeamMemberCard
+                  name={m.name}
+                  role={m.role}
+                  imageUrl={m.imageUrl}
+                  imagePosition={m.imagePosition}
+                  bio={m.bio}
+                  headingAs="h3"
+                />
               </Reveal>
             ))}
           </div>

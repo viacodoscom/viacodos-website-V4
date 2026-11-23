@@ -37,6 +37,9 @@ import {
   validateOptionalHttpUrl,
   validateRequiredHttpUrl,
   validatePhoneNumber,
+  normalizeImagePosition,
+  parseImagePosition,
+  sanitizeTeamImageUrl,
 } from "../src/lib/sanitize";
 import { createPayHereCheckoutPayload, verifyPayHereNotifySignature } from "../src/lib/payments";
 import { parseAllowedClientIds } from "../src/lib/management-store";
@@ -48,7 +51,11 @@ import {
   getCycleDueDetails,
   isPlanCollaborationLocked,
 } from "../src/lib/payment-store";
-import { canAdminEditSignatureRequest } from "../src/lib/legal-templates";
+import {
+  canAdminEditSignatureRequest,
+  isCustomCvReleasedLocked,
+  isPipelineContractReleasedLocked,
+} from "../src/lib/legal-templates";
 import { canEngineerAttendInterview } from "../src/lib/live-interview";
 import {
   generateSixDigitOtp,
@@ -821,5 +828,31 @@ test("Forgot Password OTP: 6-digit OTP generation, salted SHA-256 verification, 
   assert.equal(verifyOtpSecret(salt, otp, digest), true);
   assert.equal(verifyOtpSecret(salt, "000000", digest), digest === hashOtpSecret(salt, "000000"));
   assert.equal(verifyOtpSecret("wrong-salt", otp, digest), false);
+});
+
+test("Team Member Sanitization: enforces safe circular crop percentages and image URLs", () => {
+  assert.equal(normalizeImagePosition("50% 25%"), "50% 25%");
+  assert.equal(normalizeImagePosition("150% 20%"), "100% 20%");
+  assert.equal(normalizeImagePosition("center; background:url(javascript:alert(1))"), "50% 0%");
+  assert.deepEqual(parseImagePosition("35% 80%"), { x: 35, y: 80 });
+
+  assert.equal(sanitizeTeamImageUrl("/assets/oshan-ekanayake.jpg"), "/assets/oshan-ekanayake.jpg");
+  assert.equal(sanitizeTeamImageUrl("/api/media/photo-123.jpg"), "/api/media/photo-123.jpg");
+  assert.equal(sanitizeTeamImageUrl("https://cdn.viacodos.com/team/a.jpg"), "https://cdn.viacodos.com/team/a.jpg");
+  assert.equal(sanitizeTeamImageUrl("javascript:alert(1)"), null);
+  assert.equal(sanitizeTeamImageUrl("/assets/../etc/passwd"), null);
+});
+
+test("Released CV & Contract Immutability: locks already released CVs and released/signed contracts", () => {
+  assert.equal(isCustomCvReleasedLocked({ stage: "REQUESTED", releasedDossierJson: null }), false);
+  assert.equal(isCustomCvReleasedLocked({ stage: "APPROVED", releasedDossierJson: '{"headline":"Dev"}' }), true);
+  assert.equal(isCustomCvReleasedLocked({ stage: "PAYMENT", releasedDossierJson: '{"headline":"Dev"}' }), true);
+
+  assert.equal(isPipelineContractReleasedLocked({ status: "PENDING", createdBy: "client@acme.com" }, "CONTRACT"), false);
+  assert.equal(isPipelineContractReleasedLocked({ status: "PENDING", createdBy: "admin-released:admin@viacodos.com" }, "CONTRACT"), true);
+  assert.equal(isPipelineContractReleasedLocked({ status: "PENDING", createdBy: "engineer-engagement:p1:t1" }, "CONTRACT"), true);
+  assert.equal(isPipelineContractReleasedLocked({ status: "SIGNED", createdBy: "client@acme.com" }, "CONTRACT"), true);
+  assert.equal(isPipelineContractReleasedLocked({ status: "PENDING", createdBy: "client@acme.com" }, "PAYMENT"), true);
+  assert.equal(isPipelineContractReleasedLocked({ status: "PENDING", createdBy: "client@acme.com" }, "HIRED"), true);
 });
 

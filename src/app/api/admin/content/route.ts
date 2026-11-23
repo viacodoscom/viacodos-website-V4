@@ -3,6 +3,12 @@ import { prisma } from "@/lib/prisma";
 import { getAdminSession, hasAdminRole } from "@/lib/auth";
 import { recordAuditLog, saveContentVersion } from "@/lib/audit";
 import { slugify } from "@/lib/sanitize";
+import {
+  deleteTeamMemberById,
+  listTeamMembers,
+  reorderTeamMembers,
+  saveTeamMember,
+} from "@/lib/team-store";
 
 export async function GET() {
   const session = await getAdminSession();
@@ -22,6 +28,7 @@ export async function GET() {
     insights,
     saasProducts,
     media,
+    teamMembers,
   ] = await Promise.all([
     prisma.cmsPage.findMany({
       include: { category: true, sections: { orderBy: { sortOrder: "asc" } } },
@@ -36,6 +43,7 @@ export async function GET() {
     prisma.insightArticle.findMany({ orderBy: { sortOrder: "asc" } }),
     prisma.saasProduct.findMany({ orderBy: { sortOrder: "asc" } }),
     prisma.mediaAsset.findMany({ orderBy: { createdAt: "desc" } }),
+    listTeamMembers(),
   ]);
 
   return NextResponse.json({
@@ -49,6 +57,7 @@ export async function GET() {
     insights,
     saasProducts,
     media,
+    teamMembers,
   });
 }
 
@@ -460,6 +469,80 @@ export async function POST(req: NextRequest) {
         entityId: saved.id,
         entityLabel: saved.name,
         summary: `Updated SaaS product "${saved.name}" (${saved.status})`,
+      });
+      return NextResponse.json({ item: saved });
+    }
+
+    // 10. MEET OUR TEAM MEMBERS
+    if (entity === "TeamMember") {
+      if (action === "DELETE") {
+        await deleteTeamMemberById(String(payload.id));
+        await recordAuditLog({
+          actorId: session.userId,
+          actorEmail: session.email,
+          actorRole: session.role,
+          action: "DELETE",
+          entityType: "TeamMember",
+          entityId: payload.id,
+          entityLabel: payload.name || payload.id,
+          summary: `Removed team member "${payload.name || payload.id}"`,
+        });
+        return NextResponse.json({ ok: true });
+      }
+
+      if (action === "REORDER" && Array.isArray(payload.orderedIds)) {
+        const orderedIds = payload.orderedIds.map(String);
+        await reorderTeamMembers(orderedIds);
+        await recordAuditLog({
+          actorId: session.userId,
+          actorEmail: session.email,
+          actorRole: session.role,
+          action: "REORDER",
+          entityType: "TeamMember",
+          entityId: "team-order",
+          entityLabel: "Meet Our Team order",
+          summary: `Reordered ${orderedIds.length} team member positions`,
+        });
+        return NextResponse.json({ ok: true });
+      }
+
+      const name = String(payload.name || "").trim();
+      const role = String(payload.role || "").trim();
+      const bio = String(payload.bio || "").trim();
+      if (!name || !role || !bio) {
+        return NextResponse.json(
+          { error: "Name, role, and description are required." },
+          { status: 400 }
+        );
+      }
+
+      const saved = await saveTeamMember({
+        id: payload.id ? String(payload.id) : null,
+        name,
+        role,
+        bio,
+        imageUrl: payload.imageUrl ? String(payload.imageUrl) : null,
+        imagePosition: payload.imagePosition ? String(payload.imagePosition) : null,
+        sortOrder: Number.isFinite(Number(payload.sortOrder)) ? Number(payload.sortOrder) : 0,
+        isVisible: Boolean(payload.isVisible ?? true),
+      });
+
+      await saveContentVersion({
+        entityType: "TeamMember",
+        entityId: saved.id,
+        snapshot: saved,
+        changeNote: payload.changeNote || (payload.id ? "Updated team member" : "Added team member"),
+        createdByEmail: session.email,
+      });
+      await recordAuditLog({
+        actorId: session.userId,
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: payload.id ? "UPDATE" : "CREATE",
+        entityType: "TeamMember",
+        entityId: saved.id,
+        entityLabel: saved.name,
+        summary: `${payload.id ? "Updated" : "Created"} team member "${saved.name}" (position #${saved.sortOrder + 1}, crop ${saved.imagePosition})`,
       });
       return NextResponse.json({ item: saved });
     }

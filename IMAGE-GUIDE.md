@@ -74,9 +74,9 @@ All show an elegant monogram medallion until the file exists.
 | File | Who | Where |
 |---|---|---|
 | `team_1.jpg` | Aadil Rizam | Team page |
-| `team_2.jpg` | Aabid Rizam | Team page |
-| `team_3.jpg` | Hiruna Weerakoon | Team page |
-| `team_4.jpg` | Sachintha Fernando | Team page |
+| `oshan-ekanayake.jpg` | Oshan Ekanayake | Team page |
+| `gevindu-jayarathna.jpg` | Gevindu Jayarathna | Team page |
+| `sachintha-fernando.jpg` | Sachintha Fernando | Team page |
 | `client_1.jpg` | Fayazil Fahim (Bombardier, Canada) | Client Feedback page |
 | `client_2.jpg` | Sachin K. Deshan (Karloose Logistics, USA) | Client Feedback page |
 | `client_3.jpg` | Mohamed Haleem (Haleem Lanka Travels) | Client Feedback page |

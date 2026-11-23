@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getAdminSession, hasAdminRole } from "@/lib/auth";
+import { getAdminSession, hasAdminRole, hashPassword } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { dispatchEmail } from "@/lib/email";
 import {
@@ -11,7 +11,7 @@ import {
   lookupAdminNotifyEmail,
   lookupEngineerNotificationContact,
 } from "@/lib/notifications";
-import { safeJsonParse } from "@/lib/sanitize";
+import { safeJsonParse, validateEmailAddress, validatePhoneNumber } from "@/lib/sanitize";
 import { resolveUploadStorageDir, sanitizeRichHtml, validateAndScanUploadBuffer } from "@/lib/security";
 import type { CustomCvDossierData } from "@/lib/custom-cv-pdf";
 import {
@@ -40,6 +40,8 @@ import { listInterviewMetaMap } from "@/lib/google-drive";
 import {
   canAdminEditSignatureRequest,
   ensurePipelineSignatureSuiteForRequest,
+  isCustomCvReleasedLocked,
+  isPipelineContractReleasedLocked,
   prepareEngineerEmploymentContractDraft,
   releaseEngineerEmploymentContractForPipeline,
   sortPipelineSignatureRequests,
@@ -117,6 +119,7 @@ export async function GET() {
         status: true,
         token: true,
         signedAt: true,
+        createdBy: true,
       },
       orderBy: { createdAt: "asc" },
     }),
@@ -182,6 +185,11 @@ export async function GET() {
         };
       }),
       releasedDossier: safeJsonParse<CustomCvDossierData | null>(r.releasedDossierJson, null),
+      isCustomCvLocked: isCustomCvReleasedLocked(r),
+      isClientContractsLocked:
+        ["PAYMENT", "HIRED"].includes(r.stage) ||
+        (reqSignatures.length > 0 &&
+          reqSignatures.every((s) => isPipelineContractReleasedLocked(s, r.stage))),
       signatureRequests: reqSignatures,
       engineerContract: ec
         ? {
@@ -255,15 +263,212 @@ export async function GET() {
     };
   });
 
+  const clientByEmail = new Map(clients.map((c) => [c.email.toLowerCase(), c]));
+  const enrichedInquiries = inquiries.map((inq) => {
+    const refTag = `[Custom Request ${inq.referenceCode}]`;
+    const linkedRequests = requests
+      .filter((r) => String(r.requestNotes || "").includes(refTag))
+      .map((r) => ({
+        id: r.id,
+        stage: r.stage,
+        profileCode: r.talent.profileCode,
+        companyName: r.client.companyName,
+      }));
+    const matchedClient = clientByEmail.get(inq.email.toLowerCase()) || null;
+    return {
+      ...inq,
+      linkedRequests,
+      matchedClientId: matchedClient?.id ?? null,
+      matchedClientVerification: matchedClient?.verificationStatus ?? null,
+    };
+  });
+
   return NextResponse.json({
     clients,
     requests,
-    inquiries,
+    inquiries: enrichedInquiries,
     billingPlans,
     projectUnits: enrichedProjectUnits,
     invoices: rawInvoices,
     paymentTransactions: enrichedTransactions,
   });
+}
+
+async function releaseCustomCvForPipelineRequest(params: {
+  pipe: {
+    id: string;
+    clientId: string;
+    talentId: string;
+    stage: string;
+    adminApprovalNotes: string | null;
+    approvedAt: Date | null;
+    releasedDossierJson: string | null;
+    client: { id: string; name: string; email: string; companyName: string };
+    talent: {
+      id: string;
+      profileCode: string;
+      roleTitle: string;
+      summary: string;
+      yearsExperience: number;
+      availability: string;
+      skillsJson: string;
+      projectsJson: string;
+      industriesJson: string;
+    };
+  };
+  cvInput: Partial<CustomCvDossierData>;
+  rawNotes?: string | null;
+  uploadedCustomCvFile: File | null;
+  clearUploadedCustomCv?: boolean;
+  isInitialApprove: boolean;
+  actorEmail: string;
+}) {
+  const { pipe, cvInput, rawNotes, uploadedCustomCvFile, clearUploadedCustomCv, isInitialApprove, actorEmail } =
+    params;
+
+  const existingDossier = safeJsonParse<CustomCvDossierData | null>(pipe.releasedDossierJson, null);
+  let uploadedCustomCvPath: string | null = existingDossier?.uploadedCustomCvPath ?? null;
+  let uploadedCustomCvName: string | null = existingDossier?.uploadedCustomCvName ?? null;
+
+  if (uploadedCustomCvFile) {
+    const buffer = Buffer.from(await uploadedCustomCvFile.arrayBuffer());
+    const scan = await validateAndScanUploadBuffer(
+      uploadedCustomCvFile.name,
+      uploadedCustomCvFile.type,
+      buffer,
+      "cv"
+    );
+    if (!scan.ok) {
+      return { error: scan.error || "Invalid custom CV file.", status: 400 as const };
+    }
+    if (scan.mimeType !== "application/pdf") {
+      return { error: "Custom CV file upload must be a clean PDF document.", status: 400 as const };
+    }
+    const dir = resolveUploadStorageDir("custom-cvs");
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, scan.safeFilename), buffer, { mode: 0o640 });
+    uploadedCustomCvPath = scan.safeFilename;
+    uploadedCustomCvName = uploadedCustomCvFile.name;
+  } else if (clearUploadedCustomCv) {
+    uploadedCustomCvPath = null;
+    uploadedCustomCvName = null;
+  }
+
+  const defaultSkills = safeJsonParse<string[]>(pipe.talent.skillsJson, []);
+  const defaultProjects = safeJsonParse<
+    Array<{ title: string; scope: string; outcome: string; stack?: string[] }>
+  >(pipe.talent.projectsJson, []);
+  const defaultIndustries = safeJsonParse<string[]>(pipe.talent.industriesJson, []);
+
+  const skillsList = Array.isArray(cvInput.architectureStrengths)
+    ? cvInput.architectureStrengths.map((s) => String(s).trim()).filter(Boolean)
+    : defaultSkills;
+  const approvalNotes =
+    String(rawNotes ?? cvInput.adminNotes ?? "").trim() ||
+    pipe.adminApprovalNotes ||
+    "Approved for full anonymized CV dossier release and AI interview scheduling.";
+
+  const dossier: CustomCvDossierData = {
+    profileCode: pipe.talent.profileCode,
+    headline: String(cvInput.headline || pipe.talent.roleTitle).trim(),
+    executiveSummary: String(cvInput.executiveSummary || pipe.talent.summary).trim(),
+    yearsExperience: Number(cvInput.yearsExperience || pipe.talent.yearsExperience || 5),
+    architectureStrengths: skillsList.length > 0 ? skillsList : defaultSkills.slice(0, 6),
+    timezoneOverlap:
+      String(cvInput.timezoneOverlap || "").trim() || "4–8 hours overlap with US / UK / EU / AU",
+    availability: String(cvInput.availability || pipe.talent.availability).trim(),
+    industries:
+      Array.isArray(cvInput.industries) && cvInput.industries.length > 0
+        ? cvInput.industries.map((i) => String(i).trim()).filter(Boolean)
+        : defaultIndustries,
+    vettingScores: cvInput.vettingScores || {
+      technicalScreening: "95/100",
+      systemDesign: "93/100",
+      communication: "96/100",
+    },
+    projects:
+      Array.isArray(cvInput.projects) && cvInput.projects.length > 0 ? cvInput.projects : defaultProjects,
+    educationAndCertifications: cvInput.educationAndCertifications
+      ? String(cvInput.educationAndCertifications).trim()
+      : undefined,
+    customHighlights: cvInput.customHighlights ? String(cvInput.customHighlights).trim() : undefined,
+    adminNotes: approvalNotes,
+    uploadedCustomCvPath,
+    uploadedCustomCvName,
+    releasedAt: new Date().toISOString(),
+    releasedBy: actorEmail,
+  };
+
+  const updated = await prisma.profileRequest.update({
+    where: { id: pipe.id },
+    data: {
+      stage: isInitialApprove ? "APPROVED" : pipe.stage,
+      adminApprovalNotes: approvalNotes,
+      approvedAt: pipe.approvedAt ?? new Date(),
+      approvedBy: actorEmail,
+      releasedDossierJson: JSON.stringify(dossier),
+    },
+  });
+
+  if (isInitialApprove) {
+    await dispatchEmail({
+      toEmail: pipe.client.email,
+      subject: `Profile & Custom CV Released: ${pipe.talent.profileCode} — Via Codos Client Portal`,
+      bodyText: `Dear ${pipe.client.name},\n\nYour request for Profile ${pipe.talent.profileCode} (${dossier.headline || pipe.talent.roleTitle}) has been approved! Log in to /portal to inspect and download the custom anonymized CV dossier and schedule your AI interview.`,
+      relatedEntity: `ProfileRequest:${pipe.id}`,
+    });
+  }
+
+  const engContact = await lookupEngineerNotificationContact(pipe.talentId);
+  if (isInitialApprove && engContact?.email) {
+    try {
+      await dispatchEmail({
+        toEmail: engContact.email,
+        subject: `Profile Released to Verified Client (${pipe.talent.profileCode})`,
+        bodyText: `Hello ${engContact.name},\n\nVia Codos Management has cleared your anonymized profile (${pipe.talent.profileCode}) for a verified enterprise opportunity with ${pipe.client.companyName}. Watch your Engineer Portal (/engineer) and email for interview scheduling updates.\n\nVia Codos Delivery Team`,
+        relatedEntity: `ProfileRequest:${pipe.id}`,
+      });
+    } catch (emailErr) {
+      console.error("Engineer dossier release email warning:", emailErr);
+    }
+  }
+
+  await createPortalNotifications([
+    {
+      recipientRole: "CLIENT",
+      recipientId: pipe.clientId,
+      category: "PIPELINE",
+      title: isInitialApprove
+        ? `Custom CV Released: ${pipe.talent.profileCode}`
+        : `Custom CV Updated: ${pipe.talent.profileCode}`,
+      message: `${pipe.talent.profileCode} (${dossier.headline || pipe.talent.roleTitle}) is ready in your Client Portal. Review the dossier and schedule Step 3 Interview.`,
+      linkUrl: "/portal",
+    },
+    ...(isInitialApprove
+      ? [
+          {
+            recipientRole: "ENGINEER" as const,
+            recipientId: pipe.talentId,
+            category: "PIPELINE" as const,
+            title: "Profile Released to Hiring Client",
+            message: `Management released your anonymized dossier (${pipe.talent.profileCode}) to ${pipe.client.companyName} for interview review.`,
+            linkUrl: "/engineer",
+          },
+        ]
+      : []),
+    {
+      recipientRole: "ADMIN",
+      recipientId: "ALL_ADMINS",
+      category: "PIPELINE",
+      title: isInitialApprove
+        ? `Dossier Approved: ${pipe.talent.profileCode}`
+        : `Dossier Updated: ${pipe.talent.profileCode}`,
+      message: `Released ${pipe.talent.profileCode} to ${pipe.client.companyName}.`,
+      linkUrl: "/admin?tab=PIPELINE",
+    },
+  ]);
+
+  return { request: updated, dossier };
 }
 
 export async function POST(req: NextRequest) {
@@ -358,166 +563,27 @@ export async function POST(req: NextRequest) {
         include: { client: true, talent: true },
       });
       if (!pipe) return NextResponse.json({ error: "Request not found." }, { status: 404 });
-
-      const existingDossier = safeJsonParse<CustomCvDossierData | null>(
-        pipe.releasedDossierJson,
-        null
-      );
-      let uploadedCustomCvPath: string | null = existingDossier?.uploadedCustomCvPath ?? null;
-      let uploadedCustomCvName: string | null = existingDossier?.uploadedCustomCvName ?? null;
-
-      if (uploadedCustomCvFile) {
-        const buffer = Buffer.from(await uploadedCustomCvFile.arrayBuffer());
-        const scan = await validateAndScanUploadBuffer(
-          uploadedCustomCvFile.name,
-          uploadedCustomCvFile.type,
-          buffer,
-          "cv"
+      if (isCustomCvReleasedLocked(pipe)) {
+        return NextResponse.json(
+          { error: "Custom CV has already been released to the client and is locked from further editing." },
+          { status: 400 }
         );
-        if (!scan.ok) {
-          return NextResponse.json(
-            { error: scan.error || "Invalid custom CV file." },
-            { status: 400 }
-          );
-        }
-        if (scan.mimeType !== "application/pdf") {
-          return NextResponse.json(
-            { error: "Custom CV file upload must be a clean PDF document." },
-            { status: 400 }
-          );
-        }
-        const dir = resolveUploadStorageDir("custom-cvs");
-        await fs.mkdir(dir, { recursive: true });
-        await fs.writeFile(path.join(dir, scan.safeFilename), buffer, { mode: 0o640 });
-        uploadedCustomCvPath = scan.safeFilename;
-        uploadedCustomCvName = uploadedCustomCvFile.name;
-      } else if (body.clearUploadedCustomCv) {
-        uploadedCustomCvPath = null;
-        uploadedCustomCvName = null;
       }
-
-      const cvInput = (body.customCv || {}) as Partial<CustomCvDossierData>;
-      const defaultSkills = safeJsonParse<string[]>(pipe.talent.skillsJson, []);
-      const defaultProjects = safeJsonParse<
-        Array<{ title: string; scope: string; outcome: string; stack?: string[] }>
-      >(pipe.talent.projectsJson, []);
-      const defaultIndustries = safeJsonParse<string[]>(pipe.talent.industriesJson, []);
-
-      const skillsList = Array.isArray(cvInput.architectureStrengths)
-        ? cvInput.architectureStrengths.map((s) => String(s).trim()).filter(Boolean)
-        : defaultSkills;
-      const approvalNotes =
-        String(body.notes ?? cvInput.adminNotes ?? "").trim() ||
-        pipe.adminApprovalNotes ||
-        "Approved for full anonymized CV dossier release and AI interview scheduling.";
-
-      const dossier: CustomCvDossierData = {
-        profileCode: pipe.talent.profileCode,
-        headline: String(cvInput.headline || pipe.talent.roleTitle).trim(),
-        executiveSummary: String(cvInput.executiveSummary || pipe.talent.summary).trim(),
-        yearsExperience: Number(cvInput.yearsExperience || pipe.talent.yearsExperience || 5),
-        architectureStrengths: skillsList.length > 0 ? skillsList : defaultSkills.slice(0, 6),
-        timezoneOverlap:
-          String(cvInput.timezoneOverlap || "").trim() ||
-          "4–8 hours overlap with US / UK / EU / AU",
-        availability: String(cvInput.availability || pipe.talent.availability).trim(),
-        industries:
-          Array.isArray(cvInput.industries) && cvInput.industries.length > 0
-            ? cvInput.industries.map((i) => String(i).trim()).filter(Boolean)
-            : defaultIndustries,
-        vettingScores: cvInput.vettingScores || {
-          technicalScreening: "95/100",
-          systemDesign: "93/100",
-          communication: "96/100",
-        },
-        projects:
-          Array.isArray(cvInput.projects) && cvInput.projects.length > 0
-            ? cvInput.projects
-            : defaultProjects,
-        educationAndCertifications: cvInput.educationAndCertifications
-          ? String(cvInput.educationAndCertifications).trim()
-          : undefined,
-        customHighlights: cvInput.customHighlights
-          ? String(cvInput.customHighlights).trim()
-          : undefined,
-        adminNotes: approvalNotes,
-        uploadedCustomCvPath,
-        uploadedCustomCvName,
-        releasedAt: new Date().toISOString(),
-        releasedBy: session.email,
-      };
 
       const isInitialApprove =
         action === "APPROVE_PROFILE_REQUEST" || pipe.stage === "REQUESTED";
-
-      const updated = await prisma.profileRequest.update({
-        where: { id: pipe.id },
-        data: {
-          stage: isInitialApprove ? "APPROVED" : pipe.stage,
-          adminApprovalNotes: approvalNotes,
-          approvedAt: pipe.approvedAt ?? new Date(),
-          approvedBy: session.email,
-          releasedDossierJson: JSON.stringify(dossier),
-        },
+      const result = await releaseCustomCvForPipelineRequest({
+        pipe,
+        cvInput: (body.customCv || {}) as Partial<CustomCvDossierData>,
+        rawNotes: body.notes,
+        uploadedCustomCvFile,
+        clearUploadedCustomCv: Boolean(body.clearUploadedCustomCv),
+        isInitialApprove,
+        actorEmail: session.email,
       });
-
-      if (isInitialApprove) {
-        await dispatchEmail({
-          toEmail: pipe.client.email,
-          subject: `Profile & Custom CV Released: ${pipe.talent.profileCode} — Via Codos Client Portal`,
-          bodyText: `Dear ${pipe.client.name},\n\nYour request for Profile ${pipe.talent.profileCode} (${dossier.headline || pipe.talent.roleTitle}) has been approved! Log in to /portal to inspect and download the custom anonymized CV dossier and schedule your AI interview.`,
-          relatedEntity: `ProfileRequest:${pipe.id}`,
-        });
+      if ("error" in result) {
+        return NextResponse.json({ error: result.error }, { status: result.status });
       }
-
-      const engContact = await lookupEngineerNotificationContact(pipe.talentId);
-      if (isInitialApprove && engContact?.email) {
-        try {
-          await dispatchEmail({
-            toEmail: engContact.email,
-            subject: `Profile Released to Verified Client (${pipe.talent.profileCode})`,
-            bodyText: `Hello ${engContact.name},\n\nVia Codos Management has cleared your anonymized profile (${pipe.talent.profileCode}) for a verified enterprise opportunity with ${pipe.client.companyName}. Watch your Engineer Portal (/engineer) and email for interview scheduling updates.\n\nVia Codos Delivery Team`,
-            relatedEntity: `ProfileRequest:${pipe.id}`,
-          });
-        } catch (emailErr) {
-          console.error("Engineer dossier release email warning:", emailErr);
-        }
-      }
-
-      await createPortalNotifications([
-        {
-          recipientRole: "CLIENT",
-          recipientId: pipe.clientId,
-          category: "PIPELINE",
-          title: isInitialApprove
-            ? `Custom CV Released: ${pipe.talent.profileCode}`
-            : `Custom CV Updated: ${pipe.talent.profileCode}`,
-          message: `${pipe.talent.profileCode} (${dossier.headline || pipe.talent.roleTitle}) is ready in your Client Portal. Review the dossier and schedule Step 3 Interview.`,
-          linkUrl: "/portal",
-        },
-        ...(isInitialApprove
-          ? [
-              {
-                recipientRole: "ENGINEER" as const,
-                recipientId: pipe.talentId,
-                category: "PIPELINE" as const,
-                title: "Profile Released to Hiring Client",
-                message: `Management released your anonymized dossier (${pipe.talent.profileCode}) to ${pipe.client.companyName} for interview review.`,
-                linkUrl: "/engineer",
-              },
-            ]
-          : []),
-        {
-          recipientRole: "ADMIN",
-          recipientId: "ALL_ADMINS",
-          category: "PIPELINE",
-          title: isInitialApprove
-            ? `Dossier Approved: ${pipe.talent.profileCode}`
-            : `Dossier Updated: ${pipe.talent.profileCode}`,
-          message: `Released ${pipe.talent.profileCode} to ${pipe.client.companyName}.`,
-          linkUrl: "/admin",
-        },
-      ]);
 
       await recordAuditLog({
         actorId: session.userId,
@@ -529,7 +595,176 @@ export async function POST(req: NextRequest) {
         entityLabel: `${pipe.client.companyName} -> ${pipe.talent.profileCode}`,
         summary: `${isInitialApprove ? "Approved & released" : "Updated"} custom anonymized CV dossier for ${pipe.talent.profileCode} to ${pipe.client.companyName}`,
       });
-      return NextResponse.json({ request: updated, dossier });
+      return NextResponse.json({ request: result.request, dossier: result.dossier });
+    }
+
+    if (action === "CREATE_CUSTOM_REQUEST") {
+      const name = String(body.name || "").trim();
+      const company = body.company ? String(body.company).trim() : null;
+      const roleNeeded = body.roleNeeded ? String(body.roleNeeded).trim() : null;
+      const domain = String(body.domain || "Software Engineering").trim();
+      const skillsText = body.skillsText ? String(body.skillsText).trim() : null;
+      const engagementModel = String(body.engagementModel || "Dedicated Full-Time").trim();
+      const timeline = String(body.timeline || "Immediate (1–2 weeks)").trim();
+      const timezoneOverlap = String(body.timezoneOverlap || "4–8 Hours UK / EU / US Overlap").trim();
+      const message = String(body.message || "").trim();
+      const headcount = Math.max(1, Number(body.headcount || 1));
+
+      if (name.length < 2 || message.length < 10) {
+        return NextResponse.json(
+          { error: "Client name and technical requirement details (min 10 chars) are required." },
+          { status: 400 }
+        );
+      }
+      const emailCheck = validateEmailAddress(body.email);
+      if (!emailCheck.valid) {
+        return NextResponse.json({ error: emailCheck.error }, { status: 400 });
+      }
+      const phoneCheck = validatePhoneNumber(body.phone, false);
+      if (!phoneCheck.valid) {
+        return NextResponse.json({ error: phoneCheck.error }, { status: 400 });
+      }
+
+      const referenceCode = `VC-REQ-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+      const inquiry = await prisma.staffingInquiry.create({
+        data: {
+          referenceCode,
+          name,
+          email: emailCheck.normalized,
+          company,
+          phone: phoneCheck.normalized || null,
+          serviceLine: "IT Outsourcing & Staff Augmentation",
+          roleNeeded,
+          domain,
+          skillsText,
+          headcount,
+          engagementModel,
+          timeline,
+          timezoneOverlap,
+          message,
+          ndaRequired: Boolean(body.ndaRequired ?? true),
+          status: "NEW",
+        },
+      });
+
+      await recordAuditLog({
+        actorId: session.userId,
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: "CREATE_CUSTOM_REQUEST",
+        entityType: "StaffingInquiry",
+        entityId: inquiry.id,
+        entityLabel: `${inquiry.referenceCode} (${inquiry.company || inquiry.name})`,
+        summary: `Admin logged custom client request ${inquiry.referenceCode} for ${inquiry.company || inquiry.name}`,
+      });
+
+      return NextResponse.json({ inquiry });
+    }
+
+    if (action === "PROMOTE_CUSTOM_REQUEST") {
+      const inquiryId = String(body.inquiryId || "").trim();
+      const talentId = String(body.talentId || "").trim();
+      if (!inquiryId || !talentId) {
+        return NextResponse.json(
+          { error: "Custom request ID and selected engineer profile are required." },
+          { status: 400 }
+        );
+      }
+
+      const [inquiry, talent] = await Promise.all([
+        prisma.staffingInquiry.findUnique({ where: { id: inquiryId } }),
+        prisma.talentProfile.findUnique({ where: { id: talentId } }),
+      ]);
+      if (!inquiry) return NextResponse.json({ error: "Custom request not found." }, { status: 404 });
+      if (!talent) return NextResponse.json({ error: "Selected talent profile not found." }, { status: 404 });
+
+      // Resolve existing ClientUser or provision a verified Client Portal account from the custom request
+      let clientUser = body.clientId
+        ? await prisma.clientUser.findUnique({ where: { id: String(body.clientId) } })
+        : await prisma.clientUser.findUnique({ where: { email: inquiry.email.toLowerCase() } });
+
+      let newlyCreatedAccount = false;
+      if (!clientUser) {
+        const tempSecret = crypto.randomBytes(16).toString("hex");
+        clientUser = await prisma.clientUser.create({
+          data: {
+            name: inquiry.name,
+            email: inquiry.email.toLowerCase(),
+            passwordHash: hashPassword(tempSecret),
+            companyName: inquiry.company || inquiry.name,
+            phone: inquiry.phone || null,
+            verificationStatus: "VERIFIED",
+            verificationNotes: `Auto-verified via Custom Request ${inquiry.referenceCode}`,
+            verifiedAt: new Date(),
+          },
+        });
+        newlyCreatedAccount = true;
+      } else if (clientUser.verificationStatus !== "VERIFIED") {
+        clientUser = await prisma.clientUser.update({
+          where: { id: clientUser.id },
+          data: {
+            verificationStatus: "VERIFIED",
+            verificationNotes: `Verified by Admin during Custom Request ${inquiry.referenceCode}`,
+            verifiedAt: clientUser.verifiedAt ?? new Date(),
+          },
+        });
+      }
+
+      const pipe = await prisma.profileRequest.create({
+        data: {
+          clientId: clientUser.id,
+          talentId: talent.id,
+          stage: "APPROVED",
+          requestNotes: `[Custom Request ${inquiry.referenceCode}] ${inquiry.roleNeeded ? `${inquiry.roleNeeded} — ` : ""}${inquiry.message}`,
+          approvedAt: new Date(),
+          approvedBy: session.email,
+        },
+        include: { client: true, talent: true },
+      });
+
+      const result = await releaseCustomCvForPipelineRequest({
+        pipe,
+        cvInput: (body.customCv || {}) as Partial<CustomCvDossierData>,
+        rawNotes: body.notes,
+        uploadedCustomCvFile,
+        isInitialApprove: true,
+        actorEmail: session.email,
+      });
+      if ("error" in result) {
+        return NextResponse.json({ error: result.error }, { status: result.status });
+      }
+
+      const updatedInquiry = await prisma.staffingInquiry.update({
+        where: { id: inquiry.id },
+        data: { status: "IN_PIPELINE" },
+      });
+
+      if (newlyCreatedAccount) {
+        await dispatchEmail({
+          toEmail: clientUser.email,
+          subject: `Client Portal Ready [${inquiry.referenceCode}] — Inspect Your Custom CV`,
+          bodyText: `Dear ${clientUser.name},\n\nYour Via Codos Client Portal account (${clientUser.companyName}) has been provisioned for request ${inquiry.referenceCode}.\n\nOpen /portal/login and click "Forgot Password" with this email to set your password via OTP, then review the customized CV dossier for ${talent.profileCode} and schedule your Step 3 Interview.\n\nVia Codos Delivery Team`,
+          relatedEntity: `StaffingInquiry:${inquiry.id}`,
+        });
+      }
+
+      await recordAuditLog({
+        actorId: session.userId,
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: "PROMOTE_CUSTOM_REQUEST",
+        entityType: "ProfileRequest",
+        entityId: pipe.id,
+        entityLabel: `${inquiry.referenceCode} -> ${talent.profileCode}`,
+        summary: `Promoted Custom Request ${inquiry.referenceCode} (${clientUser.companyName}) into 6-stage pipeline with Custom CV for ${talent.profileCode}`,
+      });
+
+      return NextResponse.json({
+        request: result.request,
+        dossier: result.dossier,
+        inquiry: updatedInquiry,
+        newlyCreatedAccount,
+      });
     }
 
     if (action === "UPDATE_INQUIRY_STATUS") {
@@ -622,7 +857,10 @@ export async function POST(req: NextRequest) {
           signatureId: prep.existing?.id || null,
           status: prep.existing?.status || "DRAFT",
           alreadyReleased: Boolean(prep.existing),
-          editable: prep.existing ? canAdminEditSignatureRequest(prep.existing) : true,
+          editable: prep.existing
+            ? canAdminEditSignatureRequest(prep.existing) &&
+              !isPipelineContractReleasedLocked(prep.existing, prep.pipe.stage)
+            : true,
           engineerName: prep.engineerName,
           engineerEmail: prep.engineerEmail,
           documentTitle: prep.documentTitle,
@@ -666,7 +904,9 @@ export async function POST(req: NextRequest) {
           documentVersion: d.documentVersion,
           renderedHtml: d.renderedHtml,
           status: d.status,
-          editable: canAdminEditSignatureRequest(d),
+          editable:
+            canAdminEditSignatureRequest(d) && !isPipelineContractReleasedLocked(d, pipe.stage),
+          releasedLocked: isPipelineContractReleasedLocked(d, pipe.stage),
           signedAt: d.signedAt,
           slug: d.document?.slug || null,
         })),
@@ -679,9 +919,18 @@ export async function POST(req: NextRequest) {
       if (!sig) {
         return NextResponse.json({ error: "Contract signature record not found." }, { status: 404 });
       }
-      if (!canAdminEditSignatureRequest(sig)) {
+      const linkedPipe = sig.pipelineRequestId
+        ? await prisma.profileRequest.findUnique({
+            where: { id: sig.pipelineRequestId },
+            select: { stage: true },
+          })
+        : null;
+      if (
+        !canAdminEditSignatureRequest(sig) ||
+        isPipelineContractReleasedLocked(sig, linkedPipe?.stage)
+      ) {
         return NextResponse.json(
-          { error: "Signed contracts are sealed for audit compliance and cannot be edited." },
+          { error: "Contracts that have already been released or signed are locked and cannot be edited." },
           { status: 400 }
         );
       }
@@ -701,7 +950,11 @@ export async function POST(req: NextRequest) {
         data: {
           documentTitle: nextTitle,
           renderedHtml: nextHtml,
-          createdBy: preserveEngineerTag ? sig.createdBy : `admin-edited:${session.email}`,
+          createdBy: preserveEngineerTag
+            ? sig.createdBy
+            : body.notifyRecipient
+              ? `admin-released:${session.email}`
+              : `admin-edited:${session.email}`,
         },
       });
 
@@ -779,6 +1032,12 @@ export async function POST(req: NextRequest) {
       );
       if ("error" in result) {
         return NextResponse.json({ error: result.error }, { status: result.status });
+      }
+      if (result.alreadyReleased && (body.documentTitle || body.renderedHtml)) {
+        return NextResponse.json(
+          { error: "Engineer Employment Agreement has already been released and cannot be edited." },
+          { status: 400 }
+        );
       }
       const sig = result.signatureRequest;
       const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || "").replace(/\/$/, "");
