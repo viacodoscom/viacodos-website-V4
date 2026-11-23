@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { getAdminSession, getClientSession, getEngineerSession } from "@/lib/auth";
 import { findEngineerAccountById } from "@/lib/engineer-store";
 import { canDownloadAgreementForActor } from "@/lib/legal-templates";
+import { readFileBytes } from "@/lib/storage";
 
 export async function GET(
   req: NextRequest,
@@ -104,16 +105,21 @@ export async function GET(
     );
   }
 
-  const storageRoot = path.resolve(process.cwd(), "storage");
-  const absPath = path.resolve(process.cwd(), sigReq.signedPdfPath);
-  if (!absPath.startsWith(storageRoot + path.sep) && !absPath.startsWith(process.cwd() + path.sep)) {
-    return NextResponse.json({ error: "Invalid PDF storage path." }, { status: 403 });
-  }
-
+  const safePdfName = path.basename(sigReq.signedPdfPath);
   try {
-    const fileBuffer = await fs.readFile(absPath);
+    let fileBuffer: Buffer;
+    try {
+      fileBuffer = await readFileBytes("signed-pdfs", safePdfName);
+    } catch {
+      const storageRoot = path.resolve(process.cwd(), "storage");
+      const absPath = path.resolve(process.cwd(), sigReq.signedPdfPath);
+      if (!absPath.startsWith(storageRoot + path.sep) && !absPath.startsWith(process.cwd() + path.sep)) {
+        return NextResponse.json({ error: "Invalid PDF storage path." }, { status: 403 });
+      }
+      fileBuffer = await fs.readFile(absPath);
+    }
     const safeName = `${sigReq.documentTitle.replace(/[^a-z0-9]+/gi, "-")}-SIGNED.pdf`;
-    return new NextResponse(fileBuffer, {
+    return new NextResponse(new Uint8Array(fileBuffer), {
       status: 200,
       headers: {
         "Content-Type": "application/pdf",

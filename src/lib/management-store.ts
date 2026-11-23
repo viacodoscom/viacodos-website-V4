@@ -626,28 +626,51 @@ export async function syncMeetingParticipantDb(
   const rowId = `${roomKey}:${sessionKey}`;
   const pubJson = media.e2eePublicKey ? JSON.stringify(media.e2eePublicKey) : null;
   const lastSeenIso = new Date(media.lastSeen).toISOString();
-  await prisma.$executeRaw`
-    INSERT INTO "LiveMeetingPresence" (
-      "id", "roomCode", "sessionKey", "role", "name",
-      "isVideoActive", "isScreenSharing", "frameDataUrl", "screenDataUrl",
-      "e2eePublicKeyJson", "e2eeKeyId", "lastSeen"
-    ) VALUES (
-      ${rowId}, ${roomKey}, ${sessionKey}, ${media.role}, ${media.name},
-      ${media.isVideoActive ? 1 : 0}, ${media.isScreenSharing ? 1 : 0},
-      ${media.frameDataUrl}, ${media.screenDataUrl},
-      ${pubJson}, ${media.e2eeKeyId}, ${lastSeenIso}
-    )
-    ON CONFLICT("id") DO UPDATE SET
-      "role" = excluded."role",
-      "name" = excluded."name",
-      "isVideoActive" = excluded."isVideoActive",
-      "isScreenSharing" = excluded."isScreenSharing",
-      "frameDataUrl" = excluded."frameDataUrl",
-      "screenDataUrl" = excluded."screenDataUrl",
-      "e2eePublicKeyJson" = excluded."e2eePublicKeyJson",
-      "e2eeKeyId" = excluded."e2eeKeyId",
-      "lastSeen" = excluded."lastSeen"
+  const updatedCount = await prisma.$executeRaw`
+    UPDATE "LiveMeetingPresence"
+    SET
+      "role" = ${media.role},
+      "name" = ${media.name},
+      "isVideoActive" = ${media.isVideoActive ? 1 : 0},
+      "isScreenSharing" = ${media.isScreenSharing ? 1 : 0},
+      "frameDataUrl" = ${media.frameDataUrl},
+      "screenDataUrl" = ${media.screenDataUrl},
+      "e2eePublicKeyJson" = ${pubJson},
+      "e2eeKeyId" = ${media.e2eeKeyId},
+      "lastSeen" = ${lastSeenIso}
+    WHERE "id" = ${rowId}
   `;
+  if (Number(updatedCount) === 0) {
+    try {
+      await prisma.$executeRaw`
+        INSERT INTO "LiveMeetingPresence" (
+          "id", "roomCode", "sessionKey", "role", "name",
+          "isVideoActive", "isScreenSharing", "frameDataUrl", "screenDataUrl",
+          "e2eePublicKeyJson", "e2eeKeyId", "lastSeen"
+        ) VALUES (
+          ${rowId}, ${roomKey}, ${sessionKey}, ${media.role}, ${media.name},
+          ${media.isVideoActive ? 1 : 0}, ${media.isScreenSharing ? 1 : 0},
+          ${media.frameDataUrl}, ${media.screenDataUrl},
+          ${pubJson}, ${media.e2eeKeyId}, ${lastSeenIso}
+        )
+      `;
+    } catch {
+      await prisma.$executeRaw`
+        UPDATE "LiveMeetingPresence"
+        SET
+          "role" = ${media.role},
+          "name" = ${media.name},
+          "isVideoActive" = ${media.isVideoActive ? 1 : 0},
+          "isScreenSharing" = ${media.isScreenSharing ? 1 : 0},
+          "frameDataUrl" = ${media.frameDataUrl},
+          "screenDataUrl" = ${media.screenDataUrl},
+          "e2eePublicKeyJson" = ${pubJson},
+          "e2eeKeyId" = ${media.e2eeKeyId},
+          "lastSeen" = ${lastSeenIso}
+        WHERE "id" = ${rowId}
+      `;
+    }
+  }
 }
 
 export async function readMeetingHubSnapshotWithDb(

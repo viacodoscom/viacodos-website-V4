@@ -12,7 +12,11 @@
     "security:audit": "node scripts/security-audit.mjs",
     "security:smoke": "node scripts/ci-smoke-security.mjs",
     "ci:verify": "npm run typecheck && npm run test:security && npm run security:audit",
+    "backend:sync": "node scripts/sync-backend.mjs",
+    "backend:build": "npm run backend:sync && npm --prefix backend run build",
     "db:push": "prisma db push",
+    "db:azure:generate": "prisma generate --schema=prisma/schema.azure.prisma",
+    "db:azure:push": "prisma db push --schema=prisma/schema.azure.prisma",
     "db:seed": "tsx prisma/seed.ts",
     "db:studio": "prisma studio"
   },

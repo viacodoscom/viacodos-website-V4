@@ -1,6 +1,4 @@
 import crypto from "node:crypto";
-import fs from "node:fs/promises";
-import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import {
@@ -21,9 +19,9 @@ import {
 import {
   checkRateLimit,
   getClientIp,
-  resolveUploadStorageDir,
   validateAndScanUploadBuffer,
 } from "@/lib/security";
+import { storeFileBytes } from "@/lib/storage";
 
 export async function POST(req: NextRequest) {
   try {
@@ -190,11 +188,8 @@ export async function POST(req: NextRequest) {
       if (!scan.ok) {
         return NextResponse.json({ error: scan.error }, { status: 400 });
       }
-      const dir = resolveUploadStorageDir("cvs");
-      await fs.mkdir(dir, { recursive: true });
       const fileName = scan.safeFilename;
-      const absPath = path.join(dir, fileName);
-      await fs.writeFile(absPath, buffer, { mode: 0o644 });
+      await storeFileBytes("cvs", fileName, buffer, scan.mimeType);
       cvFileUrl = `/api/careers/cv/${fileName}`;
       cvOriginalName = cvFile.name;
     }

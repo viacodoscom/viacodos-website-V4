@@ -12,6 +12,8 @@ FROM base AS builder
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
+ARG DATABASE_URL="sqlserver://localhost:1433;database=viacodos_db;user=placeholder;password=placeholder;encrypt=true"
+ENV DATABASE_URL=${DATABASE_URL}
 RUN npx prisma generate && npm run build && npm prune --omit=dev
 
 FROM base AS runner

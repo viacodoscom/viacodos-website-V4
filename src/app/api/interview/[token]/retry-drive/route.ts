@@ -1,9 +1,8 @@
-import fs from "node:fs/promises";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAdminSession, getClientSession } from "@/lib/auth";
-import { resolveUploadStorageDir } from "@/lib/security";
+import { readFileBytes } from "@/lib/storage";
 import {
   buildInterviewRecordingFilename,
   getInterviewMetaById,
@@ -57,10 +56,9 @@ export async function POST(
   }
 
   const safeName = path.basename(session.recordingUrl);
-  const absPath = path.join(resolveUploadStorageDir("interviews"), safeName);
   let buf: Buffer;
   try {
-    buf = await fs.readFile(absPath);
+    buf = await readFileBytes("interviews", safeName);
   } catch {
     return NextResponse.json(
       { error: "Local video file could not be read from server storage." },

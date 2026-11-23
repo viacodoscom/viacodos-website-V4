@@ -1,9 +1,8 @@
-import fs from "node:fs/promises";
-import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getClientSession } from "@/lib/auth";
-import { resolveUploadStorageDir, validateAndScanUploadBuffer } from "@/lib/security";
+import { validateAndScanUploadBuffer } from "@/lib/security";
+import { storeFileBytes } from "@/lib/storage";
 import { attachBankTransferSlip, getPaymentTransactionByOrderRef } from "@/lib/payment-store";
 import { recordAuditLog } from "@/lib/audit";
 import { dispatchEmail } from "@/lib/email";
@@ -62,9 +61,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const slipsDir = path.join(resolveUploadStorageDir("uploads"), "bank-slips");
-    await fs.mkdir(slipsDir, { recursive: true });
-    await fs.writeFile(path.join(slipsDir, scan.safeFilename), buffer, { mode: 0o640 });
+    await storeFileBytes("uploads", `bank-slips/${scan.safeFilename}`, buffer, scan.mimeType);
 
     const baseRef = bankReference || file.name;
     const refNote = senderBank ? `${baseRef} (${senderBank})` : baseRef;

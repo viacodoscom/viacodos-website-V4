@@ -40,6 +40,7 @@ backend/uploads/
 
 # Local SQLite DB & Logs
 prisma/*.db
+prisma/*.db.bak*
 prisma/*.db-journal
 prisma/*.db-wal
 prisma/*.db-shm

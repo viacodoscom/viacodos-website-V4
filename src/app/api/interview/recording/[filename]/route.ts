@@ -1,10 +1,9 @@
-import fs from "node:fs/promises";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAdminSession, getClientSession } from "@/lib/auth";
 import { getInterviewMetaById } from "@/lib/google-drive";
-import { resolveUploadStorageDir } from "@/lib/security";
+import { readFileBytes } from "@/lib/storage";
 
 export async function GET(
   req: NextRequest,
@@ -37,10 +36,9 @@ export async function GET(
   const meta = sessionRow ? await getInterviewMetaById(sessionRow.id) : null;
   const downloadFilename = (meta?.driveFileName || safeName).replace(/"/g, "");
 
-  const absPath = path.join(resolveUploadStorageDir("interviews"), safeName);
   try {
-    const buf = await fs.readFile(absPath);
-    return new NextResponse(buf, {
+    const buf = await readFileBytes("interviews", safeName);
+    return new NextResponse(new Uint8Array(buf), {
       status: 200,
       headers: {
         "Content-Type": "video/webm",

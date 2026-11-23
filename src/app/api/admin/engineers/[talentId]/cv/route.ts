@@ -1,11 +1,11 @@
-import fs from "node:fs/promises";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAdminSession, hasAdminRole } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { safeJsonParse } from "@/lib/sanitize";
-import { resolveUploadStorageDir, validateAndScanUploadBuffer } from "@/lib/security";
+import { validateAndScanUploadBuffer } from "@/lib/security";
+import { readFileBytes, storeFileBytes } from "@/lib/storage";
 import { ensureEngineerStore } from "@/lib/engineer-store";
 import { generateAnonymizedCustomCvPdf } from "@/lib/custom-cv-pdf";
 
@@ -51,11 +51,10 @@ export async function GET(
 
   if (cvFileUrl) {
     const filename = path.basename(cvFileUrl);
-    const absPath = path.join(resolveUploadStorageDir("cvs"), filename);
     try {
-      const buf = await fs.readFile(absPath);
+      const buf = await readFileBytes("cvs", filename);
       const isPdf = filename.toLowerCase().endsWith(".pdf");
-      return new NextResponse(buf, {
+      return new NextResponse(new Uint8Array(buf), {
         status: 200,
         headers: {
           "Content-Type": !downloadMode && isPdf ? "application/pdf" : "application/octet-stream",
@@ -139,9 +138,7 @@ export async function POST(
       return NextResponse.json({ error: scan.error }, { status: 400 });
     }
 
-    const cvDir = resolveUploadStorageDir("cvs");
-    await fs.mkdir(cvDir, { recursive: true });
-    await fs.writeFile(path.join(cvDir, scan.safeFilename), buf, { mode: 0o640 });
+    await storeFileBytes("cvs", scan.safeFilename, buf, scan.mimeType);
 
     const cvFileUrl = `/api/careers/cv/${scan.safeFilename}`;
     const cvOriginalName = cvFile.name;

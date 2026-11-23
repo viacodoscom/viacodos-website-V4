@@ -1,11 +1,12 @@
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import crypto from "node:crypto";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import {
   drawViaCodosContinuationHeader,
   drawViaCodosPdfHeader,
 } from "@/lib/pdf-branding";
+import { storeFileBytes } from "@/lib/storage";
 
 function stripHtmlToBlocks(html: string): Array<{ text: string; isHeading: boolean }> {
   const normalized = html
@@ -305,6 +306,7 @@ export async function generateSignedAgreementPdf(input: GenerateSignedPdfInput):
   try {
     const candidateStampPaths = [
       path.join(process.cwd(), "public", "assets", "viacodos-director-sign.jpg"),
+      path.join(process.cwd(), "assets", "viacodos-director-sign.jpg"),
       path.join(process.cwd(), "..", "public", "assets", "viacodos-director-sign.jpg"),
     ];
     let stampBytes: Buffer | null = null;
@@ -385,15 +387,17 @@ export async function generateSignedAgreementPdf(input: GenerateSignedPdfInput):
   });
 
   const pdfBytes = await pdfDoc.save();
-  const dir = path.join(process.cwd(), "storage", "signed-pdfs");
-  await fs.mkdir(dir, { recursive: true });
   const filename = `signed-${input.requestId}-${Date.now()}.pdf`;
-  const absolutePath = path.join(dir, filename);
-  await fs.writeFile(absolutePath, pdfBytes);
+  const stored = await storeFileBytes(
+    "signed-pdfs",
+    filename,
+    Buffer.from(pdfBytes),
+    "application/pdf"
+  );
 
   return {
     relativePath: `storage/signed-pdfs/${filename}`,
-    absolutePath,
+    absolutePath: stored.localPath,
     verificationHash,
   };
 }

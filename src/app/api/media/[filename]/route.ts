@@ -1,7 +1,7 @@
-import fs from "node:fs/promises";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
-import { getSafeImageContentType, resolveUploadStorageDir } from "@/lib/security";
+import { getSafeImageContentType } from "@/lib/security";
+import { readFileBytes } from "@/lib/storage";
 
 export async function GET(
   _req: NextRequest,
@@ -14,10 +14,9 @@ export async function GET(
     return NextResponse.json({ error: "Invalid file." }, { status: 400 });
   }
 
-  const absPath = path.join(resolveUploadStorageDir("uploads"), safeName);
   try {
-    const buf = await fs.readFile(absPath);
-    return new NextResponse(buf, {
+    const buf = await readFileBytes("uploads", safeName);
+    return new NextResponse(new Uint8Array(buf), {
       status: 200,
       headers: {
         "Content-Type": contentType,

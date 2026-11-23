@@ -1,8 +1,8 @@
-import fs from "node:fs/promises";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminSession, getClientSession } from "@/lib/auth";
-import { getSafeImageContentType, resolveUploadStorageDir } from "@/lib/security";
+import { getSafeImageContentType } from "@/lib/security";
+import { readFileBytes } from "@/lib/storage";
 import { getPaymentTransactionByOrderRef } from "@/lib/payment-store";
 
 export async function GET(
@@ -27,19 +27,14 @@ export async function GET(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const uploadsRoot = path.resolve(resolveUploadStorageDir("uploads"));
-  const resolvedPath = path.resolve(uploadsRoot, tx.bankSlipPath);
-  if (!resolvedPath.startsWith(uploadsRoot + path.sep)) {
-    return NextResponse.json({ error: "Invalid slip path." }, { status: 400 });
-  }
-
+  const safeSlipKey = path.posix.join("bank-slips", path.basename(tx.bankSlipPath));
   try {
-    const buf = await fs.readFile(resolvedPath);
-    const ext = path.extname(resolvedPath).toLowerCase();
+    const buf = await readFileBytes("uploads", safeSlipKey);
+    const ext = path.extname(safeSlipKey).toLowerCase();
     const contentType =
       ext === ".pdf"
         ? "application/pdf"
-        : getSafeImageContentType(resolvedPath) || "application/octet-stream";
+        : getSafeImageContentType(safeSlipKey) || "application/octet-stream";
     const safeDownloadName = (tx.bankSlipName || `Bank-Slip-${tx.orderRef}${ext}`).replace(
       /[^a-zA-Z0-9._-]/g,
       "_"

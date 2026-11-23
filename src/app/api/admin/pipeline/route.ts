@@ -1,5 +1,4 @@
 import crypto from "node:crypto";
-import fs from "node:fs/promises";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -12,7 +11,8 @@ import {
   lookupEngineerNotificationContact,
 } from "@/lib/notifications";
 import { safeJsonParse, validateEmailAddress, validatePhoneNumber } from "@/lib/sanitize";
-import { resolveUploadStorageDir, sanitizeRichHtml, validateAndScanUploadBuffer } from "@/lib/security";
+import { sanitizeRichHtml, validateAndScanUploadBuffer } from "@/lib/security";
+import { storeFileBytes } from "@/lib/storage";
 import type { CustomCvDossierData } from "@/lib/custom-cv-pdf";
 import {
   createPaymentTransaction,
@@ -344,9 +344,7 @@ async function releaseCustomCvForPipelineRequest(params: {
     if (scan.mimeType !== "application/pdf") {
       return { error: "Custom CV file upload must be a clean PDF document.", status: 400 as const };
     }
-    const dir = resolveUploadStorageDir("custom-cvs");
-    await fs.mkdir(dir, { recursive: true });
-    await fs.writeFile(path.join(dir, scan.safeFilename), buffer, { mode: 0o640 });
+    await storeFileBytes("custom-cvs", scan.safeFilename, buffer, "application/pdf");
     uploadedCustomCvPath = scan.safeFilename;
     uploadedCustomCvName = uploadedCustomCvFile.name;
   } else if (clearUploadedCustomCv) {

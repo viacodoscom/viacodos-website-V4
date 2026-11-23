@@ -7,9 +7,20 @@ let cachedLogoBytes: Buffer | null = null;
 async function embedViaCodosLogo(pdfDoc: PDFDocument): Promise<PDFImage | null> {
   try {
     if (!cachedLogoBytes) {
-      const logoPath = path.join(process.cwd(), "public", "assets", "viacodos-pdf-logo.png");
-      cachedLogoBytes = await fs.readFile(logoPath);
+      const candidates = [
+        path.join(process.cwd(), "public", "assets", "viacodos-pdf-logo.png"),
+        path.join(process.cwd(), "assets", "viacodos-pdf-logo.png"),
+      ];
+      for (const candidate of candidates) {
+        try {
+          cachedLogoBytes = await fs.readFile(candidate);
+          break;
+        } catch {
+          // Try next logo location
+        }
+      }
     }
+    if (!cachedLogoBytes) return null;
     return await pdfDoc.embedPng(cachedLogoBytes);
   } catch {
     return null;

@@ -309,17 +309,24 @@ async function initPaymentTables(): Promise<void> {
     )
   `);
 
-  for (const alterSql of [
-    `ALTER TABLE "PaymentTransaction" ADD COLUMN "payslipPath" TEXT`,
-    `ALTER TABLE "PaymentTransaction" ADD COLUMN "bankSlipPath" TEXT`,
-    `ALTER TABLE "PaymentTransaction" ADD COLUMN "bankSlipName" TEXT`,
-    `ALTER TABLE "PaymentTransaction" ADD COLUMN "bankSlipUploadedAt" TEXT`,
-    `ALTER TABLE "PaymentTransaction" ADD COLUMN "bankSlipExpiresAt" TEXT`,
-  ]) {
-    try {
-      await prisma.$executeRawUnsafe(alterSql);
-    } catch {
-      // Column already exists
+  const paymentTxCols = new Set(
+    (
+      await prisma.$queryRawUnsafe<Array<{ name: string }>>(
+        `PRAGMA table_info("PaymentTransaction")`
+      )
+    ).map((c) => c.name)
+  );
+  for (const [colName, colDef] of [
+    ["payslipPath", "TEXT"],
+    ["bankSlipPath", "TEXT"],
+    ["bankSlipName", "TEXT"],
+    ["bankSlipUploadedAt", "TEXT"],
+    ["bankSlipExpiresAt", "TEXT"],
+  ] as const) {
+    if (!paymentTxCols.has(colName)) {
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE "PaymentTransaction" ADD COLUMN "${colName}" ${colDef}`
+      );
     }
   }
 
@@ -351,17 +358,24 @@ async function initPaymentTables(): Promise<void> {
     )
   `);
 
-  for (const alterSql of [
-    `ALTER TABLE "MonthlyBillingPlan" ADD COLUMN "planType" TEXT NOT NULL DEFAULT 'MONTHLY'`,
-    `ALTER TABLE "MonthlyBillingPlan" ADD COLUMN "totalDurationCycles" INTEGER NOT NULL DEFAULT 1`,
-    `ALTER TABLE "MonthlyBillingPlan" ADD COLUMN "isPriceConfigured" INTEGER NOT NULL DEFAULT 0`,
-    `ALTER TABLE "MonthlyBillingPlan" ADD COLUMN "paymentGateLocked" INTEGER NOT NULL DEFAULT 0`,
-    `ALTER TABLE "MonthlyBillingPlan" ADD COLUMN "priceConfiguredAt" TEXT`,
-  ]) {
-    try {
-      await prisma.$executeRawUnsafe(alterSql);
-    } catch {
-      // Column already exists
+  const billingPlanCols = new Set(
+    (
+      await prisma.$queryRawUnsafe<Array<{ name: string }>>(
+        `PRAGMA table_info("MonthlyBillingPlan")`
+      )
+    ).map((c) => c.name)
+  );
+  for (const [colName, colDef] of [
+    ["planType", "TEXT NOT NULL DEFAULT 'MONTHLY'"],
+    ["totalDurationCycles", "INTEGER NOT NULL DEFAULT 1"],
+    ["isPriceConfigured", "INTEGER NOT NULL DEFAULT 0"],
+    ["paymentGateLocked", "INTEGER NOT NULL DEFAULT 0"],
+    ["priceConfiguredAt", "TEXT"],
+  ] as const) {
+    if (!billingPlanCols.has(colName)) {
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE "MonthlyBillingPlan" ADD COLUMN "${colName}" ${colDef}`
+      );
     }
   }
 

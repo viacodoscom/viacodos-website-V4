@@ -36,12 +36,13 @@ async function initTeamMemberSchema(): Promise<void> {
       "updatedAt" DATETIME NOT NULL
     )
   `);
-  try {
+  const cols = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
+    `PRAGMA table_info("TeamMember")`
+  );
+  if (!cols.some((c) => c.name === "imagePosition")) {
     await prisma.$executeRawUnsafe(
       `ALTER TABLE "TeamMember" ADD COLUMN "imagePosition" TEXT NOT NULL DEFAULT '50% 0%'`
     );
-  } catch {
-    // Column already exists
   }
 }
 

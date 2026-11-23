@@ -231,15 +231,16 @@ model InsightArticle {
 }
 
 model TeamMember {
-  id        String   @id @default(cuid())
-  name      String
-  role      String
-  imageUrl  String?
-  bio       String   @db.NVarChar(Max)
-  sortOrder Int      @default(0)
-  isVisible Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id            String   @id @default(cuid())
+  name          String
+  role          String
+  imageUrl      String?
+  imagePosition String   @default("50% 0%")
+  bio           String   @db.NVarChar(Max)
+  sortOrder     Int      @default(0)
+  isVisible     Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 }
 
 model Testimonial {
@@ -542,6 +543,8 @@ model JobApplication {
   applicantName           String
   applicantEmail          String
   applicantPhone          String?
+  linkedinUrl             String?
+  githubUrl               String?
   portfolioUrl            String?
   domainName              String
   domainSlug              String

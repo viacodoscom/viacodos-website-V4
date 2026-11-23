@@ -1,10 +1,9 @@
-import fs from "node:fs/promises";
-import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAdminSession, hasAdminRole } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
-import { resolveUploadStorageDir, validateAndScanUploadBuffer } from "@/lib/security";
+import { validateAndScanUploadBuffer } from "@/lib/security";
+import { storeFileBytes } from "@/lib/storage";
 
 export async function POST(req: NextRequest) {
   const session = await getAdminSession();
@@ -31,12 +30,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: scan.error }, { status: 400 });
     }
 
-    // Stored outside executable/public webroot (storage/uploads or UPLOAD_STORAGE_DIR)
-    const dir = resolveUploadStorageDir("uploads");
-    await fs.mkdir(dir, { recursive: true });
+    // Stored outside executable/public webroot (storage/uploads or cloud blob via STORAGE_PROVIDER)
     const filename = scan.safeFilename;
-    const absPath = path.join(dir, filename);
-    await fs.writeFile(absPath, buffer, { mode: 0o644 });
+    await storeFileBytes("uploads", filename, buffer, scan.mimeType);
 
     const asset = await prisma.mediaAsset.create({
       data: {

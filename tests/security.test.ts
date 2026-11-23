@@ -56,6 +56,12 @@ import {
   isCustomCvReleasedLocked,
   isPipelineContractReleasedLocked,
 } from "../src/lib/legal-templates";
+import {
+  isSqlServerDatabaseUrl,
+  translateSqlForSqlServer,
+  translatePrismaSqlForSqlServer,
+} from "../src/lib/sql-compat";
+import { getStorageProvider } from "../src/lib/storage";
 import { canEngineerAttendInterview } from "../src/lib/live-interview";
 import {
   generateSixDigitOtp,
@@ -855,4 +861,57 @@ test("Released CV & Contract Immutability: locks already released CVs and releas
   assert.equal(isPipelineContractReleasedLocked({ status: "PENDING", createdBy: "client@acme.com" }, "PAYMENT"), true);
   assert.equal(isPipelineContractReleasedLocked({ status: "PENDING", createdBy: "client@acme.com" }, "HIRED"), true);
 });
+
+test("Azure SQL Compatibility & Storage Provider: translates SQLite syntax to T-SQL and resolves storage provider", () => {
+  assert.equal(isSqlServerDatabaseUrl("sqlserver://srv.database.windows.net:1433;database=vc"), true);
+  assert.equal(isSqlServerDatabaseUrl("file:./dev.db"), false);
+
+  assert.deepEqual(translateSqlForSqlServer("PRAGMA journal_mode = WAL;"), { action: "noop" });
+
+  const pragmaCols = translateSqlForSqlServer('PRAGMA table_info("LiveMeetingPresence")');
+  assert.equal(pragmaCols.action, "exec");
+  if (pragmaCols.action === "exec") {
+    assert.match(pragmaCols.sql, /INFORMATION_SCHEMA\.COLUMNS/);
+    assert.match(pragmaCols.sql, /'TEXT'/);
+  }
+
+  const dml = translateSqlForSqlServer(
+    'SELECT * FROM "PortalNotification" WHERE recipientRole = ? AND recipientId = ? ORDER BY createdAt DESC LIMIT ?'
+  );
+  assert.equal(dml.action, "exec");
+  if (dml.action === "exec") {
+    assert.equal(
+      dml.sql,
+      'SELECT TOP (@P3) * FROM "PortalNotification" WHERE recipientRole = @P1 AND recipientId = @P2 ORDER BY createdAt DESC'
+    );
+  }
+
+  const ddl = translateSqlForSqlServer(
+    'CREATE TABLE IF NOT EXISTS "E2eeUserKey" (\n  "id" TEXT NOT NULL PRIMARY KEY,\n  "publicKeyJwk" TEXT NOT NULL\n)'
+  );
+  assert.equal(ddl.action, "exec");
+  if (ddl.action === "exec") {
+    assert.match(ddl.sql, /^IF OBJECT_ID\(N'dbo\.E2eeUserKey'/);
+    assert.match(ddl.sql, /"id" NVARCHAR\(255\)/);
+    assert.match(ddl.sql, /"publicKeyJwk" NVARCHAR\(MAX\)/);
+  }
+
+  const tagged = translatePrismaSqlForSqlServer({
+    strings: ['SELECT * FROM "EngineerAccount" WHERE "talentId" = ', " LIMIT 1"],
+    values: ["tal_1"],
+  } as unknown as Parameters<typeof translatePrismaSqlForSqlServer>[0]);
+  assert.equal(tagged.strings[0], 'SELECT TOP (1) * FROM "EngineerAccount" WHERE "talentId" = ');
+  assert.equal(tagged.strings[1], "");
+
+  const prevStorage = process.env.STORAGE_PROVIDER;
+  delete process.env.STORAGE_PROVIDER;
+  assert.equal(getStorageProvider(), "local");
+  process.env.STORAGE_PROVIDER = "azure";
+  assert.equal(getStorageProvider(), "azure");
+  process.env.STORAGE_PROVIDER = "vercel-blob";
+  assert.equal(getStorageProvider(), "vercel-blob");
+  if (prevStorage === undefined) delete process.env.STORAGE_PROVIDER;
+  else process.env.STORAGE_PROVIDER = prevStorage;
+});
+
 

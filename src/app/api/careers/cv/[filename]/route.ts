@@ -1,8 +1,7 @@
-import fs from "node:fs/promises";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminSession } from "@/lib/auth";
-import { resolveUploadStorageDir } from "@/lib/security";
+import { readFileBytes } from "@/lib/storage";
 
 export async function GET(
   req: NextRequest,
@@ -14,12 +13,11 @@ export async function GET(
   }
   const { filename } = await params;
   const safeName = path.basename(filename);
-  const absPath = path.join(resolveUploadStorageDir("cvs"), safeName);
   const inlineRequested = req.nextUrl.searchParams.get("inline") === "1";
   const isPdf = safeName.toLowerCase().endsWith(".pdf");
   try {
-    const buf = await fs.readFile(absPath);
-    return new NextResponse(buf, {
+    const buf = await readFileBytes("cvs", safeName);
+    return new NextResponse(new Uint8Array(buf), {
       status: 200,
       headers: {
         "Content-Type": inlineRequested && isPdf ? "application/pdf" : "application/octet-stream",

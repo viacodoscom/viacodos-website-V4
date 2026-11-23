@@ -78,10 +78,9 @@ interface SpeechRecLike {
   stop: () => void;
 }
 
+const stunUrl = (process.env.NEXT_PUBLIC_WEBRTC_STUN_URL || "").trim();
 const RTC_CONFIG: RTCConfiguration = {
-  iceServers: [
-    { urls: process.env.NEXT_PUBLIC_WEBRTC_STUN_URL || "stun:stun.l.google.com:19302" },
-  ],
+  iceServers: stunUrl ? [{ urls: stunUrl }] : [],
 };
 
 function downsampleTo16k(input: Float32Array, inputSampleRate: number): Int16Array {

@@ -3,8 +3,11 @@ node_modules/
 out/
 .git/
 .env
+**/.env
 .env.*
+**/.env.*
 !.env.example
+!backend/.env.example
 prisma/*.db
 prisma/*.db-*
 storage/uploads/*
@@ -16,4 +19,3 @@ storage/payslips/*
 _generator/
 *.log
 *.tsbuildinfo
-

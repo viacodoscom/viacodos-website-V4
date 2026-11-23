@@ -26,7 +26,12 @@ export function securityMiddleware(req: Request, res: Response, next: NextFuncti
 
     if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
       const origin = req.headers.origin;
-      const allowedOrigins = (process.env.CORS_ORIGIN || "http://localhost:3000")
+      const allowedOrigins = (
+        process.env.CORS_ORIGIN ||
+        process.env.PUBLIC_APP_URL ||
+        process.env.NEXT_PUBLIC_SITE_URL ||
+        "http://localhost:3000"
+      )
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);

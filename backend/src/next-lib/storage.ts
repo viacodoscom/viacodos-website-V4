@@ -1,0 +1,246 @@
+import crypto from "node:crypto";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { resolveUploadStorageDir } from "./security";
+
+export type StorageBucket = "uploads" | "cvs" | "interviews" | "custom-cvs" | "signed-pdfs";
+export type StorageProvider = "local" | "azure" | "vercel-blob";
+
+export function getStorageProvider(): StorageProvider {
+  const raw = (process.env.STORAGE_PROVIDER || "local").trim().toLowerCase();
+  if (raw === "azure" || raw === "azure-blob") return "azure";
+  if (raw === "vercel" || raw === "vercel-blob") return "vercel-blob";
+  return "local";
+}
+
+function sanitizeRelativeKey(relKey: string): string {
+  const normalized = relKey.replace(/\\/g, "/").replace(/^\/+/, "");
+  const parts = normalized.split("/").filter((seg) => seg && seg !== "." && seg !== "..");
+  if (parts.length === 0) {
+    throw new Error("Invalid storage object key.");
+  }
+  return parts.join("/");
+}
+
+function resolveLocalBucketDir(bucket: StorageBucket): string {
+  if (bucket === "signed-pdfs") {
+    const baseDir = process.env.UPLOAD_STORAGE_DIR
+      ? path.resolve(process.env.UPLOAD_STORAGE_DIR)
+      : path.resolve(process.cwd(), "storage");
+    return path.join(baseDir, "signed-pdfs");
+  }
+  return resolveUploadStorageDir(bucket);
+}
+
+interface AzureStorageConfig {
+  accountName: string;
+  accountKey?: string;
+  sasToken?: string;
+  container: string;
+  endpointHost: string;
+}
+
+function parseAzureStorageConfig(): AzureStorageConfig {
+  const container = (process.env.AZURE_STORAGE_CONTAINER || "viacodos-storage").trim();
+  const conn = (process.env.AZURE_STORAGE_CONNECTION_STRING || "").trim();
+  if (conn) {
+    const kv = new Map<string, string>();
+    for (const part of conn.split(";")) {
+      const idx = part.indexOf("=");
+      if (idx > 0) {
+        kv.set(part.slice(0, idx), part.slice(idx + 1));
+      }
+    }
+    const accountName = kv.get("AccountName") || "";
+    const accountKey = kv.get("AccountKey") || "";
+    const suffix = kv.get("EndpointSuffix") || "core.windows.net";
+    if (!accountName || !accountKey) {
+      throw new Error("Invalid AZURE_STORAGE_CONNECTION_STRING (missing AccountName/AccountKey).");
+    }
+    return {
+      accountName,
+      accountKey,
+      container,
+      endpointHost: `${accountName}.blob.${suffix}`,
+    };
+  }
+
+  const accountName = (process.env.AZURE_STORAGE_ACCOUNT || "").trim();
+  const accountKey = (process.env.AZURE_STORAGE_KEY || "").trim() || undefined;
+  const sasToken = (process.env.AZURE_STORAGE_SAS_TOKEN || "").trim().replace(/^\?/, "") || undefined;
+  if (!accountName || (!accountKey && !sasToken)) {
+    throw new Error(
+      "Azure Blob Storage requires AZURE_STORAGE_CONNECTION_STRING or AZURE_STORAGE_ACCOUNT + AZURE_STORAGE_KEY/AZURE_STORAGE_SAS_TOKEN."
+    );
+  }
+  return {
+    accountName,
+    accountKey,
+    sasToken,
+    container,
+    endpointHost: `${accountName}.blob.core.windows.net`,
+  };
+}
+
+function buildAzureSharedKeyHeaders(
+  cfg: AzureStorageConfig,
+  method: "PUT" | "GET",
+  blobPath: string,
+  contentLength?: number,
+  contentType?: string
+): Record<string, string> {
+  const xMsDate = new Date().toUTCString();
+  const xMsVersion = "2023-11-03";
+  const headers: Record<string, string> = {
+    "x-ms-date": xMsDate,
+    "x-ms-version": xMsVersion,
+  };
+  if (method === "PUT") {
+    headers["x-ms-blob-type"] = "BlockBlob";
+    if (contentType) headers["Content-Type"] = contentType;
+    if (typeof contentLength === "number") headers["Content-Length"] = String(contentLength);
+  }
+
+  if (cfg.accountKey) {
+    const canonicalHeaders = Object.keys(headers)
+      .filter((k) => k.toLowerCase().startsWith("x-ms-"))
+      .sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))
+      .map((k) => `${k.toLowerCase()}:${headers[k].trim()}`)
+      .join("\n");
+
+    const lenStr = method === "PUT" && typeof contentLength === "number" ? String(contentLength) : "";
+    const typeStr = method === "PUT" && contentType ? contentType : "";
+    const canonicalResource = `/${cfg.accountName}/${cfg.container}/${blobPath}`;
+    const stringToSign = [
+      method,
+      "",
+      "",
+      lenStr,
+      "",
+      typeStr,
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      canonicalHeaders,
+      canonicalResource,
+    ].join("\n");
+
+    const sig = crypto
+      .createHmac("sha256", Buffer.from(cfg.accountKey, "base64"))
+      .update(stringToSign, "utf8")
+      .digest("base64");
+    headers["Authorization"] = `SharedKey ${cfg.accountName}:${sig}`;
+  }
+
+  return headers;
+}
+
+function getAzureBlobUrl(cfg: AzureStorageConfig, blobPath: string): string {
+  const base = `https://${cfg.endpointHost}/${cfg.container}/${blobPath}`;
+  return cfg.sasToken ? `${base}?${cfg.sasToken}` : base;
+}
+
+/**
+ * Stores a binary file cleanly into local persistent storage (/app/storage or UPLOAD_STORAGE_DIR),
+ * Azure Blob Storage, or Vercel Blob depending on STORAGE_PROVIDER.
+ */
+export async function storeFileBytes(
+  bucket: StorageBucket,
+  relKey: string,
+  buffer: Buffer,
+  contentType: string
+): Promise<{ localPath: string; key: string; remoteUrl?: string }> {
+  const safeKey = sanitizeRelativeKey(relKey);
+  const provider = getStorageProvider();
+
+  if (provider === "azure") {
+    const cfg = parseAzureStorageConfig();
+    const blobPath = `${bucket}/${safeKey}`;
+    const url = getAzureBlobUrl(cfg, blobPath);
+    const headers = buildAzureSharedKeyHeaders(cfg, "PUT", blobPath, buffer.length, contentType);
+    const res = await fetch(url, {
+      method: "PUT",
+      headers,
+      body: new Uint8Array(buffer),
+    });
+    if (!res.ok) {
+      const msg = await res.text().catch(() => res.statusText);
+      throw new Error(`Azure Blob upload failed (${res.status}): ${msg.slice(0, 200)}`);
+    }
+    return { localPath: path.join(resolveLocalBucketDir(bucket), safeKey), key: blobPath, remoteUrl: url.split("?")[0] };
+  }
+
+  if (provider === "vercel-blob") {
+    const token = (process.env.BLOB_READ_WRITE_TOKEN || "").trim();
+    if (!token) {
+      throw new Error("BLOB_READ_WRITE_TOKEN is required when STORAGE_PROVIDER=vercel-blob.");
+    }
+    const blobPath = `${bucket}/${safeKey}`;
+    const res = await fetch(`https://blob.vercel-storage.com/${blobPath}`, {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "x-api-version": "7",
+        "x-content-type": contentType,
+        "x-add-random-suffix": "0",
+      },
+      body: new Uint8Array(buffer),
+    });
+    if (!res.ok) {
+      const msg = await res.text().catch(() => res.statusText);
+      throw new Error(`Vercel Blob upload failed (${res.status}): ${msg.slice(0, 200)}`);
+    }
+    const payload = (await res.json().catch(() => ({}))) as { url?: string };
+    return { localPath: path.join(resolveLocalBucketDir(bucket), safeKey), key: blobPath, remoteUrl: payload.url };
+  }
+
+  // Default: "local" (Azure Files mount at /app/storage or local dev ./storage)
+  const bucketDir = path.resolve(resolveLocalBucketDir(bucket));
+  const absPath = path.resolve(bucketDir, safeKey);
+  if (!absPath.startsWith(bucketDir + path.sep)) {
+    throw new Error("Invalid storage target path.");
+  }
+  await fs.mkdir(path.dirname(absPath), { recursive: true });
+  await fs.writeFile(absPath, buffer, { mode: 0o640 });
+  return { localPath: absPath, key: `${bucket}/${safeKey}` };
+}
+
+/**
+ * Reads file bytes from configured STORAGE_PROVIDER (falling back to local storage if configured externally).
+ */
+export async function readFileBytes(bucket: StorageBucket, relKey: string): Promise<Buffer> {
+  const safeKey = sanitizeRelativeKey(relKey);
+  const provider = getStorageProvider();
+
+  if (provider === "azure") {
+    const cfg = parseAzureStorageConfig();
+    const blobPath = `${bucket}/${safeKey}`;
+    const url = getAzureBlobUrl(cfg, blobPath);
+    const headers = buildAzureSharedKeyHeaders(cfg, "GET", blobPath);
+    const res = await fetch(url, { method: "GET", headers });
+    if (res.ok) {
+      return Buffer.from(await res.arrayBuffer());
+    }
+  }
+
+  if (provider === "vercel-blob") {
+    const base = (process.env.VERCEL_BLOB_BASE_URL || "").trim().replace(/\/+$/, "");
+    if (base) {
+      const res = await fetch(`${base}/${bucket}/${safeKey}`);
+      if (res.ok) {
+        return Buffer.from(await res.arrayBuffer());
+      }
+    }
+  }
+
+  const bucketDir = path.resolve(resolveLocalBucketDir(bucket));
+  const absPath = path.resolve(bucketDir, safeKey);
+  if (!absPath.startsWith(bucketDir + path.sep)) {
+    throw new Error("Invalid storage target path.");
+  }
+  return fs.readFile(absPath);
+}
+

@@ -1,5 +1,3 @@
-import fs from "node:fs/promises";
-import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getClientSession, getEngineerSession } from "@/lib/auth";
@@ -16,7 +14,8 @@ import {
   uploadRecordingToGoogleDrive,
   upsertInterviewMeta,
 } from "@/lib/google-drive";
-import { resolveUploadStorageDir, validateAndScanUploadBuffer } from "@/lib/security";
+import { validateAndScanUploadBuffer } from "@/lib/security";
+import { storeFileBytes } from "@/lib/storage";
 
 export async function GET(
   _req: NextRequest,
@@ -201,11 +200,8 @@ export async function POST(
         recordedAt: now,
       });
 
-      const dir = resolveUploadStorageDir("interviews");
-      await fs.mkdir(dir, { recursive: true });
       const fileName = `${diskBaseName}${scan.ext}`;
-      const absPath = path.join(dir, fileName);
-      await fs.writeFile(absPath, buffer, { mode: 0o644 });
+      await storeFileBytes("interviews", fileName, buffer, scan.mimeType || "video/webm");
       recordingUrl = `/api/interview/recording/${fileName}`;
 
       try {

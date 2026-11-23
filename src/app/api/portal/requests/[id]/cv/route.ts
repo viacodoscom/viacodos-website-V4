@@ -1,10 +1,9 @@
-import fs from "node:fs/promises";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAdminSession, getClientSession, hasAdminRole } from "@/lib/auth";
 import { safeJsonParse } from "@/lib/sanitize";
-import { resolveUploadStorageDir } from "@/lib/security";
+import { readFileBytes } from "@/lib/storage";
 import {
   generateAnonymizedCustomCvPdf,
   type CustomCvDossierData,
@@ -74,12 +73,11 @@ export async function GET(
   // If Admin uploaded a tailored PDF file directly, serve it securely
   if (customCv.uploadedCustomCvPath) {
     const safeFilename = path.basename(customCv.uploadedCustomCvPath);
-    const absPath = path.join(resolveUploadStorageDir("custom-cvs"), safeFilename);
     try {
-      const fileBytes = await fs.readFile(absPath);
+      const fileBytes = await readFileBytes("custom-cvs", safeFilename);
       const downloadMode = req.nextUrl.searchParams.get("download") === "1";
       const safeOutName = `${pipe.talent.profileCode}-Custom-CV.pdf`;
-      return new NextResponse(fileBytes, {
+      return new NextResponse(new Uint8Array(fileBytes), {
         status: 200,
         headers: {
           "Content-Type": "application/pdf",
