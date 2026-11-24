@@ -8,6 +8,12 @@ import {
   isEngineerContractTag,
   sortPipelineSignatureRequests,
 } from "@/lib/legal-templates";
+import { buildNoIndexMetadata } from "@/lib/seo";
+
+export const metadata = buildNoIndexMetadata(
+  "Electronic Signature",
+  "Private Via Codos document signature room."
+);
 
 export const dynamic = "force-dynamic";
 

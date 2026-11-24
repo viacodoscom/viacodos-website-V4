@@ -5,6 +5,14 @@ import { prisma } from "@/lib/prisma";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
 import { DynamicIcon } from "@/components/IconResolver";
+import { buildPageMetadata } from "@/lib/seo";
+
+export const metadata = buildPageMetadata({
+  title: "Enterprise IT Services & Dedicated Staff Augmentation",
+  description:
+    "Explore Via Codos capabilities across dedicated engineering pods, custom web & cloud platforms, legacy Mainframe/AS400 modernization, AI workflows, and Codos Console SaaS.",
+  path: "/services",
+});
 
 export const dynamic = "force-dynamic";
 

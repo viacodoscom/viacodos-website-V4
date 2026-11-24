@@ -3,6 +3,14 @@ import Link from "next/link";
 import { Award, TrendingUp, Globe, ShieldCheck, ArrowRight } from "lucide-react";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
+import { buildPageMetadata } from "@/lib/seo";
+
+export const metadata = buildPageMetadata({
+  title: "Why Via Codos | Top 1% Sri Lankan Engineering Talent",
+  description:
+    "Discover why global teams partner with Via Codos: 4-stage engineering vetting, 40–70% cost efficiency, 6 time zone overlap, and strict NDA governance.",
+  path: "/why/why-us",
+});
 
 const FEATURES = [
   {

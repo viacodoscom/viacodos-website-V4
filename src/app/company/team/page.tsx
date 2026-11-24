@@ -4,6 +4,14 @@ import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
 import { TeamMemberCard } from "@/components/TeamMemberCard";
 import { listTeamMembers } from "@/lib/team-store";
+import { buildPageMetadata } from "@/lib/seo";
+
+export const metadata = buildPageMetadata({
+  title: "Meet Our Team | Leadership & Engineering Governance",
+  description:
+    "Meet the delivery directors, engineering leaders, and product architects leading Via Codos (PVT) LTD across Sri Lanka and global client engagements.",
+  path: "/company/team",
+});
 
 export const dynamic = "force-dynamic";
 

@@ -1,5 +1,13 @@
 import React from "react";
 import { CaseStudiesDirectory } from "@/components/CaseStudiesDirectory";
+import { buildPageMetadata } from "@/lib/seo";
+
+export const metadata = buildPageMetadata({
+  title: "Portfolio & Case Studies",
+  description:
+    "See how Via Codos delivers vertical ERPs, custom enterprise platforms, and AI automation systems with measurable operational outcomes.",
+  path: "/portfolio",
+});
 
 export const dynamic = "force-dynamic";
 

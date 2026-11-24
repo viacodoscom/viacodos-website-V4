@@ -1,6 +1,12 @@
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { getAdminSession, getClientSession, getEngineerSession } from "@/lib/auth";
+import { buildNoIndexMetadata } from "@/lib/seo";
+
+export const metadata = buildNoIndexMetadata(
+  "Management Portal",
+  "Private Via Codos management communication workspace."
+);
 
 export const dynamic = "force-dynamic";
 

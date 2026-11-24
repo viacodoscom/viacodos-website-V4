@@ -1,6 +1,14 @@
 import React from "react";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
+import { buildPageMetadata } from "@/lib/seo";
+
+export const metadata = buildPageMetadata({
+  title: "Our Promise | Transparent Pricing & Delivery Guarantee",
+  description:
+    "Three commitments on every Via Codos engagement: plain executive communication, transparent pricing with zero haggling, and a 100% satisfaction guarantee.",
+  path: "/why/our-promise",
+});
 
 export default function OurPromisePage() {
   const promises = [

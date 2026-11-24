@@ -5,6 +5,14 @@ import { prisma } from "@/lib/prisma";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
 import { DynamicIcon } from "@/components/IconResolver";
+import { buildPageMetadata } from "@/lib/seo";
+
+export const metadata = buildPageMetadata({
+  title: "Industries We Serve",
+  description:
+    "Domain-aligned software engineering and technology staffing for banking, fintech, logistics, healthcare, retail, real estate, and enterprise operations.",
+  path: "/industries",
+});
 
 export const dynamic = "force-dynamic";
 

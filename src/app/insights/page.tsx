@@ -4,6 +4,14 @@ import { ArrowRight } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
+import { buildPageMetadata } from "@/lib/seo";
+
+export const metadata = buildPageMetadata({
+  title: "Insights & Engineering Case Studies",
+  description:
+    "Technical articles, AI engineering playbooks, legacy modernization guides, and remote delivery insights from Via Codos leadership.",
+  path: "/insights",
+});
 
 export const dynamic = "force-dynamic";
 

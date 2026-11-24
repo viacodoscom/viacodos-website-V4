@@ -3,6 +3,14 @@ import { Mail, Phone, MapPin, MessageSquare } from "lucide-react";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
 import { StaffAugRequestForm } from "@/components/StaffAugRequestForm";
+import { buildPageMetadata } from "@/lib/seo";
+
+export const metadata = buildPageMetadata({
+  title: "Contact Us | Request Engineers & Custom Software",
+  description:
+    "Reach Via Codos engineering and delivery leadership under NDA to request dedicated specialists, custom software quotes, or Codos Console demos.",
+  path: "/contact",
+});
 
 export const dynamic = "force-dynamic";
 

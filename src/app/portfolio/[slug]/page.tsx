@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import React from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -6,8 +7,29 @@ import { prisma } from "@/lib/prisma";
 import { safeJsonParse } from "@/lib/sanitize";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
+import { JsonLd } from "@/components/JsonLd";
+import { articleJsonLd, breadcrumbJsonLd, buildPageMetadata } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  const c = await prisma.caseStudy.findUnique({ where: { slug } });
+  if (!c || c.status !== "PUBLISHED") return {};
+  return buildPageMetadata({
+    title: c.metaTitle || `${c.name} Case Study`,
+    description: c.metaDescription || c.headline,
+    path: `/portfolio/${c.slug}`,
+    image: c.posterUrl || c.imageUrl,
+    type: "article",
+    publishedTime: c.createdAt.toISOString(),
+    modifiedTime: c.updatedAt.toISOString(),
+  });
+}
 
 export default async function PortfolioDetailPage({
   params,
@@ -23,6 +45,24 @@ export default async function PortfolioDetailPage({
 
   return (
     <PublicShell>
+      <JsonLd
+        data={[
+          articleJsonLd({
+            title: c.name,
+            description: c.metaDescription || c.headline,
+            path: `/portfolio/${c.slug}`,
+            image: c.posterUrl || c.imageUrl,
+            publishedAt: c.createdAt,
+            updatedAt: c.updatedAt,
+            section: c.sector,
+          }),
+          breadcrumbJsonLd([
+            { name: "Home", path: "/" },
+            { name: "Portfolio", path: "/portfolio" },
+            { name: c.name, path: `/portfolio/${c.slug}` },
+          ]),
+        ]}
+      />
       <PageBanner
         crumbs={[
           { label: "Portfolio", href: "/portfolio" },

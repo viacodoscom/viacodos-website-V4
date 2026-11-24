@@ -7,6 +7,12 @@ import { prisma } from "@/lib/prisma";
 import { authorizeMeetingRoomParticipant } from "@/lib/meeting-auth";
 import { ViaCodosLogo } from "@/components/ViaCodosLogo";
 import { OnlineMeetingRoom } from "@/components/OnlineMeetingRoom";
+import { buildNoIndexMetadata } from "@/lib/seo";
+
+export const metadata = buildNoIndexMetadata(
+  "Management Meeting Room",
+  "Private encrypted Via Codos management room."
+);
 
 export const dynamic = "force-dynamic";
 

@@ -4,6 +4,14 @@ import { FileText, ShieldCheck, ArrowRight, Calendar } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
+import { buildPageMetadata } from "@/lib/seo";
+
+export const metadata = buildPageMetadata({
+  title: "Legal, Privacy & Governance",
+  description:
+    "Review Via Codos (PVT) LTD public governance policies, Privacy Policy, Terms of Service, NDA framework, and security compliance standards.",
+  path: "/legal",
+});
 
 export const dynamic = "force-dynamic";
 

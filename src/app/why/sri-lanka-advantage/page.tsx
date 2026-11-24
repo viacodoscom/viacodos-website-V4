@@ -1,6 +1,14 @@
 import React from "react";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
+import { buildPageMetadata } from "@/lib/seo";
+
+export const metadata = buildPageMetadata({
+  title: "The Sri Lanka Tech Advantage",
+  description:
+    "Why Sri Lanka's 150,000+ STEM engineers, business-fluent English, and global time zone alignment make it a premier destination for dedicated software teams.",
+  path: "/why/sri-lanka-advantage",
+});
 
 export default function SriLankaAdvantagePage() {
   return (

@@ -5,6 +5,14 @@ import { prisma } from "@/lib/prisma";
 import { safeJsonParse } from "@/lib/sanitize";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
+import { buildPageMetadata } from "@/lib/seo";
+
+export const metadata = buildPageMetadata({
+  title: "SaaS Products & Vertical Platforms",
+  description:
+    "Discover Via Codos flagship SaaS products—SkyBeak, Thumbs Up APIs, and Call Colleague—built for enterprise scale on Codos Console.",
+  path: "/saas",
+});
 
 export const dynamic = "force-dynamic";
 

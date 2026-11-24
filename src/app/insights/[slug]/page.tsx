@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import React from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -6,8 +7,29 @@ import { prisma } from "@/lib/prisma";
 import { sanitizeRichHtml } from "@/lib/sanitize";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
+import { JsonLd } from "@/components/JsonLd";
+import { articleJsonLd, breadcrumbJsonLd, buildPageMetadata } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  const article = await prisma.insightArticle.findUnique({ where: { slug } });
+  if (!article || article.status !== "PUBLISHED") return {};
+  return buildPageMetadata({
+    title: article.title,
+    description: article.excerpt,
+    path: `/insights/${article.slug}`,
+    image: article.coverImage,
+    type: "article",
+    publishedTime: article.createdAt.toISOString(),
+    modifiedTime: article.updatedAt.toISOString(),
+  });
+}
 
 export default async function InsightDetailPage({
   params,
@@ -26,6 +48,24 @@ export default async function InsightDetailPage({
 
   return (
     <PublicShell>
+      <JsonLd
+        data={[
+          articleJsonLd({
+            title: article.title,
+            description: article.excerpt,
+            path: `/insights/${article.slug}`,
+            image: article.coverImage,
+            publishedAt: article.createdAt,
+            updatedAt: article.updatedAt,
+            section: article.category,
+          }),
+          breadcrumbJsonLd([
+            { name: "Home", path: "/" },
+            { name: "Insights", path: "/insights" },
+            { name: article.title, path: `/insights/${article.slug}` },
+          ]),
+        ]}
+      />
       <PageBanner
         crumbs={[
           { label: "Insights", href: "/insights" },

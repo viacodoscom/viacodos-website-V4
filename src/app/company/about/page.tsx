@@ -5,6 +5,14 @@ import { prisma } from "@/lib/prisma";
 import { safeJsonParse, sanitizeRichHtml } from "@/lib/sanitize";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
+import { buildPageMetadata } from "@/lib/seo";
+
+export const metadata = buildPageMetadata({
+  title: "About Via Codos (PVT) LTD",
+  description:
+    "Learn about Via Codos (PVT) LTD—an international Sri Lankan software engineering, IT staff augmentation, and SaaS product company serving clients across six time zones.",
+  path: "/company/about",
+});
 
 export const dynamic = "force-dynamic";
 

@@ -19,6 +19,15 @@ import { Reveal, CountUpStat } from "@/components/ScrollAnimator";
 import { HiringWorkflowDiagram } from "@/components/HiringWorkflowDiagram";
 import { TeamMemberCard } from "@/components/TeamMemberCard";
 import { listTeamMembers } from "@/lib/team-store";
+import { JsonLd } from "@/components/JsonLd";
+import { buildPageMetadata, websiteJsonLd } from "@/lib/seo";
+
+export const metadata = buildPageMetadata({
+  title: "Via Codos (PVT) LTD | Enterprise IT, Staff Augmentation & Codos Console",
+  description:
+    "Partner with Via Codos (PVT) LTD for dedicated Sri Lankan software & legacy engineers, custom enterprise IT development, and Codos Console SaaS platforms under strict NDA.",
+  path: "/",
+});
 
 export const dynamic = "force-dynamic";
 
@@ -78,6 +87,7 @@ export default async function HomePage() {
 
   return (
     <PublicShell>
+      <JsonLd data={websiteJsonLd()} />
       {/* 1. 3D Parallax Logo Hero Section (White / Black / Navy Blue) */}
       <ParallaxLogoHero {...heroConfig} />
 

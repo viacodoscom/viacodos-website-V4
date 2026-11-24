@@ -9,6 +9,12 @@ import { getInterviewMetaById } from "@/lib/google-drive";
 import { safeJsonParse } from "@/lib/sanitize";
 import { PublicShell } from "@/components/SiteChrome";
 import { AiInterviewerRoom } from "@/components/AiInterviewerRoom";
+import { buildNoIndexMetadata } from "@/lib/seo";
+
+export const metadata = buildNoIndexMetadata(
+  "AI Interview Session",
+  "Private Via Codos technical assessment session."
+);
 
 export const dynamic = "force-dynamic";
 

@@ -5,6 +5,14 @@ import { getClientSession } from "@/lib/auth";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
 import { TalentBrowser } from "@/components/TalentBrowser";
+import { buildPageMetadata } from "@/lib/seo";
+
+export const metadata = buildPageMetadata({
+  title: "Talent Bench | Pre-Vetted Software, Legacy & Management Specialists",
+  description:
+    "Browse 400+ anonymized, pre-vetted software engineers, AI/ML specialists, DevOps architects, legacy Mainframe/MultiValue developers, and operations leaders under NDA.",
+  path: "/talent",
+});
 
 export const dynamic = "force-dynamic";
 

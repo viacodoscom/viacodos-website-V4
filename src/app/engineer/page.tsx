@@ -9,6 +9,12 @@ import {
 import { PublicShell } from "@/components/SiteChrome";
 import { EngineerPortalDashboard } from "@/components/engineer/EngineerPortalDashboard";
 import { EngineerOnboardingGate } from "@/components/engineer/EngineerOnboardingGate";
+import { buildNoIndexMetadata } from "@/lib/seo";
+
+export const metadata = buildNoIndexMetadata(
+  "Engineer Workspace",
+  "Private Via Codos engineer portal workspace."
+);
 
 export const dynamic = "force-dynamic";
 

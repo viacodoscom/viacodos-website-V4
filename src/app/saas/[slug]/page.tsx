@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import React from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -7,8 +8,26 @@ import { safeJsonParse, sanitizeRichHtml } from "@/lib/sanitize";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
 import { DynamicIcon } from "@/components/IconResolver";
+import { JsonLd } from "@/components/JsonLd";
+import { breadcrumbJsonLd, buildPageMetadata, softwareJsonLd } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  const product = await prisma.saasProduct.findUnique({ where: { slug } });
+  if (!product || product.status !== "PUBLISHED") return {};
+  return buildPageMetadata({
+    title: `${product.name} — ${product.tagline}`,
+    description: product.summary,
+    path: `/saas/${product.slug}`,
+    image: product.heroImage,
+  });
+}
 
 export default async function SaasDetailPage({
   params,
@@ -37,6 +56,21 @@ export default async function SaasDetailPage({
 
   return (
     <PublicShell>
+      <JsonLd
+        data={[
+          softwareJsonLd({
+            name: product.name,
+            description: product.summary,
+            path: `/saas/${product.slug}`,
+            image: product.heroImage,
+          }),
+          breadcrumbJsonLd([
+            { name: "Home", path: "/" },
+            { name: "SaaS Products", path: "/saas" },
+            { name: product.name, path: `/saas/${product.slug}` },
+          ]),
+        ]}
+      />
       <PageBanner
         crumbs={[
           { label: "SaaS Products", href: "/saas" },

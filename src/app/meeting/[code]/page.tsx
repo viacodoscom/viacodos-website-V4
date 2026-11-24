@@ -5,6 +5,12 @@ import { ShieldAlert } from "lucide-react";
 import { authorizeMeetingRoomParticipant } from "@/lib/meeting-auth";
 import { PublicShell } from "@/components/SiteChrome";
 import { OnlineMeetingRoom } from "@/components/OnlineMeetingRoom";
+import { buildNoIndexMetadata } from "@/lib/seo";
+
+export const metadata = buildNoIndexMetadata(
+  "Online Meeting Room",
+  "Private encrypted Via Codos interview and management meeting room."
+);
 
 export const dynamic = "force-dynamic";
 

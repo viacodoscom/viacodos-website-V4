@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import React from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -7,8 +8,28 @@ import { safeJsonParse } from "@/lib/sanitize";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
 import { DynamicIcon } from "@/components/IconResolver";
+import { JsonLd } from "@/components/JsonLd";
+import { breadcrumbJsonLd, buildPageMetadata, serviceJsonLd } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  const service = await prisma.service.findUnique({ where: { slug } });
+  if (!service || service.status !== "PUBLISHED") {
+    return {};
+  }
+  return buildPageMetadata({
+    title: service.metaTitle || service.name,
+    description: service.metaDescription || service.oneliner,
+    path: `/services/${service.slug}`,
+    image: service.posterUrl,
+  });
+}
 
 export default async function ServiceDetailPage({
   params,
@@ -39,6 +60,21 @@ export default async function ServiceDetailPage({
 
   return (
     <PublicShell>
+      <JsonLd
+        data={[
+          serviceJsonLd({
+            name: service.name,
+            description: service.metaDescription || service.oneliner,
+            path: `/services/${service.slug}`,
+            category: service.groupName,
+          }),
+          breadcrumbJsonLd([
+            { name: "Home", path: "/" },
+            { name: "Services", path: "/services" },
+            { name: service.name, path: `/services/${service.slug}` },
+          ]),
+        ]}
+      />
       <PageBanner
         crumbs={[{ label: "Services", href: "/services" }, { label: service.name }]}
         eyebrow={service.tagline}

@@ -2,6 +2,14 @@ import React from "react";
 import { prisma } from "@/lib/prisma";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
+import { buildPageMetadata } from "@/lib/seo";
+
+export const metadata = buildPageMetadata({
+  title: "Client Feedback & Testimonials",
+  description:
+    "Read verified client feedback across Canada, the USA, Australia, France, and Asia on Via Codos engineering delivery and dedicated staff augmentation.",
+  path: "/why/feedback",
+});
 
 export const dynamic = "force-dynamic";
 

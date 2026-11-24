@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import React from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -6,8 +7,25 @@ import { prisma } from "@/lib/prisma";
 import { safeJsonParse } from "@/lib/sanitize";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
+import { JsonLd } from "@/components/JsonLd";
+import { breadcrumbJsonLd, buildPageMetadata } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  const industry = await prisma.industry.findUnique({ where: { slug } });
+  if (!industry || industry.status !== "PUBLISHED") return {};
+  return buildPageMetadata({
+    title: industry.metaTitle || `${industry.name} IT Solutions`,
+    description: industry.intro,
+    path: `/industries/${industry.slug}`,
+  });
+}
 
 export default async function IndustryDetailPage({
   params,
@@ -23,6 +41,13 @@ export default async function IndustryDetailPage({
 
   return (
     <PublicShell>
+      <JsonLd
+        data={breadcrumbJsonLd([
+          { name: "Home", path: "/" },
+          { name: "Industries", path: "/industries" },
+          { name: industry.name, path: `/industries/${industry.slug}` },
+        ])}
+      />
       <PageBanner
         crumbs={[
           { label: "Industries", href: "/industries" },

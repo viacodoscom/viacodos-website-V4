@@ -12,6 +12,14 @@ import {
 import { prisma } from "@/lib/prisma";
 import { sanitizeRichHtml } from "@/lib/sanitize";
 import { PublicShell } from "@/components/SiteChrome";
+import { buildPageMetadata } from "@/lib/seo";
+
+export const metadata = buildPageMetadata({
+  title: "Codos Console | Unified SaaS Product Platform",
+  description:
+    "Launch and manage SkyBeak, Thumbs Up APIs, and Call Colleague inside the unified Codos Console platform by Via Codos.",
+  path: "/codos-console",
+});
 
 export const dynamic = "force-dynamic";
 

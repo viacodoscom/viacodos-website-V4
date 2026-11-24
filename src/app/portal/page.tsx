@@ -4,6 +4,12 @@ import { getClientSession } from "@/lib/auth";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
 import { ClientPortalDashboard } from "@/components/ClientPortalDashboard";
+import { buildNoIndexMetadata } from "@/lib/seo";
+
+export const metadata = buildNoIndexMetadata(
+  "Client Portal",
+  "Private Via Codos client hiring pipeline, billing, and verification portal."
+);
 
 export const dynamic = "force-dynamic";
 

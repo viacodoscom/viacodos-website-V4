@@ -1,6 +1,14 @@
 import React from "react";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
+import { buildPageMetadata } from "@/lib/seo";
+
+export const metadata = buildPageMetadata({
+  title: "How We Work | Remote-First Engineering Delivery",
+  description:
+    "See Via Codos' structured delivery model: fast response times, remote-first sprint governance, on-site coordination when needed, and bilateral NDA security.",
+  path: "/why/how-we-work",
+});
 
 export default function HowWeWorkPage() {
   const steps = [

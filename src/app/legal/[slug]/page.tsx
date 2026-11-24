@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import React from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -6,8 +7,25 @@ import { prisma } from "@/lib/prisma";
 import { sanitizeRichHtml } from "@/lib/sanitize";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
+import { JsonLd } from "@/components/JsonLd";
+import { breadcrumbJsonLd, buildPageMetadata } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  const doc = await prisma.legalDocument.findUnique({ where: { slug } });
+  if (!doc || !doc.isPublic || doc.status !== "PUBLISHED") return {};
+  return buildPageMetadata({
+    title: doc.title,
+    description: doc.summary || `${doc.title} (Version ${doc.version}) — Via Codos (PVT) LTD`,
+    path: `/legal/${doc.slug}`,
+  });
+}
 
 export default async function LegalDocDetailPage({
   params,
@@ -26,6 +44,13 @@ export default async function LegalDocDetailPage({
 
   return (
     <PublicShell>
+      <JsonLd
+        data={breadcrumbJsonLd([
+          { name: "Home", path: "/" },
+          { name: "Legal & Governance", path: "/legal" },
+          { name: doc.title, path: `/legal/${doc.slug}` },
+        ])}
+      />
       <PageBanner
         crumbs={[
           { label: "Legal & Governance", href: "/legal" },

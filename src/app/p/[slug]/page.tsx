@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import React from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -6,8 +7,25 @@ import { prisma } from "@/lib/prisma";
 import { safeJsonParse, sanitizeRichHtml } from "@/lib/sanitize";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
+import { JsonLd } from "@/components/JsonLd";
+import { breadcrumbJsonLd, buildPageMetadata } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  const page = await prisma.cmsPage.findUnique({ where: { slug } });
+  if (!page || page.status !== "PUBLISHED") return {};
+  return buildPageMetadata({
+    title: page.metaTitle || page.title,
+    description: page.metaDescription || page.subtitle || `${page.title} — Via Codos (PVT) LTD`,
+    path: `/p/${page.slug}`,
+  });
+}
 
 export default async function DynamicCmsPage({
   params,
@@ -29,6 +47,12 @@ export default async function DynamicCmsPage({
 
   return (
     <PublicShell>
+      <JsonLd
+        data={breadcrumbJsonLd([
+          { name: "Home", path: "/" },
+          { name: page.title, path: `/p/${page.slug}` },
+        ])}
+      />
       <PageBanner
         crumbs={[
           ...(page.category ? [{ label: page.category.name }] : []),
