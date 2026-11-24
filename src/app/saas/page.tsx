@@ -111,7 +111,7 @@ export default async function SaasIndexPage() {
                       href={`/saas/${p.slug}`}
                       className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#0A192F] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#1E3A8A] transition"
                     >
-                      Explore {p.name} Landing Page
+                      Explore {p.name}
                       <ArrowRight className="h-3.5 w-3.5" />
                     </Link>
                     <Link
