@@ -43,7 +43,7 @@ export async function GET(
     (pipe.stage === "REQUESTED" || pipe.stage === "REJECTED" || !pipe.releasedDossierJson)
   ) {
     return NextResponse.json(
-      { error: "Custom CV has not been released by Admin yet." },
+      { error: "CV has not been released by Admin yet." },
       { status: 403 }
     );
   }
@@ -76,14 +76,16 @@ export async function GET(
     try {
       const fileBytes = await readFileBytes("custom-cvs", safeFilename);
       const downloadMode = req.nextUrl.searchParams.get("download") === "1";
-      const safeOutName = `${pipe.talent.profileCode}-Custom-CV.pdf`;
-      return new NextResponse(new Uint8Array(fileBytes), {
+      const safeOutName = `${pipe.talent.profileCode}-CV.pdf`;
+      const body = new Uint8Array(fileBytes);
+      return new NextResponse(body, {
         status: 200,
         headers: {
           "Content-Type": "application/pdf",
           "Content-Disposition": `${downloadMode ? "attachment" : "inline"}; filename="${safeOutName}"`,
+          "Content-Length": String(body.byteLength),
           "X-Content-Type-Options": "nosniff",
-          "Cache-Control": "no-store, private",
+          "Cache-Control": "no-store, private, max-age=0",
         },
       });
     } catch {
@@ -92,16 +94,18 @@ export async function GET(
   }
 
   const pdfBytes = await generateAnonymizedCustomCvPdf(customCv);
+  const body = new Uint8Array(pdfBytes);
   const downloadMode = req.nextUrl.searchParams.get("download") === "1";
-  const outName = `${pipe.talent.profileCode}-Released-Custom-CV.pdf`;
+  const outName = `${pipe.talent.profileCode}-Released-CV.pdf`;
 
-  return new NextResponse(Buffer.from(pdfBytes), {
+  return new NextResponse(body, {
     status: 200,
     headers: {
       "Content-Type": "application/pdf",
       "Content-Disposition": `${downloadMode ? "attachment" : "inline"}; filename="${outName}"`,
+      "Content-Length": String(body.byteLength),
       "X-Content-Type-Options": "nosniff",
-      "Cache-Control": "no-store, private",
+      "Cache-Control": "no-store, private, max-age=0",
     },
   });
 }

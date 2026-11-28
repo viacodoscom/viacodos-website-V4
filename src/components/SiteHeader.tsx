@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { Menu, X, ChevronDown, LogOut, User } from "lucide-react";
 import { ViaCodosLogo } from "./ViaCodosLogo";
 import { PortalNotificationsPanel } from "./PortalNotificationsPanel";
@@ -35,7 +35,11 @@ export function SiteHeader({
   const [logoutModalOpen, setLogoutModalOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const pathname = usePathname();
-  const router = useRouter();
+  const inLiveSession = Boolean(
+    pathname?.startsWith("/meeting/") ||
+      pathname?.startsWith("/admin/meeting/") ||
+      pathname?.startsWith("/interview/")
+  );
   const notificationScope: "admin" | "client" | "engineer" | null = loggedInUser
     ? pathname?.startsWith("/engineer")
       ? "engineer"
@@ -54,17 +58,16 @@ export function SiteHeader({
           : loggedInUser.kind === "engineer"
             ? "/api/engineer/auth/logout"
             : "/api/portal/auth/logout";
-      await fetch(endpoint, { method: "POST" });
+      await fetch(endpoint, { method: "POST", credentials: "include" });
       setLogoutModalOpen(false);
       setMobileOpen(false);
-      router.push(
+      const loginPath =
         loggedInUser.kind === "admin"
           ? "/admin/login"
           : loggedInUser.kind === "engineer"
             ? "/engineer/login"
-            : "/portal/login"
-      );
-      router.refresh();
+            : "/portal/login";
+      window.location.assign(loginPath);
     } finally {
       setLoggingOut(false);
     }
@@ -111,14 +114,25 @@ export function SiteHeader({
               {notificationScope && (
                 <PortalNotificationsPanel scope={notificationScope} variant="light" />
               )}
-              <Link
-                href={loggedInUser.href}
-                title={`Signed in as ${loggedInUser.name}`}
-                className="inline-flex items-center gap-1 px-1.5 py-1.5 rounded-lg text-[#0A192F] hover:bg-slate-100 transition"
-              >
-                <User className="h-3.5 w-3.5 text-[#0A192F] shrink-0" />
-                <span className="truncate max-w-[85px] 2xl:max-w-[125px]">{loggedInUser.name}</span>
-              </Link>
+              {inLiveSession ? (
+                <a
+                  href={loggedInUser.href}
+                  title={`Signed in as ${loggedInUser.name}`}
+                  className="inline-flex items-center gap-1 px-1.5 py-1.5 rounded-lg text-[#0A192F] hover:bg-slate-100 transition"
+                >
+                  <User className="h-3.5 w-3.5 text-[#0A192F] shrink-0" />
+                  <span className="truncate max-w-[85px] 2xl:max-w-[125px]">{loggedInUser.name}</span>
+                </a>
+              ) : (
+                <Link
+                  href={loggedInUser.href}
+                  title={`Signed in as ${loggedInUser.name}`}
+                  className="inline-flex items-center gap-1 px-1.5 py-1.5 rounded-lg text-[#0A192F] hover:bg-slate-100 transition"
+                >
+                  <User className="h-3.5 w-3.5 text-[#0A192F] shrink-0" />
+                  <span className="truncate max-w-[85px] 2xl:max-w-[125px]">{loggedInUser.name}</span>
+                </Link>
+              )}
               <span className="h-3.5 w-px bg-slate-300" aria-hidden="true" />
               <button
                 type="button"

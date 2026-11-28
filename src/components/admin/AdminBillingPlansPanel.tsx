@@ -90,7 +90,7 @@ export function AdminBillingPlansPanel({
       });
       if (res.ok) {
         notify(
-          `Saved & published ${draft.planType || "MONTHLY"} pricing for ${p.profileCode} (20% / 80% / 100%).`
+          `Saved & published ${draft.planType || "MONTHLY"} pricing for ${p.profileCode} (5% / 95% / 100%).`
         );
         onReload();
       } else {
@@ -314,10 +314,12 @@ export function AdminBillingPlansPanel({
               {paymentTransactions.slice(0, 40).map((tx: any) => {
                 const isPendingApproval = tx.status === "PENDING_APPROVAL";
                 const isPaid = tx.status === "PAID";
+                const isManualProvider =
+                  tx.provider === "BANK_TRANSFER" || tx.provider === "WESTERN_UNION";
                 const isBankAwaitingUpload =
-                  tx.provider === "BANK_TRANSFER" && tx.status === "PENDING" && !tx.bankSlipPath;
+                  isManualProvider && tx.status === "PENDING" && !tx.bankSlipPath;
                 const isBankExpired =
-                  tx.provider === "BANK_TRANSFER" && !tx.bankSlipPath && tx.status === "FAILED";
+                  isManualProvider && !tx.bankSlipPath && tx.status === "FAILED";
                 const slipUrl = tx.bankSlipPath
                   ? `/api/portal/payments/bank-slip/${encodeURIComponent(tx.orderRef)}`
                   : null;
@@ -347,7 +349,14 @@ export function AdminBillingPlansPanel({
                           <span className="font-semibold text-slate-800">{tx.itemLabel}</span>
                         </div>
                         <div className="text-[11px] text-slate-600">
-                          Method: <strong>{tx.provider === "BANK_TRANSFER" ? "Bank Transfer" : tx.provider}</strong>
+                          Method:{" "}
+                          <strong>
+                            {tx.provider === "BANK_TRANSFER"
+                              ? "Bank Transfer"
+                              : tx.provider === "WESTERN_UNION"
+                                ? "Western Union"
+                                : tx.provider}
+                          </strong>
                           {tx.externalRef ? ` · ${tx.externalRef}` : ""}
                           {tx.bankSlipName ? ` · Uploaded File: ${tx.bankSlipName}` : ""}
                           {tx.bankSlipUploadedAt
@@ -391,7 +400,7 @@ export function AdminBillingPlansPanel({
                             <ExternalLink className="h-3 w-3" /> Official Receipt PDF
                           </a>
                         )}
-                        {(isPendingApproval || (tx.status === "PENDING" && (tx.provider !== "BANK_TRANSFER" || Boolean(tx.bankSlipPath)))) && (
+                        {(isPendingApproval || (tx.status === "PENDING" && (!isManualProvider || Boolean(tx.bankSlipPath)))) && (
                           <>
                             <button
                               type="button"
@@ -480,7 +489,7 @@ export function AdminBillingPlansPanel({
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
             Appears after the Client Management Meeting. Admin chooses{" "}
-            <strong>Monthly</strong> (enter how many months — cycle automates 20% → 80% → 100% until completed),{" "}
+            <strong>Monthly</strong> (enter how many months — cycle automates 5% → 95% → 100% until completed),{" "}
             <strong>Weekly</strong> (enter how many weeks — cycle automates weekly), or{" "}
             <strong>Task-Based</strong> (stays manual after each task finishes). Due dates lock task assignment automatically and unlock automatically once payment succeeds; Admin can also manually Lock/Unlock tasks or inform the client anytime.
           </p>
@@ -579,15 +588,15 @@ export function AdminBillingPlansPanel({
                         onChange={(e) => {
                           const raw = e.target.value;
                           const num = Math.max(0, Math.round(Number(raw) || 0));
-                          const init20 = Math.round(num * 0.2);
-                          const bal80 = Math.max(0, num - init20);
+                          const init5 = Math.round(num * 0.05);
+                          const bal95 = Math.max(0, num - init5);
                           setPlanDrafts({
                             ...planDrafts,
                             [p.id]: {
                               ...draft,
                               fullMonthlyRateUsd: raw,
-                              initialDepositUsd: init20,
-                              firstMonthBalanceUsd: bal80,
+                              initialDepositUsd: init5,
+                              firstMonthBalanceUsd: bal95,
                             },
                           });
                         }}
@@ -596,7 +605,7 @@ export function AdminBillingPlansPanel({
                     </div>
                     <div>
                       <label className="block text-[10px] font-bold text-slate-600 mb-1">
-                        Initial 20% ($)
+                        Initial 5% ($)
                       </label>
                       <input
                         type="number"
@@ -613,7 +622,7 @@ export function AdminBillingPlansPanel({
                     </div>
                     <div>
                       <label className="block text-[10px] font-bold text-slate-600 mb-1">
-                        After 1st {unitLabel} 80% ($)
+                        After 1st {unitLabel} 95% ($)
                       </label>
                       <input
                         type="number"
@@ -659,8 +668,8 @@ export function AdminBillingPlansPanel({
                           }
                           className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
                         >
-                          <option value={0}>0 · Initial 20% Deposit</option>
-                          <option value={1}>1 · After 1st Task (80%)</option>
+                          <option value={0}>0 · Initial 5% Deposit</option>
+                          <option value={1}>1 · After 1st Task (95%)</option>
                           <option value={2}>2 · Task 2 Full (100%)</option>
                           <option value={3}>3 · Task 3 Full (100%)</option>
                           <option value={4}>4 · Task 4 Full (100%)</option>
@@ -695,13 +704,13 @@ export function AdminBillingPlansPanel({
                         <div className="text-[10px] text-slate-500 mt-0.5">
                           {p.status === "COMPLETED"
                             ? `Completed (${p.totalDurationCycles} ${unitLabel}s Paid ✓)`
-                            : p.currentCycleNumber <= 0
-                              ? `Now: Pipeline 20% Deposit`
-                              : p.currentCycleNumber === 1
-                                ? `Now: 1st ${unitLabel} End (80%)`
-                                : Number(draft.totalDurationCycles) > 0
-                                  ? `Now: ${unitLabel} ${p.currentCycleNumber}/${draft.totalDurationCycles} (100%)`
-                                  : `Now: ${unitLabel} ${p.currentCycleNumber} (100%)`}
+                              : p.currentCycleNumber <= 0
+                                ? `Now: Pipeline 5% Deposit`
+                                : p.currentCycleNumber === 1
+                                  ? `Now: 1st ${unitLabel} End (95%)`
+                                  : Number(draft.totalDurationCycles) > 0
+                                    ? `Now: ${unitLabel} ${p.currentCycleNumber}/${draft.totalDurationCycles} (100%)`
+                                    : `Now: ${unitLabel} ${p.currentCycleNumber} (100%)`}
                         </div>
                       </div>
                     )}
@@ -709,7 +718,7 @@ export function AdminBillingPlansPanel({
 
                   {draft.planType !== "TASK_BASED" && Number(draft.fullMonthlyRateUsd) > 0 && (() => {
                     const tot = Math.max(0, Math.round(Number(draft.totalDurationCycles) || 0));
-                    const initAmt = Math.round(Number(draft.initialDepositUsd) || Math.round(Number(draft.fullMonthlyRateUsd) * 0.2));
+                    const initAmt = Math.round(Number(draft.initialDepositUsd) || Math.round(Number(draft.fullMonthlyRateUsd) * 0.05));
                     const balAmt = Math.round(Number(draft.firstMonthBalanceUsd) || Math.max(0, Number(draft.fullMonthlyRateUsd) - initAmt));
                     const fullAmt = Math.round(Number(draft.fullMonthlyRateUsd));
                     const uLower = unitLabel.toLowerCase();
@@ -717,7 +726,7 @@ export function AdminBillingPlansPanel({
                       <div className="rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-[11px] text-[#0A192F] flex flex-wrap items-center gap-x-3 gap-y-1">
                         <strong>Auto Schedule:</strong>
                         <span>
-                          <strong>1st {unitLabel}:</strong> 20% (${initAmt.toLocaleString()}) in Pipeline → 80% (${balAmt.toLocaleString()}) at {uLower} 1 end
+                          <strong>1st {unitLabel}:</strong> 5% (${initAmt.toLocaleString()}) in Pipeline → 95% (${balAmt.toLocaleString()}) at {uLower} 1 end
                         </span>
                         {tot === 1 ? (
                           <span className="text-emerald-800 font-semibold">→ Completes after {uLower} 1 ✓</span>
@@ -1030,8 +1039,8 @@ export function CompleteThreeWayMeetingModal({
 
         {Number(fullPrice) > 0 && (() => {
           const p = Math.round(Number(fullPrice));
-          const init20 = Math.round(p * 0.2);
-          const bal80 = Math.max(0, p - init20);
+          const init5 = Math.round(p * 0.05);
+          const bal95 = Math.max(0, p - init5);
           const tot = planType === "TASK_BASED" ? 0 : Math.max(0, Math.round(Number(durationCount) || 0));
           const u = planType === "WEEKLY" ? "week" : planType === "TASK_BASED" ? "task" : "month";
           return (
@@ -1043,10 +1052,10 @@ export function CompleteThreeWayMeetingModal({
                 </strong>
               </div>
               <div>
-                • 1st {u} initial in Pipeline (<strong>20%</strong>): <strong>${init20.toLocaleString()}</strong>
+                • 1st {u} initial in Pipeline (<strong>5%</strong>): <strong>${init5.toLocaleString()}</strong>
               </div>
               <div>
-                • End of 1st {u} remaining (<strong>80%</strong>): <strong>${bal80.toLocaleString()}</strong>
+                • End of 1st {u} remaining (<strong>95%</strong>): <strong>${bal95.toLocaleString()}</strong>
               </div>
               {tot !== 1 && (
                 <div>

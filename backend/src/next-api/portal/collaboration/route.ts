@@ -74,7 +74,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error:
-            "Complete the full hiring pipeline (including Initial 20% Step 6 Payment) before assigning tasks or messaging the engineer directly. Meanwhile, you can communicate only with Via Codos Management.",
+            "Complete the full hiring pipeline (including Initial 5% Step 6 Payment) before assigning tasks or messaging the engineer directly. Meanwhile, you can communicate only with Via Codos Management.",
         },
         { status: 403 }
       );

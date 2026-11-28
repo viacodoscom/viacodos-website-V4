@@ -10,7 +10,12 @@ import { payProjectTaskUnit } from "@/lib/project-task-store";
 import { generateMonthlyPayslipPdf } from "@/lib/payslip-pdf";
 import { generateMonthlyInvoicePdf } from "@/lib/invoice-pdf";
 
-export type PaymentProvider = "PAYHERE" | "DODO" | "PAYPAL" | "BANK_TRANSFER";
+export type PaymentProvider = "PAYHERE" | "BANK_TRANSFER" | "WESTERN_UNION";
+export const MAX_MANUAL_TRANSFER_ATTEMPTS = 3;
+
+export function isManualTransferProvider(provider: string | null | undefined): boolean {
+  return provider === "BANK_TRANSFER" || provider === "WESTERN_UNION";
+}
 export type PaymentPurpose = "PROJECT_TASK_UNIT" | "STAFF_ONBOARDING" | "STAFF_MONTH_END";
 export type BillingPlanType = "MONTHLY" | "WEEKLY" | "TASK_BASED";
 
@@ -104,7 +109,7 @@ export function computeBillingBreakdown(
 } {
   const planType = normalizeBillingPlanType(planTypeRaw);
   const cleanTotal = Math.max(0, Math.round(totalPriceUsd));
-  const initialDepositUsd = Math.round(cleanTotal * 0.2);
+  const initialDepositUsd = Math.round(cleanTotal * 0.05);
   const afterFinishBalanceUsd = Math.max(0, cleanTotal - initialDepositUsd);
   return {
     planType,
@@ -252,8 +257,8 @@ export function getCycleDueDetails(plan: MonthlyBillingPlanRow): {
       amountUsd: plan.initialDepositUsd,
       cycleLabel:
         planType === "TASK_BASED"
-          ? "Initial Pipeline Deposit (20% — Task Start)"
-          : `Initial Pipeline Deposit (20% — 1st ${unitSingular}${ofSuffix})`,
+          ? "Initial Pipeline Deposit (5% — Task Start)"
+          : `Initial Pipeline Deposit (5% — 1st ${unitSingular}${ofSuffix})`,
       purpose: "STAFF_ONBOARDING",
       planType,
       priceConfigured: true,
@@ -265,8 +270,8 @@ export function getCycleDueDetails(plan: MonthlyBillingPlanRow): {
       amountUsd: bal,
       cycleLabel:
         planType === "TASK_BASED"
-          ? "Remaining 80% After Task 1 Finish"
-          : `Remaining 80% After 1st ${unitSingular}${ofSuffix} Finish`,
+          ? "Remaining 95% After Task 1 Finish"
+          : `Remaining 95% After 1st ${unitSingular}${ofSuffix} Finish`,
       purpose: "STAFF_MONTH_END",
       planType,
       priceConfigured: true,
@@ -1098,14 +1103,15 @@ export async function attachBankTransferSlip(input: {
 }): Promise<{ ok: true; transaction: PaymentTransactionRow } | { ok: false; error: string }> {
   await ensurePaymentSchema();
   const existing = await getPaymentTransactionByOrderRef(input.orderRef);
-  if (!existing || existing.clientId !== input.clientId || existing.provider !== "BANK_TRANSFER") {
-    return { ok: false, error: "Bank transfer payment session not found." };
+  if (!existing || existing.clientId !== input.clientId || !isManualTransferProvider(existing.provider)) {
+    return { ok: false, error: "Manual transfer payment session not found." };
   }
+  const methodName = existing.provider === "WESTERN_UNION" ? "Western Union" : "Bank Transfer";
   if (existing.status === "PAID") {
     return { ok: false, error: "This payment has already been settled." };
   }
   if (existing.status === "FAILED") {
-    return { ok: false, error: "This bank transfer session expired or was declined. Start a new one." };
+    return { ok: false, error: `This ${methodName} session expired or was declined. Start a new attempt.` };
   }
   if (existing.bankSlipExpiresAt && new Date(existing.bankSlipExpiresAt).getTime() < Date.now()) {
     await prisma.$executeRaw`
@@ -1116,7 +1122,7 @@ export async function attachBankTransferSlip(input: {
     `;
     return {
       ok: false,
-      error: "The 15-minute bank transfer upload window has expired. Please start a new Bank Transfer session.",
+      error: `The 20-minute ${methodName.toLowerCase()} upload window has expired. Please start a new ${methodName} attempt.`,
     };
   }
 
@@ -1173,14 +1179,66 @@ async function expireStaleBankTransferSessions(): Promise<void> {
   await prisma.$executeRaw`
     UPDATE "PaymentTransaction"
     SET "status" = ${"FAILED"},
-        "externalRef" = COALESCE("externalRef", '15-min upload window expired — no payslip uploaded'),
+        "externalRef" = COALESCE("externalRef", '20-min upload window expired — no receipt uploaded'),
         "updatedAt" = ${now}
-    WHERE "provider" = 'BANK_TRANSFER'
+    WHERE "provider" IN ('BANK_TRANSFER', 'WESTERN_UNION')
       AND "status" = 'PENDING'
       AND "bankSlipPath" IS NULL
       AND "bankSlipExpiresAt" IS NOT NULL
       AND "bankSlipExpiresAt" < ${now}
   `;
+}
+
+export async function countFailedManualTransferAttempts(input: {
+  clientId: string;
+  purpose: PaymentPurpose;
+  targetId: string;
+  provider: "BANK_TRANSFER" | "WESTERN_UNION";
+  sinceIso?: string | null;
+  retryOrderRef?: string | null;
+}): Promise<number> {
+  await ensurePaymentSchema();
+  const now = new Date().toISOString();
+
+  // If the client clicked "Try Again" right at timer expiry, finalize that expired/ending pending session cleanly
+  if (input.retryOrderRef) {
+    const graceBoundary = new Date(Date.now() + 5000).toISOString();
+    await prisma.$executeRaw`
+      UPDATE "PaymentTransaction"
+      SET "status" = ${"FAILED"},
+          "externalRef" = COALESCE("externalRef", '20-min upload window expired — no receipt uploaded'),
+          "updatedAt" = ${now}
+      WHERE "orderRef" = ${input.retryOrderRef}
+        AND "clientId" = ${input.clientId}
+        AND "provider" = ${input.provider}
+        AND "status" = 'PENDING'
+        AND "bankSlipPath" IS NULL
+        AND ("bankSlipExpiresAt" IS NULL OR "bankSlipExpiresAt" <= ${graceBoundary})
+    `;
+  }
+
+  await expireStaleBankTransferSessions();
+
+  const rows = input.sinceIso
+    ? await prisma.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "PaymentTransaction"
+        WHERE "clientId" = ${input.clientId}
+          AND "purpose" = ${input.purpose}
+          AND "targetId" = ${input.targetId}
+          AND "provider" = ${input.provider}
+          AND "status" = 'FAILED'
+          AND "createdAt" > ${input.sinceIso}
+      `
+    : await prisma.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "PaymentTransaction"
+        WHERE "clientId" = ${input.clientId}
+          AND "purpose" = ${input.purpose}
+          AND "targetId" = ${input.targetId}
+          AND "provider" = ${input.provider}
+          AND "status" = 'FAILED'
+      `;
+
+  return rows.length;
 }
 
 export async function listClientPaymentTransactions(
@@ -1263,10 +1321,10 @@ export async function markPaymentTransactionPaid(
       if (plan.currentCycleNumber === 0) {
         cycleLabel =
           planType === "TASK_BASED"
-            ? "Initial Pipeline Deposit (20% — Task Start)"
+            ? "Initial Pipeline Deposit (5% — Task Start)"
             : planType === "WEEKLY"
-              ? "Initial Pipeline Deposit (20% — Week 1 Start)"
-              : "Initial Pipeline Deposit (20% — Month 1 Start)";
+              ? "Initial Pipeline Deposit (5% — Week 1 Start)"
+              : "Initial Pipeline Deposit (5% — Month 1 Start)";
       } else {
         cycleLabel = getCycleDueDetails(plan).cycleLabel;
       }

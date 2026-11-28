@@ -5,24 +5,23 @@ import { recordAuditLog } from "@/lib/audit";
 import { getClientProjectTaskUnitById } from "@/lib/project-task-store";
 import {
   attachExternalPaymentRef,
+  countFailedManualTransferAttempts,
   createPaymentTransaction,
   ensureMonthlyBillingPlanForPipeline,
   getCycleDueDetails,
-  getPaymentTransactionByOrderRef,
+  isManualTransferProvider,
   listClientInvoices,
   listClientPaymentTransactions,
-  markPaymentTransactionPaid,
+  MAX_MANUAL_TRANSFER_ATTEMPTS,
   syncClientBillingPlans,
   type PaymentProvider,
   type PaymentPurpose,
 } from "@/lib/payment-store";
 import {
-  capturePayPalOrder,
-  createDodoCheckoutSession,
   createPayHereCheckoutPayload,
-  createPayPalOrder,
   getBankTransferDetails,
   getPaymentProvidersStatus,
+  getWesternUnionDetails,
 } from "@/lib/payments";
 import { createPortalNotifications, lookupAdminNotifyEmail } from "@/lib/notifications";
 import { dispatchEmail } from "@/lib/email";
@@ -34,10 +33,11 @@ export async function GET() {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const [providers, transactions, rawPlans] = await Promise.all([
+  const [providers, transactions, rawPlans, contactEmail] = await Promise.all([
     Promise.resolve(getPaymentProvidersStatus()),
     listClientPaymentTransactions(session.clientId),
     syncClientBillingPlans(session.clientId),
+    lookupAdminNotifyEmail(),
   ]);
   const invoices = await listClientInvoices(session.clientId);
 
@@ -61,6 +61,9 @@ export async function GET() {
   return NextResponse.json({
     providers,
     bankDetails: getBankTransferDetails(),
+    westernUnionDetails: getWesternUnionDetails(),
+    contactEmail,
+    maxManualAttempts: MAX_MANUAL_TRANSFER_ATTEMPTS,
     transactions,
     billingPlans,
     invoices,
@@ -77,65 +80,28 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const action = String(body.action || "INITIATE").toUpperCase();
 
-    if (action === "CAPTURE_PAYPAL") {
-      const orderRef = String(body.orderRef || "").trim();
-      const paypalOrderId = String(body.paypalOrderId || "").trim();
-      if (!orderRef || !paypalOrderId) {
-        return NextResponse.json(
-          { error: "orderRef and paypalOrderId are required." },
-          { status: 400 }
-        );
-      }
+    const isStartManualTimer =
+      action === "START_BANK_TRANSFER" ||
+      action === "START_WESTERN_UNION" ||
+      action === "START_MANUAL_TRANSFER";
 
-      const tx = await getPaymentTransactionByOrderRef(orderRef);
-      if (!tx || tx.clientId !== session.clientId) {
-        return NextResponse.json({ error: "Payment transaction not found." }, { status: 404 });
-      }
-      if (tx.status === "PAID") {
-        return NextResponse.json({ ok: true, transaction: tx });
-      }
-
-      const captured = await capturePayPalOrder(paypalOrderId);
-      if (captured.status !== "COMPLETED") {
-        return NextResponse.json(
-          { error: `PayPal order status is ${captured.status}, not COMPLETED.` },
-          { status: 400 }
-        );
-      }
-
-      const updated = await markPaymentTransactionPaid(
-        orderRef,
-        captured.captureId || paypalOrderId
-      );
-
-      await recordAuditLog({
-        actorEmail: session.email,
-        actorRole: "CLIENT",
-        action: "PAYMENT_CAPTURED",
-        entityType: "PaymentTransaction",
-        entityId: tx.id,
-        entityLabel: `${orderRef} (PAYPAL)`,
-        summary: `PayPal payment of $${tx.amountUsd} USD captured for ${tx.itemLabel}; monthly payslip issued.`,
-      });
-
-      return NextResponse.json({ ok: true, transaction: updated });
-    }
-
-    if (action !== "INITIATE" && action !== "START_BANK_TRANSFER") {
+    if (action !== "INITIATE" && !isStartManualTimer) {
       return NextResponse.json({ error: "Unsupported payment action." }, { status: 400 });
     }
 
     const provider = (
       action === "START_BANK_TRANSFER"
         ? "BANK_TRANSFER"
-        : String(body.provider || "").toUpperCase()
+        : action === "START_WESTERN_UNION"
+          ? "WESTERN_UNION"
+          : String(body.provider || "").toUpperCase()
     ) as PaymentProvider;
     const requestedPurpose = String(body.purpose || "").toUpperCase() as PaymentPurpose;
     const targetId = String(body.targetId || "").trim();
 
-    if (!["PAYHERE", "DODO", "PAYPAL", "BANK_TRANSFER"].includes(provider)) {
+    if (!["PAYHERE", "BANK_TRANSFER", "WESTERN_UNION"].includes(provider)) {
       return NextResponse.json(
-        { error: "Invalid payment provider. Choose PayHere, Dodo Payments, PayPal, or Bank Transfer." },
+        { error: "Invalid payment provider. Choose PayHere, Bank Transfer, or Western Union." },
         { status: 400 }
       );
     }
@@ -165,6 +131,7 @@ export async function POST(req: NextRequest) {
     let amountUsd = 0;
     let itemLabel = "";
     let purpose: PaymentPurpose = requestedPurpose;
+    let planLastPaidAt: string | null = null;
 
     if (requestedPurpose === "PROJECT_TASK_UNIT") {
       const unit = await getClientProjectTaskUnitById(targetId, session.clientId);
@@ -222,14 +189,15 @@ export async function POST(req: NextRequest) {
       }
       amountUsd = due.amountUsd;
       purpose = due.purpose;
+      planLastPaidAt = plan.lastPaidAt;
       itemLabel = `${due.cycleLabel} — ${plan.profileCode} (${plan.roleTitle})`;
     }
 
     const bankReference = String(body.bankReference || "").trim().slice(0, 120);
     const senderBank = String(body.senderBank || "").trim().slice(0, 100);
-    if (action === "INITIATE" && provider === "BANK_TRANSFER" && bankReference.length < 3) {
+    if (action === "INITIATE" && isManualTransferProvider(provider) && bankReference.length < 3) {
       return NextResponse.json(
-        { error: "Enter your Bank Transfer Reference / Receipt No. (at least 3 characters)." },
+        { error: "Enter your Transfer / MTCN Reference No. (at least 3 characters)." },
         { status: 400 }
       );
     }
@@ -239,27 +207,56 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Client account not found." }, { status: 404 });
     }
 
-    if (action === "START_BANK_TRANSFER") {
-      const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+    if (isStartManualTimer && (provider === "BANK_TRANSFER" || provider === "WESTERN_UNION")) {
+      const contactEmail = await lookupAdminNotifyEmail();
+      const retryOrderRef = typeof body.retryOrderRef === "string" ? body.retryOrderRef.trim() : null;
+      const attemptsUsed = await countFailedManualTransferAttempts({
+        clientId: client.id,
+        purpose,
+        targetId,
+        provider,
+        sinceIso: purpose === "STAFF_MONTH_END" ? planLastPaidAt : null,
+        retryOrderRef,
+      });
+
+      const methodLabel = provider === "WESTERN_UNION" ? "Western Union" : "Bank Transfer";
+      if (attemptsUsed >= MAX_MANUAL_TRANSFER_ATTEMPTS) {
+        return NextResponse.json(
+          {
+            error: `You have reached the maximum ${MAX_MANUAL_TRANSFER_ATTEMPTS} failed attempts for ${methodLabel}. Please contact Via Codos Support at ${contactEmail}.`,
+            attemptsUsed,
+            maxAttempts: MAX_MANUAL_TRANSFER_ATTEMPTS,
+            contactEmail,
+          },
+          { status: 400 }
+        );
+      }
+
+      const expiresAt = new Date(Date.now() + 20 * 60 * 1000).toISOString();
       const tx = await createPaymentTransaction({
         clientId: client.id,
         purpose,
         targetId,
         itemLabel,
-        provider: "BANK_TRANSFER",
+        provider,
         amountUsd,
         currency: "USD",
         bankSlipExpiresAt: expiresAt,
       });
 
       return NextResponse.json({
-        provider: "BANK_TRANSFER",
+        provider,
         mode: "BANK_TRANSFER_TIMER",
         orderRef: tx.orderRef,
         amountUsd,
         itemLabel,
         expiresAt,
+        attemptNumber: attemptsUsed + 1,
+        attemptsUsed,
+        maxAttempts: MAX_MANUAL_TRANSFER_ATTEMPTS,
+        contactEmail,
         bankDetails: getBankTransferDetails(),
+        westernUnionDetails: getWesternUnionDetails(),
       });
     }
 
@@ -273,30 +270,31 @@ export async function POST(req: NextRequest) {
       currency: "USD",
     });
 
-    if (provider === "BANK_TRANSFER") {
+    if (isManualTransferProvider(provider)) {
       const refNote = senderBank ? `${bankReference} (${senderBank})` : bankReference;
+      const methodLabel = provider === "WESTERN_UNION" ? "Western Union" : "Bank Transfer";
       await attachExternalPaymentRef(tx.orderRef, refNote);
 
       await recordAuditLog({
         actorEmail: session.email,
         actorRole: "CLIENT",
-        action: "BANK_TRANSFER_SUBMITTED",
+        action: provider === "WESTERN_UNION" ? "WESTERN_UNION_SUBMITTED" : "BANK_TRANSFER_SUBMITTED",
         entityType: "PaymentTransaction",
         entityId: tx.id,
-        entityLabel: `${tx.orderRef} (BANK_TRANSFER)`,
-        summary: `${client.companyName} submitted bank transfer reference "${refNote}" for $${amountUsd} USD (${itemLabel}).`,
+        entityLabel: `${tx.orderRef} (${provider})`,
+        summary: `${client.companyName} submitted ${methodLabel} reference "${refNote}" for $${amountUsd} USD (${itemLabel}).`,
       });
 
       try {
         await dispatchEmail({
           toEmail: await lookupAdminNotifyEmail(),
           ccEmail: client.email,
-          subject: `Bank Transfer Reference Submitted [${tx.orderRef}] — $${amountUsd} USD`,
-          bodyText: `Hello Via Codos Finance,\n\n${client.companyName} (${client.email}) has submitted a Bank Transfer payment awaiting verification.\n\nOrder Reference: ${tx.orderRef}\nItem: ${itemLabel}\nAmount: $${amountUsd.toLocaleString()} USD\nTransfer Reference: ${refNote}\n\nVerify and approve this transfer in Admin Panel -> Payments & Billing to mark paid and unlock client tasks.\n\nRegards,\nVia Codos Platform`,
+          subject: `${methodLabel} Reference Submitted [${tx.orderRef}] — $${amountUsd} USD`,
+          bodyText: `Hello Via Codos Finance,\n\n${client.companyName} (${client.email}) has submitted a ${methodLabel} payment awaiting verification.\n\nOrder Reference: ${tx.orderRef}\nItem: ${itemLabel}\nAmount: $${amountUsd.toLocaleString()} USD\nTransfer Reference: ${refNote}\n\nVerify and approve this transfer in Admin Panel -> Payments & Billing to mark paid and unlock client tasks.\n\nRegards,\nVia Codos Platform`,
           relatedEntity: `PaymentTransaction:${tx.id}`,
         });
       } catch (emailErr) {
-        console.error("Bank transfer notification email warning:", emailErr);
+        console.error("Manual transfer notification email warning:", emailErr);
       }
 
       await createPortalNotifications([
@@ -304,7 +302,7 @@ export async function POST(req: NextRequest) {
           recipientRole: "ADMIN",
           recipientId: "ALL_ADMINS",
           category: "PAYMENT",
-          title: `Bank Transfer Submitted: $${amountUsd.toLocaleString()} USD (${client.companyName})`,
+          title: `${methodLabel} Submitted: $${amountUsd.toLocaleString()} USD (${client.companyName})`,
           message: `${client.companyName} submitted Ref "${refNote}" (${tx.orderRef}). Review & Approve in Payments & Billing.`,
           linkUrl: "/admin",
         },
@@ -312,76 +310,38 @@ export async function POST(req: NextRequest) {
           recipientRole: "CLIENT",
           recipientId: client.id,
           category: "PAYMENT",
-          title: `Bank Transfer Pending Verification (${tx.orderRef})`,
+          title: `${methodLabel} Pending Verification (${tx.orderRef})`,
           message: `Reference "${refNote}" received for $${amountUsd.toLocaleString()} USD. Via Codos Admin will verify and confirm your settlement shortly.`,
           linkUrl: "/portal",
         },
       ]);
 
       return NextResponse.json({
-        provider: "BANK_TRANSFER",
+        provider,
         mode: "MANUAL_VERIFICATION",
         orderRef: tx.orderRef,
-        message: `Bank transfer reference "${refNote}" (${tx.orderRef}) submitted! Admin will verify receipt and confirm your settlement.`,
+        message: `${methodLabel} reference "${refNote}" (${tx.orderRef}) submitted! Admin will verify receipt and confirm your settlement.`,
       });
     }
 
-    if (provider === "PAYHERE") {
-      const payhere = createPayHereCheckoutPayload({
-        orderRef: tx.orderRef,
-        amountUsd,
-        currency: "USD",
-        itemTitle: itemLabel,
-        customerName: client.name,
-        customerEmail: client.email,
-        customerPhone: client.phone,
-        customerCompany: client.companyName,
-        customerCountry: client.companyCountry,
-      });
-
-      return NextResponse.json({
-        provider: "PAYHERE",
-        mode: "FORM_POST",
-        orderRef: tx.orderRef,
-        actionUrl: payhere.actionUrl,
-        fields: payhere.fields,
-      });
-    }
-
-    if (provider === "DODO") {
-      const dodo = await createDodoCheckoutSession({
-        orderRef: tx.orderRef,
-        amountUsd,
-        currency: "USD",
-        itemTitle: itemLabel,
-        customerName: client.name,
-        customerEmail: client.email,
-        purpose,
-        targetId,
-      });
-      await attachExternalPaymentRef(tx.orderRef, dodo.sessionId);
-
-      return NextResponse.json({
-        provider: "DODO",
-        mode: "REDIRECT",
-        orderRef: tx.orderRef,
-        checkoutUrl: dodo.checkoutUrl,
-      });
-    }
-
-    const paypal = await createPayPalOrder({
+    const payhere = createPayHereCheckoutPayload({
       orderRef: tx.orderRef,
       amountUsd,
       currency: "USD",
       itemTitle: itemLabel,
+      customerName: client.name,
+      customerEmail: client.email,
+      customerPhone: client.phone,
+      customerCompany: client.companyName,
+      customerCountry: client.companyCountry,
     });
-    await attachExternalPaymentRef(tx.orderRef, paypal.orderId);
 
     return NextResponse.json({
-      provider: "PAYPAL",
-      mode: "REDIRECT",
+      provider: "PAYHERE",
+      mode: "FORM_POST",
       orderRef: tx.orderRef,
-      checkoutUrl: paypal.approveUrl,
+      actionUrl: payhere.actionUrl,
+      fields: payhere.fields,
     });
   } catch (err) {
     console.error("Payment initiation error:", err);

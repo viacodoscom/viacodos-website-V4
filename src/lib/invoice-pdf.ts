@@ -246,7 +246,7 @@ export async function generateMonthlyInvoicePdf(
   page.drawText("PAYMENT INSTRUCTIONS", { x: 45, y, size: 10, font: fontBold, color: navy });
   y -= 16;
   const instrLines = [
-    `Settle online in your Via Codos Client Portal > Payments tab (PayHere, Dodo Payments, or PayPal),`,
+    `Settle online in your Via Codos Client Portal > Payments tab (PayHere),`,
     `or remit bank transfer within thirty (30) days of the invoice date to:`,
     `Account Name: Via Codos (Pvt) Ltd · Reference: ${input.invoiceNo} — quote on all remittances`,
     input.paidOrderRef ? `Settled Gateway Receipt Reference: ${input.paidOrderRef}` : "",

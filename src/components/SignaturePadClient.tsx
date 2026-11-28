@@ -191,6 +191,14 @@ export function SignaturePadClient({
       setError("Please draw, type, or upload your signature first.");
       return;
     }
+    if (!signerFullName.trim()) {
+      setError("Full Legal Name is required.");
+      return;
+    }
+    if (!isEngineerContract && !signerTitle.trim()) {
+      setError("Title / Role is required before signing.");
+      return;
+    }
     if (!agreed) {
       setError("Please check 'I agree to sign electronically'.");
       return;
@@ -204,8 +212,8 @@ export function SignaturePadClient({
           signatureMode: mode,
           signatureDataUrl,
           signaturePosition: sigPos,
-          signerFullName,
-          signerTitle: isEngineerContract ? "Employee" : signerTitle,
+          signerFullName: signerFullName.trim(),
+          signerTitle: isEngineerContract ? "Employee" : signerTitle.trim(),
           signedDateText,
           agreedToElectronic: agreed,
         }),
@@ -396,11 +404,11 @@ export function SignaturePadClient({
                 <ArrowRight className="h-4 w-4 text-emerald-600 shrink-0" />
                 <span className="inline-flex items-center gap-1.5 text-[#1D4ED8]">
                   <LogIn className="h-4 w-4" />
-                  Next Step: Complete Pipeline Payment in Client Portal (PayHere · Dodo · PayPal)
+                  Next Step: Complete Pipeline Payment in Client Portal (PayHere · Bank Transfer)
                 </span>
               </div>
               <p className="text-xs text-slate-600 leading-relaxed">
-                <strong>Pre-Instruction:</strong> Return to your Client Portal to complete the hiring pipeline payment step via <strong>PayHere, Dodo Payments, or PayPal</strong> and activate your placed engineer. Once placed, manage tasks directly inside the portal with remaining retainers settled at the <strong>end of each month</strong>.
+                <strong>Pre-Instruction:</strong> Return to your Client Portal to complete the hiring pipeline payment step via <strong>PayHere or Bank Transfer</strong> and activate your placed engineer. Once placed, manage tasks directly inside the portal with remaining retainers settled at the <strong>end of each month</strong>.
               </p>
             </div>
           )}
@@ -710,17 +718,18 @@ export function SignaturePadClient({
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">
-                  {isEngineerContract ? "Assigned Role (Locked)" : "Title / Role"}
+                  {isEngineerContract ? "Assigned Role (Locked)" : "Title / Role *"}
                 </label>
                 <input
                   type="text"
+                  required={!isEngineerContract}
                   value={isEngineerContract ? "Employee" : signerTitle}
                   readOnly={isEngineerContract}
                   disabled={isEngineerContract}
                   onChange={(e) => {
                     if (!isEngineerContract) setSignerTitle(e.target.value);
                   }}
-                  placeholder={isEngineerContract ? "Employee" : "e.g. Director"}
+                  placeholder={isEngineerContract ? "Employee" : "Director"}
                   className={`w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none ${
                     isEngineerContract
                       ? "bg-slate-100 text-slate-700 font-semibold cursor-not-allowed"

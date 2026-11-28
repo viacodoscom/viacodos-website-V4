@@ -3,7 +3,11 @@ import { prisma } from "../../../../next-lib/prisma";
 import { getClientSession } from "../../../../next-lib/auth";
 import { validateAndScanUploadBuffer } from "../../../../next-lib/security";
 import { storeFileBytes } from "../../../../next-lib/storage";
-import { attachBankTransferSlip, getPaymentTransactionByOrderRef } from "../../../../next-lib/payment-store";
+import {
+  attachBankTransferSlip,
+  getPaymentTransactionByOrderRef,
+  isManualTransferProvider,
+} from "../../../../next-lib/payment-store";
 import { recordAuditLog } from "../../../../next-lib/audit";
 import { dispatchEmail } from "../../../../next-lib/email";
 import { createPortalNotifications, lookupAdminNotifyEmail } from "../../../../next-lib/notifications";
@@ -33,9 +37,12 @@ export async function POST(req: NextRequest) {
 
     const file = slipFile as File;
     const existing = await getPaymentTransactionByOrderRef(orderRef);
-    if (!existing || existing.clientId !== session.clientId || existing.provider !== "BANK_TRANSFER") {
-      return NextResponse.json({ error: "Bank transfer session not found." }, { status: 404 });
+    if (!existing || existing.clientId !== session.clientId || !isManualTransferProvider(existing.provider)) {
+      return NextResponse.json({ error: "Payment receipt session not found." }, { status: 404 });
     }
+    const isWesternUnion = existing.provider === "WESTERN_UNION";
+    const methodLabel = isWesternUnion ? "Western Union" : "Bank Transfer";
+    const docLabel = isWesternUnion ? "Western Union Receipt" : "Bank Payslip";
 
     const buffer = Buffer.from(await file.arrayBuffer());
     const lowerName = file.name.toLowerCase();
@@ -82,23 +89,23 @@ export async function POST(req: NextRequest) {
     await recordAuditLog({
       actorEmail: session.email,
       actorRole: "CLIENT",
-      action: "BANK_SLIP_UPLOADED",
+      action: isWesternUnion ? "WESTERN_UNION_SLIP_UPLOADED" : "BANK_SLIP_UPLOADED",
       entityType: "PaymentTransaction",
       entityId: result.transaction.id,
-      entityLabel: `${orderRef} (BANK_TRANSFER)`,
-      summary: `${clientLabel} uploaded bank payslip (${file.name}, Ref: ${refNote}) for $${result.transaction.amountUsd} USD.`,
+      entityLabel: `${orderRef} (${existing.provider})`,
+      summary: `${clientLabel} uploaded ${docLabel.toLowerCase()} (${file.name}, Ref: ${refNote}) for $${result.transaction.amountUsd} USD.`,
     });
 
     try {
       await dispatchEmail({
         toEmail: await lookupAdminNotifyEmail(),
         ccEmail: client?.email,
-        subject: `Bank Payslip Uploaded [${orderRef}] — $${result.transaction.amountUsd} USD (${clientLabel})`,
-        bodyText: `Hello Via Codos Finance,\n\n${clientLabel} (${client?.email || session.email}) has uploaded a Bank Payslip / Digital Payslip awaiting Admin verification.\n\nOrder Reference: ${orderRef}\nItem: ${result.transaction.itemLabel}\nAmount: $${result.transaction.amountUsd.toLocaleString()} USD\nTransfer Reference: ${refNote}\nUploaded File: ${file.name}\n\nOpen Admin Panel -> Payments & Billing -> Billing section to review the uploaded payslip and click Approve & Mark Success to unlock tasks.\n\nRegards,\nVia Codos Platform`,
+        subject: `${docLabel} Uploaded [${orderRef}] — $${result.transaction.amountUsd} USD (${clientLabel})`,
+        bodyText: `Hello Via Codos Finance,\n\n${clientLabel} (${client?.email || session.email}) has uploaded a ${docLabel} (${methodLabel}) awaiting Admin verification.\n\nOrder Reference: ${orderRef}\nItem: ${result.transaction.itemLabel}\nAmount: $${result.transaction.amountUsd.toLocaleString()} USD\nTransfer / MTCN Reference: ${refNote}\nUploaded File: ${file.name}\n\nOpen Admin Panel -> Payments & Billing -> Billing section to review the uploaded receipt and click Approve & Mark Success to unlock tasks.\n\nRegards,\nVia Codos Platform`,
         relatedEntity: `PaymentTransaction:${result.transaction.id}`,
       });
     } catch (emailErr) {
-      console.error("Bank slip upload email warning:", emailErr);
+      console.error("Manual slip upload email warning:", emailErr);
     }
 
     await createPortalNotifications([
@@ -106,16 +113,16 @@ export async function POST(req: NextRequest) {
         recipientRole: "ADMIN",
         recipientId: "ALL_ADMINS",
         category: "PAYMENT",
-        title: `Bank Payslip Awaiting Approval: $${result.transaction.amountUsd.toLocaleString()} USD (${clientLabel})`,
-        message: `${clientLabel} uploaded ${file.name} (Ref: ${refNote}, ${orderRef}). Review payslip in Payments & Billing -> Billing.`,
+        title: `${docLabel} Awaiting Approval: $${result.transaction.amountUsd.toLocaleString()} USD (${clientLabel})`,
+        message: `${clientLabel} uploaded ${file.name} (${methodLabel} · Ref: ${refNote}, ${orderRef}). Review receipt in Payments & Billing -> Billing.`,
         linkUrl: "/admin",
       },
       {
         recipientRole: "CLIENT",
         recipientId: session.clientId,
         category: "PAYMENT",
-        title: `Bank Payslip Uploaded (${orderRef})`,
-        message: `Uploaded ${file.name} (${refNote}). Awaiting Via Codos Admin verification to confirm payment and unlock tasks.`,
+        title: `${docLabel} Uploaded (${orderRef})`,
+        message: `Uploaded ${file.name} (${methodLabel} · ${refNote}). Awaiting Via Codos Admin verification to confirm payment and unlock tasks.`,
         linkUrl: "/portal",
       },
     ]);
@@ -123,7 +130,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       ok: true,
       transaction: result.transaction,
-      message: `Payslip "${file.name}" (${orderRef}) uploaded! Waiting for Admin verification to confirm payment and unlock tasks.`,
+      message: `${docLabel} "${file.name}" (${orderRef}) uploaded! Waiting for Admin verification to confirm payment and unlock tasks.`,
     });
   } catch (err) {
     console.error("Bank slip upload error:", err);

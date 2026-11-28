@@ -260,16 +260,22 @@ export async function generateAnonymizedCustomCvPdf(
     y -= 6;
   }
 
+  const strengths = Array.isArray(cv.architectureStrengths)
+    ? cv.architectureStrengths.filter(Boolean)
+    : [];
+  const industries = Array.isArray(cv.industries) ? cv.industries.filter(Boolean) : [];
+  const projects = Array.isArray(cv.projects) ? cv.projects : [];
+
   // 2. Core Technical Stack & Domains
-  if ((cv.architectureStrengths && cv.architectureStrengths.length > 0) || (cv.industries && cv.industries.length > 0)) {
+  if (strengths.length > 0 || industries.length > 0) {
     await drawSectionTitle("Core Technical Stack & Industry Domains");
-    if (cv.architectureStrengths && cv.architectureStrengths.length > 0) {
-      await drawParagraph(`Technical Skills: ${cv.architectureStrengths.join(", ")}`, {
+    if (strengths.length > 0) {
+      await drawParagraph(`Technical Skills: ${strengths.join(", ")}`, {
         bold: true,
       });
     }
-    if (cv.industries && cv.industries.length > 0) {
-      await drawParagraph(`Industry Experience: ${cv.industries.join(", ")}`, {
+    if (industries.length > 0) {
+      await drawParagraph(`Industry Experience: ${industries.join(", ")}`, {
         color: slate,
       });
     }
@@ -277,9 +283,9 @@ export async function generateAnonymizedCustomCvPdf(
   }
 
   // 3. Key Commercial Projects & Experience
-  if (cv.projects && cv.projects.length > 0) {
+  if (projects.length > 0) {
     await drawSectionTitle("Relevant Delivery Experience & Projects");
-    for (const proj of cv.projects) {
+    for (const proj of projects) {
       await drawParagraph(`* ${proj.title}`, { bold: true, size: 10, color: navy });
       if (proj.stack && proj.stack.length > 0) {
         await drawParagraph(`Stack: ${proj.stack.join(", ")}`, {
@@ -306,7 +312,7 @@ export async function generateAnonymizedCustomCvPdf(
   }
 
   if (cv.customHighlights) {
-    await drawSectionTitle("Tailored Custom CV Notes & Qualifications");
+    await drawSectionTitle("Additional Qualifications & Highlights");
     await drawParagraph(cv.customHighlights);
     y -= 6;
   }

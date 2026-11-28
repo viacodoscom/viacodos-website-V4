@@ -678,23 +678,23 @@ test("Notification Visibility Isolation: strict per-role and per-tenant isolatio
   );
 });
 
-test("Billing Plans: Monthly/Weekly/Task-Based 20%-80%-100% split, admin pricing gate, and collaboration lock", () => {
+test("Billing Plans: Monthly/Weekly/Task-Based 5%-95%-100% split, admin pricing gate, and collaboration lock", () => {
   const breakdownMonthly = computeBillingBreakdown(2500, "MONTHLY");
   assert.equal(breakdownMonthly.planType, "MONTHLY");
-  assert.equal(breakdownMonthly.initialDepositUsd, 500); // 20%
-  assert.equal(breakdownMonthly.afterFinishBalanceUsd, 2000); // 80%
+  assert.equal(breakdownMonthly.initialDepositUsd, 125); // 5%
+  assert.equal(breakdownMonthly.afterFinishBalanceUsd, 2375); // 95%
   assert.equal(breakdownMonthly.subsequentFullUsd, 2500); // 100%
 
   const breakdownWeekly = computeBillingBreakdown(1000, "WEEKLY");
   assert.equal(breakdownWeekly.planType, "WEEKLY");
-  assert.equal(breakdownWeekly.initialDepositUsd, 200);
-  assert.equal(breakdownWeekly.afterFinishBalanceUsd, 800);
+  assert.equal(breakdownWeekly.initialDepositUsd, 50);
+  assert.equal(breakdownWeekly.afterFinishBalanceUsd, 950);
   assert.equal(breakdownWeekly.subsequentFullUsd, 1000);
 
   const breakdownTask = computeBillingBreakdown(1500, "TASK_BASED");
   assert.equal(breakdownTask.planType, "TASK_BASED");
-  assert.equal(breakdownTask.initialDepositUsd, 300);
-  assert.equal(breakdownTask.afterFinishBalanceUsd, 1200);
+  assert.equal(breakdownTask.initialDepositUsd, 75);
+  assert.equal(breakdownTask.afterFinishBalanceUsd, 1425);
   assert.equal(breakdownTask.subsequentFullUsd, 1500);
 
   const basePlan = {
@@ -705,8 +705,8 @@ test("Billing Plans: Monthly/Weekly/Task-Based 20%-80%-100% split, admin pricing
     profileCode: "VC-IT-681",
     roleTitle: "AI Specialist",
     fullMonthlyRateUsd: 2000,
-    initialDepositUsd: 400,
-    firstMonthBalanceUsd: 1600,
+    initialDepositUsd: 100,
+    firstMonthBalanceUsd: 1900,
     currentCycleNumber: 0,
     nextDueDate: "2026-11-29",
     recurringDayOfMonth: 29,
@@ -727,10 +727,10 @@ test("Billing Plans: Monthly/Weekly/Task-Based 20%-80%-100% split, admin pricing
   assert.equal(unconfigured.priceConfigured, false);
   assert.equal(unconfigured.amountUsd, 0);
 
-  // Cycle 0 (20% initial), Cycle 1 (80% after 1st week), Cycle 2+ (100% full weekly)
+  // Cycle 0 (5% initial), Cycle 1 (95% after 1st week), Cycle 2+ (100% full weekly)
   const configured = { ...basePlan, isPriceConfigured: 1 };
-  assert.equal(getCycleDueDetails({ ...configured, currentCycleNumber: 0 }).amountUsd, 400);
-  assert.equal(getCycleDueDetails({ ...configured, currentCycleNumber: 1 }).amountUsd, 1600);
+  assert.equal(getCycleDueDetails({ ...configured, currentCycleNumber: 0 }).amountUsd, 100);
+  assert.equal(getCycleDueDetails({ ...configured, currentCycleNumber: 1 }).amountUsd, 1900);
   assert.equal(getCycleDueDetails({ ...configured, currentCycleNumber: 2 }).amountUsd, 2000);
   assert.equal(advanceDateByOneWeek("2026-11-22"), "2026-11-29");
 
@@ -745,7 +745,7 @@ test("Billing Plans: Monthly/Weekly/Task-Based 20%-80%-100% split, admin pricing
     totalDurationCycles: 2,
     nextDueDate: "2026-12-30",
     recurringDayOfMonth: 30,
-    firstMonthBalanceUsd: 1600,
+    firstMonthBalanceUsd: 1900,
   });
   assert.equal(m0.nextCycleNumber, 1);
   assert.equal(m0.nextStatus, "ACTIVE");
@@ -756,7 +756,7 @@ test("Billing Plans: Monthly/Weekly/Task-Based 20%-80%-100% split, admin pricing
     totalDurationCycles: 2,
     nextDueDate: "2026-12-30",
     recurringDayOfMonth: 30,
-    firstMonthBalanceUsd: 1600,
+    firstMonthBalanceUsd: 1900,
   });
   assert.equal(m1.nextCycleNumber, 2);
   assert.equal(m1.nextDueDate, "2027-01-30");
@@ -768,7 +768,7 @@ test("Billing Plans: Monthly/Weekly/Task-Based 20%-80%-100% split, admin pricing
     totalDurationCycles: 2,
     nextDueDate: "2027-01-30",
     recurringDayOfMonth: 30,
-    firstMonthBalanceUsd: 1600,
+    firstMonthBalanceUsd: 1900,
   });
   assert.equal(m2.nextStatus, "COMPLETED");
   assert.equal(m2.nextCycleNumber, 3);
@@ -779,7 +779,7 @@ test("Billing Plans: Monthly/Weekly/Task-Based 20%-80%-100% split, admin pricing
     totalDurationCycles: 1,
     nextDueDate: "2026-11-29",
     recurringDayOfMonth: 29,
-    firstMonthBalanceUsd: 800,
+    firstMonthBalanceUsd: 1900,
   });
   assert.equal(w1.nextStatus, "COMPLETED");
   assert.equal(w1.nextCycleNumber, 2);

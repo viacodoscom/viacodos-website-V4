@@ -57,6 +57,7 @@ export function AdminTalentPipelinePanel({
   const [pipelineTypeFilter, setPipelineTypeFilter] = useState<"ALL" | "NORMAL" | "CUSTOM">("ALL");
   const [pipelineStageFilter, setPipelineStageFilter] = useState<string>("ALL");
   const [inquiryStatusFilter, setInquiryStatusFilter] = useState<string>("ALL");
+  const [pipelineSort, setPipelineSort] = useState<"NEWEST" | "OLDEST">("NEWEST");
   const [pipelineSearch, setPipelineSearch] = useState<string>("");
   const [showAddCustomReqModal, setShowAddCustomReqModal] = useState(false);
 
@@ -820,6 +821,26 @@ export function AdminTalentPipelinePanel({
 
         const totalFiltered = filteredRequests.length + filteredPendingInquiries.length;
 
+        const parseTimeMs = (val: unknown) => {
+          const ts = val ? new Date(String(val)).getTime() : 0;
+          return Number.isFinite(ts) ? ts : 0;
+        };
+
+        const unifiedItems = [
+          ...filteredPendingInquiries.map((inq) => ({
+            kind: "INQUIRY" as const,
+            item: inq,
+            createdMs: parseTimeMs(inq.createdAt),
+          })),
+          ...filteredRequests.map((r) => ({
+            kind: "REQUEST" as const,
+            item: r,
+            createdMs: parseTimeMs(r.createdAt),
+          })),
+        ].sort((a, b) =>
+          pipelineSort === "OLDEST" ? a.createdMs - b.createdMs : b.createdMs - a.createdMs
+        );
+
         const TYPE_TABS: Array<{ id: "ALL" | "NORMAL" | "CUSTOM"; label: string; count: number }> = [
           { id: "ALL", label: "ALL", count: allTotalCount },
           { id: "NORMAL", label: "NORMAL REQUEST", count: normalCount },
@@ -896,6 +917,15 @@ export function AdminTalentPipelinePanel({
               <option value="PAYMENT">PAYMENT</option>
               <option value="HIRED">HIRED</option>
             </select>
+            <select
+              value={pipelineSort}
+              onChange={(e) => setPipelineSort(e.target.value === "OLDEST" ? "OLDEST" : "NEWEST")}
+              aria-label="Sort requests"
+              className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-700"
+            >
+              <option value="NEWEST">Newest to Oldest</option>
+              <option value="OLDEST">Oldest to Newest</option>
+            </select>
             <input
               type="text"
               value={pipelineSearch}
@@ -915,6 +945,7 @@ export function AdminTalentPipelinePanel({
                 setPipelineTypeFilter("ALL");
                 setPipelineStageFilter("ALL");
                 setInquiryStatusFilter("ALL");
+                setPipelineSort("NEWEST");
                 setPipelineSearch("");
               }}
               className="rounded-full border border-slate-300 px-3 py-1 font-semibold text-[#0A192F] hover:bg-slate-50"
@@ -924,15 +955,20 @@ export function AdminTalentPipelinePanel({
           </div>
         ) : (
         <div className="divide-y divide-slate-100">
-          {filteredPendingInquiries.map((inq) => (
-            <CustomInquiryCard
-              key={`inq-${inq.id}`}
-              inq={inq}
-              onUpdateStatus={updateInquiry}
-              onOpenSendCustomCv={openCustomCvFromInquiry}
-            />
-          ))}
-          {filteredRequests.map((r) => (
+          {unifiedItems.map((entry) => {
+            if (entry.kind === "INQUIRY") {
+              const inq = entry.item;
+              return (
+                <CustomInquiryCard
+                  key={`inq-${inq.id}`}
+                  inq={inq}
+                  onUpdateStatus={updateInquiry}
+                  onOpenSendCustomCv={openCustomCvFromInquiry}
+                />
+              );
+            }
+            const r = entry.item;
+            return (
             <div key={r.id} className="py-4 flex flex-wrap items-center justify-between gap-4 text-xs">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1012,6 +1048,7 @@ export function AdminTalentPipelinePanel({
                   <span>
                     Role: {r.talent.roleTitle} · Interviews: {r.interviews?.length || 0} · Meetings:{" "}
                     {r.meetings?.length || 0}
+                    {r.createdAt ? ` · ${new Date(r.createdAt).toLocaleString()}` : ""}
                   </span>
                   {r.meetings?.[0]?.meetingLink && (() => {
                     const rawLink = String(r.meetings[0].meetingLink || "").trim();
@@ -1233,7 +1270,8 @@ export function AdminTalentPipelinePanel({
                 </a>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
         )}
       </div>
@@ -1368,7 +1406,7 @@ export function AdminTalentPipelinePanel({
         )}
       </div>
 
-      {/* 3 & 4. Admin Pricing Plans (Monthly / Weekly / Task-Based: 20% -> 80% -> 100%) & Project Task Units */}
+      {/* 3 & 4. Admin Pricing Plans (Monthly / Weekly / Task-Based: 5% -> 95% -> 100%) & Project Task Units */}
       <AdminBillingPlansPanel
         billingPlans={billingPlans}
         projectUnits={projectUnits}

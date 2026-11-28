@@ -99,7 +99,7 @@ export const PIPELINE_AGREEMENT_SPECS: PipelineAgreementSpec[] = [
 <p>Each SOW shall specify, at minimum: the Assigned Personnel (by Profile ID, role/level, or named individual), the engineering discipline, the monthly fee, start date, working hours and time-zone overlap, reporting line, and any discipline-specific terms. In the event of any conflict between this Agreement and a SOW, this Agreement shall prevail unless the SOW expressly states that it varies a named clause of this Agreement.</p>
 
 <h3>3. Fees, Invoicing and Payment</h3>
-<p>Client shall pay the monthly fee(s) set out in the applicable SOW(s), invoiced monthly in advance/arrears through the Via Codos Client Portal Payments workflow (PayHere, Dodo Payments, or PayPal) or bank transfer to the account nominated by Via Codos. Invoices are payable within thirty (30) days of the invoice date or on the configured recurring payment date.</p>
+<p>Client shall pay the monthly fee(s) set out in the applicable SOW(s), invoiced monthly in advance/arrears through the Via Codos Client Portal Payments workflow (PayHere) or bank transfer to the account nominated by Via Codos. Invoices are payable within thirty (30) days of the invoice date or on the configured recurring payment date.</p>
 <p>Late payments accrue interest at 1.5% per month (or the maximum permitted by applicable law, if lower). Via Codos may suspend the Services if any invoice remains unpaid more than fifteen (15) days after the due date, following written notice. Annual rate reviews, if any, will be communicated to Client in writing at least sixty (60) days before the applicable SOW renewal date.</p>
 
 <h3>4. Term and Termination</h3>
@@ -187,8 +187,8 @@ export const PIPELINE_AGREEMENT_SPECS: PipelineAgreementSpec[] = [
 <h3>3. Commercial Terms</h3>
 <table>
   <tbody>
-    <tr><td><strong>Engagement Fee</strong></td><td>USD \${{monthlyRateUsd}} / cycle (20% Initial Pipeline Deposit at onboarding; 80% remaining after 1st month/week/task finishes; 100% per subsequent cycle via Client Portal Payments tab)</td></tr>
-    <tr><td><strong>Payment Gateways</strong></td><td>PayHere · Dodo Payments · PayPal (with official PDF Monthly Payslips)</td></tr>
+    <tr><td><strong>Engagement Fee</strong></td><td>USD \${{monthlyRateUsd}} / cycle (5% Initial Pipeline Deposit at onboarding; 95% remaining after 1st month/week/task finishes; 100% per subsequent cycle via Client Portal Payments tab)</td></tr>
+    <tr><td><strong>Payment Gateways</strong></td><td>PayHere · Bank Transfer (with official PDF Monthly Payslips)</td></tr>
     <tr><td><strong>Payment Terms</strong></td><td>Settled via Client Portal per recurring due date configured in Admin Billing Plan</td></tr>
     <tr><td><strong>Currency</strong></td><td>USD</td></tr>
   </tbody>

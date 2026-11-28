@@ -99,7 +99,7 @@ interface ProjectTaskUnitItem {
   paidAt: string | null;
 }
 
-type PaymentGatewayId = "PAYHERE" | "DODO" | "PAYPAL" | "BANK_TRANSFER";
+type PaymentGatewayId = "PAYHERE" | "BANK_TRANSFER" | "WESTERN_UNION";
 
 interface BankTransferInfo {
   beneficiaryName: string;
@@ -107,6 +107,14 @@ interface BankTransferInfo {
   accountNumber: string;
   swiftCode: string;
   branchName: string;
+  instructions: string;
+}
+
+interface WesternUnionInfo {
+  receiverName: string;
+  country: string;
+  city: string;
+  contactEmail: string;
   instructions: string;
 }
 
@@ -338,20 +346,26 @@ export function ClientPortalDashboard() {
   });
   const [creatingUnit, setCreatingUnit] = useState(false);
 
-  // Payment Gateway state (PayHere, Dodo Payments, PayPal, Bank Transfer)
+  // Payment Gateway state (PayHere, Bank Transfer, Western Union)
   const [providerStatuses, setProviderStatuses] = useState<
     Record<PaymentGatewayId, PaymentProviderStatus> | null
   >(null);
   const [bankDetails, setBankDetails] = useState<BankTransferInfo | null>(null);
+  const [westernUnionDetails, setWesternUnionDetails] = useState<WesternUnionInfo | null>(null);
+  const [supportEmail, setSupportEmail] = useState<string>("info@viacodos.com");
+  const [maxManualAttempts, setMaxManualAttempts] = useState<number>(3);
   const [bankTransferSession, setBankTransferSession] = useState<{
     orderRef: string;
+    provider: "BANK_TRANSFER" | "WESTERN_UNION";
     amountUsd: number;
     itemLabel: string;
     expiresAt: string;
+    attemptNumber: number;
   } | null>(null);
   const [bankCountdownSec, setBankCountdownSec] = useState(0);
   const [bankSlipFile, setBankSlipFile] = useState<File | null>(null);
   const [senderBank, setSenderBank] = useState("");
+  const [transferRefInput, setTransferRefInput] = useState("");
   const [bankSuccessMsg, setBankSuccessMsg] = useState<string | null>(null);
   const [paymentTransactions, setPaymentTransactions] = useState<PaymentTxItem[]>([]);
   const [invoices, setInvoices] = useState<BillingInvoiceItem[]>([]);
@@ -364,6 +378,12 @@ export function ClientPortalDashboard() {
   const [selectedGateway, setSelectedGateway] = useState<PaymentGatewayId>("PAYHERE");
   const [processingGateway, setProcessingGateway] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
+  const [cvBusyPipeId, setCvBusyPipeId] = useState<string | null>(null);
+  const [cvPreviewModal, setCvPreviewModal] = useState<{
+    profileCode: string;
+    blobUrl: string;
+    filename: string;
+  } | null>(null);
 
   const loadPaymentInfo = async () => {
     try {
@@ -372,6 +392,13 @@ export function ClientPortalDashboard() {
         const data = await res.json();
         setProviderStatuses(data.providers || null);
         setBankDetails(data.bankDetails || null);
+        setWesternUnionDetails(data.westernUnionDetails || null);
+        if (typeof data.contactEmail === "string" && data.contactEmail.trim()) {
+          setSupportEmail(data.contactEmail.trim());
+        }
+        if (typeof data.maxManualAttempts === "number" && data.maxManualAttempts > 0) {
+          setMaxManualAttempts(data.maxManualAttempts);
+        }
         setPaymentTransactions(data.transactions || []);
         setBillingPlans(data.billingPlans || []);
         setInvoices(data.invoices || []);
@@ -492,7 +519,43 @@ export function ClientPortalDashboard() {
     return () => window.clearInterval(timer);
   }, [bankTransferSession]);
 
-  const handleStartBankTransfer = async () => {
+  const getManualFailedAttempts = (
+    purpose: string,
+    targetId: string,
+    provider: "BANK_TRANSFER" | "WESTERN_UNION"
+  ): number => {
+    const planLastPaid =
+      purpose === "STAFF_MONTH_END"
+        ? billingPlans.find((b) => b.pipelineRequestId === targetId)?.lastPaidAt || null
+        : null;
+    const now = Date.now();
+    return paymentTransactions.filter((tx) => {
+      if (tx.purpose !== purpose || tx.targetId !== targetId || tx.provider !== provider) {
+        return false;
+      }
+      if (planLastPaid && (tx as unknown as { createdAt?: string }).createdAt) {
+        if (String((tx as unknown as { createdAt?: string }).createdAt) <= planLastPaid) {
+          return false;
+        }
+      }
+      if (tx.status === "FAILED") return true;
+      // Treat an un-uploaded expired pending session as failed even before next poll
+      if (
+        tx.status === "PENDING" &&
+        !tx.bankSlipPath &&
+        tx.bankSlipExpiresAt &&
+        new Date(tx.bankSlipExpiresAt).getTime() <= now
+      ) {
+        return true;
+      }
+      return false;
+    }).length;
+  };
+
+  const handleStartManualTransfer = async (
+    provider: "BANK_TRANSFER" | "WESTERN_UNION",
+    retryOrderRef?: string | null
+  ) => {
     if (!paymentModal) return;
     setProcessingGateway(true);
     setPaymentError(null);
@@ -502,28 +565,37 @@ export function ClientPortalDashboard() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action: "START_BANK_TRANSFER",
+          action: "START_MANUAL_TRANSFER",
+          provider,
           purpose: paymentModal.purpose,
           targetId: paymentModal.targetId,
+          ...(retryOrderRef ? { retryOrderRef } : {}),
         }),
       });
       const data = await res.json();
+      if (data.contactEmail) setSupportEmail(String(data.contactEmail));
       if (!res.ok) {
-        setPaymentError(data.error || "Unable to start bank transfer session.");
+        if (retryOrderRef) setBankTransferSession(null);
+        setPaymentError(data.error || "Unable to start transfer session.");
+        await loadPaymentInfo();
         return;
       }
       if (data.bankDetails) setBankDetails(data.bankDetails);
+      if (data.westernUnionDetails) setWesternUnionDetails(data.westernUnionDetails);
       setBankTransferSession({
         orderRef: String(data.orderRef),
+        provider,
         amountUsd: Number(data.amountUsd || paymentModal.amountUsd),
         itemLabel: String(data.itemLabel || paymentModal.title),
         expiresAt: String(data.expiresAt),
+        attemptNumber: Number(data.attemptNumber || 1),
       });
       setBankSlipFile(null);
       setSenderBank("");
+      setTransferRefInput("");
       await loadPaymentInfo();
     } catch {
-      setPaymentError("Network error starting 15-minute bank transfer window.");
+      setPaymentError("Network error starting 20-minute transfer upload window.");
     } finally {
       setProcessingGateway(false);
     }
@@ -531,12 +603,18 @@ export function ClientPortalDashboard() {
 
   const handleBankSlipUpload = async () => {
     if (!bankTransferSession) return;
+    const isWu = bankTransferSession.provider === "WESTERN_UNION";
+    const methodLabel = isWu ? "Western Union" : "Bank Transfer";
     if (bankCountdownSec <= 0) {
-      setPaymentError("The 15-minute upload window has expired. Please start a new Bank Transfer session.");
+      setPaymentError(`The 20-minute upload window has expired. Please try again with a new ${methodLabel} attempt.`);
+      return;
+    }
+    if (isWu && transferRefInput.trim().length < 3) {
+      setPaymentError("Enter your Western Union MTCN / Receipt Reference (at least 3 characters).");
       return;
     }
     if (!bankSlipFile) {
-      setPaymentError("Select your Bank Payslip / Digital Payslip file (PDF, PNG, JPG, or WEBP).");
+      setPaymentError(`Select your ${isWu ? "Western Union Receipt" : "Bank Payslip / Digital Payslip"} file (PDF, PNG, JPG, or WEBP).`);
       return;
     }
     setProcessingGateway(true);
@@ -544,6 +622,7 @@ export function ClientPortalDashboard() {
     try {
       const fd = new FormData();
       fd.set("orderRef", bankTransferSession.orderRef);
+      if (transferRefInput.trim()) fd.set("bankReference", transferRefInput.trim());
       if (senderBank.trim()) fd.set("senderBank", senderBank.trim());
       fd.set("slipFile", bankSlipFile);
 
@@ -553,19 +632,21 @@ export function ClientPortalDashboard() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setPaymentError(data.error || "Failed to upload bank payslip.");
+        setPaymentError(data.error || `Failed to upload ${methodLabel} receipt.`);
+        await loadPaymentInfo();
         return;
       }
       setBankSuccessMsg(
         data.message ||
-          `Bank payslip uploaded (${bankTransferSession.orderRef}). Please wait for Admin approval & task unlock.`
+          `${methodLabel} receipt uploaded (${bankTransferSession.orderRef}). Please wait for Admin approval & task unlock.`
       );
       setBankTransferSession(null);
       setBankSlipFile(null);
       setSenderBank("");
+      setTransferRefInput("");
       await loadPaymentInfo();
     } catch {
-      setPaymentError("Network error while uploading bank payslip.");
+      setPaymentError(`Network error while uploading ${methodLabel} receipt.`);
     } finally {
       setProcessingGateway(false);
     }
@@ -573,8 +654,8 @@ export function ClientPortalDashboard() {
 
   const handleGatewayCheckout = async () => {
     if (!paymentModal) return;
-    if (selectedGateway === "BANK_TRANSFER") {
-      await handleStartBankTransfer();
+    if (selectedGateway === "BANK_TRANSFER" || selectedGateway === "WESTERN_UNION") {
+      await handleStartManualTransfer(selectedGateway);
       return;
     }
     setProcessingGateway(true);
@@ -627,30 +708,8 @@ export function ClientPortalDashboard() {
     const params = new URLSearchParams(window.location.search);
     const paymentState = params.get("payment");
     const vcOrder = params.get("vcOrder");
-    const paypalToken = params.get("token");
     const provider = params.get("provider");
-
-    if (paymentState === "paypal-return" && vcOrder && paypalToken) {
-      void fetch("/api/portal/payments", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "CAPTURE_PAYPAL",
-          orderRef: vcOrder,
-          paypalOrderId: paypalToken,
-        }),
-      })
-        .then(async (res) => {
-          const d = await res.json();
-          if (res.ok) {
-            setActionMsg(`PayPal Payment Confirmed (${vcOrder}).`);
-          } else {
-            setActionMsg(d.error || "PayPal capture did not complete.");
-          }
-          await loadData();
-        })
-        .catch(() => {});
-    } else if (paymentState === "success" && vcOrder) {
+    if (paymentState === "success" && vcOrder) {
       setActionMsg(
         `Checkout returned from ${provider || "payment gateway"} (${vcOrder}). Status syncs once webhook confirms.`
       );
@@ -691,6 +750,75 @@ export function ClientPortalDashboard() {
       cancelled = true;
     };
   }, [decryptClientPipeMessages, messagesByPipe]);
+
+  const closeCvPreviewModal = () => {
+    setCvPreviewModal((prev) => {
+      if (prev?.blobUrl) URL.revokeObjectURL(prev.blobUrl);
+      return null;
+    });
+  };
+
+  const triggerBlobDownload = (blobUrl: string, filename: string) => {
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
+
+  const fetchPdfBlobUrl = async (url: string, errorLabel: string): Promise<string | null> => {
+    try {
+      const res = await fetch(url, { credentials: "include", cache: "no-store" });
+      if (!res.ok) {
+        const errData = await safeReadJson(res);
+        setActionMsg(
+          errData.error || `Unable to load ${errorLabel} (${res.status}). Please sign in again and retry.`
+        );
+        return null;
+      }
+      const rawBuf = await res.arrayBuffer();
+      return URL.createObjectURL(new Blob([rawBuf], { type: "application/pdf" }));
+    } catch {
+      setActionMsg(`Network error loading ${errorLabel}. Please refresh the page and try again.`);
+      return null;
+    }
+  };
+
+  const handleOpenReleasedCv = async (
+    pipeId: string,
+    profileCode: string,
+    downloadMode: boolean
+  ) => {
+    setCvBusyPipeId(pipeId);
+    try {
+      const url = `/api/portal/requests/${encodeURIComponent(pipeId)}/cv${downloadMode ? "?download=1" : ""}`;
+      const blobUrl = await fetchPdfBlobUrl(url, "CV PDF");
+      if (!blobUrl) return;
+      const filename = `${profileCode}-Released-CV.pdf`;
+
+      if (downloadMode) {
+        triggerBlobDownload(blobUrl, filename);
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
+      } else {
+        setCvPreviewModal((prev) => {
+          if (prev?.blobUrl) URL.revokeObjectURL(prev.blobUrl);
+          return { profileCode, blobUrl, filename };
+        });
+      }
+    } finally {
+      setCvBusyPipeId(null);
+    }
+  };
+
+  const handleDownloadSignedAgreementPdf = async (token: string, documentTitle: string) => {
+    const url = `/api/sign/${encodeURIComponent(token)}/pdf?portal=client&download=1`;
+    const blobUrl = await fetchPdfBlobUrl(url, "Signed Agreement PDF");
+    if (!blobUrl) return;
+    const safeName = `${documentTitle.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "")}-SIGNED.pdf`;
+    triggerBlobDownload(blobUrl, safeName);
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
+  };
 
   const handleSendClientMessage = async (pipeId: string) => {
     const text = (msgDraftMap[pipeId] || "").trim();
@@ -1387,7 +1515,7 @@ export function ClientPortalDashboard() {
                     const plan = billingPlans.find((b) => b.pipelineRequestId === pipe.id);
                     const priceReady = Boolean(plan?.priceConfigured && (plan?.amountDueNowUsd ?? 0) > 0);
                     const dueAmt = priceReady ? (plan?.amountDueNowUsd ?? 0) : 0;
-                    const dueLabel = plan?.cycleLabel || "Initial 20% Deposit";
+                    const dueLabel = plan?.cycleLabel || "Initial 5% Deposit";
                     const pType = plan?.planType || "MONTHLY";
                     const pTypeLabel = pType === "WEEKLY" ? "Weekly Plan" : pType === "TASK_BASED" ? "Task-Based Plan" : "Monthly Plan";
                     const unitWord = pType === "WEEKLY" ? "week" : pType === "TASK_BASED" ? "task" : "month";
@@ -1461,7 +1589,7 @@ export function ClientPortalDashboard() {
                             <Clock className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
                             <div>
                               <strong>Awaiting Admin Price &amp; Plan Setup:</strong>{" "}
-                              Agreements are complete. Via Codos Admin is finalizing your agreed pricing plan (Monthly, Weekly, or Task-Based). Once published, your <strong>20% initial payment</strong> will appear here. Meanwhile, you can communicate with Via Codos Management anytime.
+                              Agreements are complete. Via Codos Admin is finalizing your agreed pricing plan (Monthly, Weekly, or Task-Based). Once published, your <strong>5% initial payment</strong> will appear here. Meanwhile, you can communicate with Via Codos Management anytime.
                             </div>
                           </div>
                           <button
@@ -1486,10 +1614,10 @@ export function ClientPortalDashboard() {
                               </span>
                               <strong>Step 6 Payment Ready:</strong> Settle{" "}
                               <strong>{dueLabel} (${dueAmt.toLocaleString()} USD)</strong> via{" "}
-                              <strong>PayHere, Dodo Payments, or PayPal</strong> to unlock direct engineer chat &amp; task assignment.
+                              <strong>PayHere, Bank Transfer, or Western Union</strong> to unlock direct engineer chat &amp; task assignment.
                             </div>
                             <div className="text-[11px] text-slate-600">
-                              Agreed Price: <strong>${plan!.fullMonthlyRateUsd.toLocaleString()}</strong> · Initial (20%): <strong>${plan!.initialDepositUsd.toLocaleString()}</strong> · After 1st {unitWord} finishes (80%): <strong>${plan!.firstMonthBalanceUsd.toLocaleString()}</strong> · Next {unitWord}s onward: <strong>100% (${plan!.fullMonthlyRateUsd.toLocaleString()})</strong>
+                              Agreed Price: <strong>${plan!.fullMonthlyRateUsd.toLocaleString()}</strong> · Initial (5%): <strong>${plan!.initialDepositUsd.toLocaleString()}</strong> · After 1st {unitWord} finishes (95%): <strong>${plan!.firstMonthBalanceUsd.toLocaleString()}</strong> · Next {unitWord}s onward: <strong>100% (${plan!.fullMonthlyRateUsd.toLocaleString()})</strong>
                             </div>
                           </div>
                         </div>
@@ -1521,22 +1649,24 @@ export function ClientPortalDashboard() {
                           <ShieldCheck className="h-4 w-4" /> Approved Anonymized Full Dossier &amp; CV
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <a
-                            href={`/api/portal/requests/${pipe.id}/cv`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-3.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#0A192F] transition"
+                          <button
+                            type="button"
+                            disabled={cvBusyPipeId === pipe.id}
+                            onClick={() => void handleOpenReleasedCv(pipe.id, pipe.talent.profileCode, false)}
+                            className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-3.5 py-1.5 text-[11px] font-bold text-white hover:bg-[#0A192F] disabled:opacity-50 transition cursor-pointer"
                           >
                             <ExternalLink className="h-3 w-3" />
-                            View CV (PDF)
-                          </a>
-                          <a
-                            href={`/api/portal/requests/${pipe.id}/cv?download=1`}
-                            className="inline-flex items-center gap-1.5 rounded-full border border-[#0A192F] bg-white px-3.5 py-1.5 text-[11px] font-bold text-[#0A192F] hover:bg-[#0A192F] hover:text-white transition"
+                            {cvBusyPipeId === pipe.id ? "Loading..." : "View CV (PDF)"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={cvBusyPipeId === pipe.id}
+                            onClick={() => void handleOpenReleasedCv(pipe.id, pipe.talent.profileCode, true)}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-[#0A192F] bg-white px-3.5 py-1.5 text-[11px] font-bold text-[#0A192F] hover:bg-[#0A192F] hover:text-white disabled:opacity-50 transition cursor-pointer"
                           >
                             <Download className="h-3 w-3" />
                             Download CV
-                          </a>
+                          </button>
                         </div>
                       </div>
 
@@ -1653,7 +1783,7 @@ export function ClientPortalDashboard() {
                     const plan = billingPlans.find((b) => b.pipelineRequestId === pipe.id);
                     const priceReady = Boolean(plan?.priceConfigured && (plan?.amountDueNowUsd ?? 0) > 0);
                     const dueAmt = priceReady ? (plan?.amountDueNowUsd ?? 0) : 0;
-                    const dueLabel = plan?.cycleLabel || "Initial 20% Deposit";
+                    const dueLabel = plan?.cycleLabel || "Initial 5% Deposit";
                     const step6ReadyToPay = step6Unlocked && priceReady;
 
                     return (
@@ -2018,30 +2148,36 @@ export function ClientPortalDashboard() {
                                         key={sr.id}
                                         className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] hover:border-[#1D4ED8]"
                                       >
-                                        <Link
+                                        <a
                                           href={`/sign/${sr.token}`}
                                           className="truncate font-medium text-slate-800 flex-1 hover:text-[#1D4ED8]"
                                         >
                                           {sIdx + 1}. {sr.documentTitle}
-                                        </Link>
+                                        </a>
                                         <div className="flex items-center gap-1.5 shrink-0">
                                           {sr.status === "SIGNED" && sr.signedPdfPath && (
-                                            <a
-                                              href={`/api/sign/${sr.token}/pdf?portal=client&download=1`}
-                                              className="inline-flex items-center gap-0.5 rounded-full bg-emerald-700 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-emerald-800"
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                void handleDownloadSignedAgreementPdf(
+                                                  sr.token,
+                                                  sr.documentTitle
+                                                )
+                                              }
+                                              className="inline-flex items-center gap-0.5 rounded-full bg-emerald-700 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-emerald-800 cursor-pointer"
                                               title="Download Signed Agreement PDF"
                                             >
                                               <Download className="h-2.5 w-2.5" /> PDF
-                                            </a>
+                                            </button>
                                           )}
-                                          <Link
+                                          <a
                                             href={`/sign/${sr.token}`}
                                             className={`font-bold ${
                                               sr.status === "SIGNED" ? "text-emerald-700" : "text-[#1D4ED8]"
                                             }`}
                                           >
                                             {sr.status === "SIGNED" ? "Signed ✓" : "Sign →"}
-                                          </Link>
+                                          </a>
                                         </div>
                                       </div>
                                     );
@@ -2051,22 +2187,22 @@ export function ClientPortalDashboard() {
                             })()}
                           </div>
                           {allSigsSigned && pipe.signatureRequests.length >= 3 && latestSig ? (
-                            <Link
+                            <a
                               href={`/sign/${latestSig.token}`}
-                              className="w-full text-center rounded-full bg-[#0A192F] py-2 text-xs font-bold text-white hover:bg-[#1E3A8A]"
+                              className="w-full block text-center rounded-full bg-[#0A192F] py-2 px-3 text-xs font-bold text-white hover:bg-[#1E3A8A] transition"
                             >
                               View Executed Contracts ({signedSigs}/{totalSigs})
-                            </Link>
+                            </a>
                           ) : step5Unlocked &&
                             pipe.signatureRequests.find((s) => s.status !== "SIGNED")?.token ? (
-                            <Link
+                            <a
                               href={`/sign/${
                                 pipe.signatureRequests.find((s) => s.status !== "SIGNED")!.token
                               }`}
                               className="w-full block text-center rounded-full bg-[#0A192F] py-2 px-3 text-xs font-bold text-white hover:bg-[#1E3A8A] transition"
                             >
                               Open Next Agreement to Sign ({signedSigs}/3) →
-                            </Link>
+                            </a>
                           ) : (
                             <button
                               type="button"
@@ -2112,12 +2248,12 @@ export function ClientPortalDashboard() {
                             {!priceReady ? (
                               <p className="text-xs text-slate-500">
                                 After completing your Management Meeting, Admin sets your{" "}
-                                <strong>Monthly / Weekly / Task-Based</strong> price. Initial 20% payment appears here once Admin publishes the price.
+                                <strong>Monthly / Weekly / Task-Based</strong> price. Initial 5% payment appears here once Admin publishes the price.
                               </p>
                             ) : (
                               <p className="text-xs text-slate-500">
                                 <strong>{dueLabel}:</strong> Pay{" "}
-                                <strong>${dueAmt.toLocaleString()} USD</strong> (20% initial of ${plan!.fullMonthlyRateUsd.toLocaleString()}). Remaining 80% is paid after 1st finish, then 100% onward.
+                                <strong>${dueAmt.toLocaleString()} USD</strong> (5% initial of ${plan!.fullMonthlyRateUsd.toLocaleString()}). Remaining 95% is paid after 1st finish, then 100% onward.
                               </p>
                             )}
                           </div>
@@ -2137,7 +2273,7 @@ export function ClientPortalDashboard() {
                             className="w-full rounded-full bg-[#1D4ED8] py-2 text-xs font-bold text-white hover:bg-[#0A192F] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed transition"
                           >
                             {step6ReadyToPay
-                              ? `Pay 20% Deposit ($${dueAmt.toLocaleString()}) →`
+                              ? `Pay 5% Deposit ($${dueAmt.toLocaleString()}) →`
                               : !allSigsSigned
                                 ? "Sign Contract First"
                                 : !engineerContractSigned
@@ -2288,7 +2424,7 @@ export function ClientPortalDashboard() {
                               ) : (
                                 <>
                                   <strong>Complete Payment to Assign Tasks &amp; Message Engineer Directly:</strong>{" "}
-                                  Until your Initial 20% Step 6 Payment is completed (<strong>HIRED</strong>), you can only communicate with <strong>Via Codos Management</strong>. Direct engineer chat and task assignment unlock right after payment.
+                                  Until your Initial 5% Step 6 Payment is completed (<strong>HIRED</strong>), you can only communicate with <strong>Via Codos Management</strong>. Direct engineer chat and task assignment unlock right after payment.
                                 </>
                               )}
                             </div>
@@ -2764,7 +2900,7 @@ export function ClientPortalDashboard() {
           <div className="rounded-2xl border border-emerald-200 bg-gradient-to-r from-[#0A192F] to-[#1E3A8A] text-white p-6 flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1 max-w-2xl">
               <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-300">
-                <CreditCard className="h-3.5 w-3.5" /> Client Portal Payments · PayHere · Dodo Payments · PayPal
+                <CreditCard className="h-3.5 w-3.5" /> Client Portal Payments · PayHere · Bank Transfer · Western Union
               </div>
               <h3 className="font-heading text-xl font-bold">
                 Monthly Retainers, Recurring Due Dates &amp; Official Monthly Payslips
@@ -2782,7 +2918,7 @@ export function ClientPortalDashboard() {
                 Monthly, Weekly &amp; Task-Based Payment Schedules ({billingPlans.length})
               </h4>
               <span className="text-[11px] text-slate-500">
-                Admin-configured pricing: 20% Initial → 80% After 1st Finish → 100% Onward
+                Admin-configured pricing: 5% Initial → 95% After 1st Finish → 100% Onward
               </span>
             </div>
 
@@ -2847,7 +2983,7 @@ export function ClientPortalDashboard() {
                           </h5>
                           {!priceReady ? (
                             <p className="text-xs text-amber-800 font-medium pt-1">
-                              Admin has not finalized and published the agreed price yet. Once published after your Management Meeting, full breakdown &amp; 20% initial payment appear here.
+                              Admin has not finalized and published the agreed price yet. Once published after your Management Meeting, full breakdown &amp; 5% initial payment appear here.
                             </p>
                           ) : (
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 text-[11px] text-slate-600">
@@ -2855,10 +2991,10 @@ export function ClientPortalDashboard() {
                                 Agreed {pTypeLabel} Price: <strong className="text-[#0A0F1A]">${plan.fullMonthlyRateUsd.toLocaleString()}/{unitWord}</strong>
                               </div>
                               <div>
-                                Initial Deposit (20%): <strong className="text-[#0A0F1A]">${plan.initialDepositUsd.toLocaleString()}</strong>
+                                Initial Deposit (5%): <strong className="text-[#0A0F1A]">${plan.initialDepositUsd.toLocaleString()}</strong>
                               </div>
                               <div>
-                                After 1st {unitWord} (80%): <strong className="text-[#0A0F1A]">${plan.firstMonthBalanceUsd.toLocaleString()}</strong>
+                                After 1st {unitWord} (95%): <strong className="text-[#0A0F1A]">${plan.firstMonthBalanceUsd.toLocaleString()}</strong>
                               </div>
                               <div>
                                 Due Date (Next {unitWord}s 100%): <strong className="text-[#1D4ED8]">{plan.nextDueDate}</strong>
@@ -3084,12 +3220,17 @@ export function ClientPortalDashboard() {
                       </span>
                       <span className="font-semibold text-slate-800">{tx.itemLabel}</span>
                       <div className="text-[11px] text-slate-500 mt-0.5">
-                        Method: {tx.provider === "BANK_TRANSFER" ? "Bank Transfer" : tx.provider}
+                        Method:{" "}
+                        {tx.provider === "BANK_TRANSFER"
+                          ? "Bank Transfer"
+                          : tx.provider === "WESTERN_UNION"
+                            ? "Western Union"
+                            : tx.provider}
                         {tx.externalRef ? ` · Ref: ${tx.externalRef}` : ""} ·{" "}
                         {tx.status === "PAID" && tx.paidAt
                           ? `Approved & Paid: ${new Date(tx.paidAt).toLocaleString()}`
                           : tx.status === "PENDING_APPROVAL"
-                            ? "Payslip Uploaded — Awaiting Admin Approval"
+                            ? `${tx.provider === "WESTERN_UNION" ? "Receipt" : "Payslip"} Uploaded — Awaiting Admin Approval`
                             : tx.status === "FAILED"
                               ? "Expired / Declined"
                               : "Awaiting Confirmation"}
@@ -3112,16 +3253,22 @@ export function ClientPortalDashboard() {
                       >
                         {tx.status === "PENDING_APPROVAL" ? "AWAITING ADMIN APPROVAL" : tx.status}
                       </span>
-                      {tx.provider === "BANK_TRANSFER" &&
+                      {(tx.provider === "BANK_TRANSFER" || tx.provider === "WESTERN_UNION") &&
                         tx.status === "PENDING" &&
                         tx.bankSlipExpiresAt &&
                         new Date(tx.bankSlipExpiresAt).getTime() > Date.now() && (
                           <button
                             type="button"
                             onClick={() => {
+                              const manualProv = tx.provider as "BANK_TRANSFER" | "WESTERN_UNION";
+                              const prevFailed = getManualFailedAttempts(
+                                tx.purpose,
+                                tx.targetId,
+                                manualProv
+                              );
                               setPaymentError(null);
                               setBankSuccessMsg(null);
-                              setSelectedGateway("BANK_TRANSFER");
+                              setSelectedGateway(manualProv);
                               setPaymentModal({
                                 purpose: tx.purpose as "PROJECT_TASK_UNIT" | "STAFF_ONBOARDING" | "STAFF_MONTH_END",
                                 targetId: tx.targetId,
@@ -3130,15 +3277,19 @@ export function ClientPortalDashboard() {
                               });
                               setBankTransferSession({
                                 orderRef: tx.orderRef,
+                                provider: manualProv,
                                 amountUsd: tx.amountUsd,
                                 itemLabel: tx.itemLabel,
                                 expiresAt: tx.bankSlipExpiresAt!,
+                                attemptNumber: Math.min(maxManualAttempts, prevFailed + 1),
                               });
                             }}
                             className="inline-flex items-center gap-1 rounded-full bg-[#1D4ED8] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#0A192F]"
                           >
                             <Clock className="h-3 w-3" />
-                            Upload Payslip (Active Timer) →
+                            {tx.provider === "WESTERN_UNION"
+                              ? "Upload Receipt (Active Timer) →"
+                              : "Upload Payslip (Active Timer) →"}
                           </button>
                         )}
                       {tx.bankSlipPath && (
@@ -3685,7 +3836,7 @@ export function ClientPortalDashboard() {
             <h4 className="font-heading text-sm font-bold text-[#0A0F1A]">
               Recent Gateway Settlements ({paymentTransactions.length})
             </h4>
-            <span className="text-[11px] text-slate-500">PayHere · Dodo Payments · PayPal</span>
+            <span className="text-[11px] text-slate-500">PayHere · Bank Transfer · Western Union</span>
           </div>
           <div className="divide-y divide-slate-100 text-xs">
             {paymentTransactions.slice(0, 6).map((tx) => (
@@ -3717,15 +3868,81 @@ export function ClientPortalDashboard() {
         </div>
       )}
 
-      {/* Modal: 4-Method Payment Checkout (PayHere · Dodo Payments · PayPal · Bank Transfer 15-Min Upload) */}
-      {paymentModal && (
+      {/* Modal: CV PDF Preview */}
+      {cvPreviewModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="flex flex-col w-full max-w-4xl h-[88vh] rounded-2xl bg-white shadow-2xl overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5 bg-[#F8FAFC]">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]">
+                  Anonymized Candidate CV
+                </div>
+                <h3 className="font-heading text-sm font-bold text-[#0A0F1A]">
+                  {cvPreviewModal.profileCode} — {cvPreviewModal.filename}
+                </h3>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={cvPreviewModal.blobUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#1D4ED8] px-3.5 py-1.5 text-xs font-bold text-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white transition"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Open in New Tab
+                </a>
+                <button
+                  type="button"
+                  onClick={() => triggerBlobDownload(cvPreviewModal.blobUrl, cvPreviewModal.filename)}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#0A192F] transition cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Download CV
+                </button>
+                <button
+                  type="button"
+                  onClick={closeCvPreviewModal}
+                  className="rounded-full border border-slate-300 px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+            <iframe
+              src={cvPreviewModal.blobUrl}
+              title={`CV Preview ${cvPreviewModal.profileCode}`}
+              className="flex-1 w-full bg-slate-100"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Modal: 3-Method Payment Checkout (PayHere · Bank Transfer · Western Union) */}
+      {paymentModal && (() => {
+        const selectedManualProvider =
+          selectedGateway === "BANK_TRANSFER" || selectedGateway === "WESTERN_UNION"
+            ? selectedGateway
+            : null;
+        const selectedManualFailed = selectedManualProvider
+          ? getManualFailedAttempts(
+              paymentModal.purpose,
+              paymentModal.targetId,
+              selectedManualProvider
+            )
+          : 0;
+        const selectedManualExhausted =
+          selectedManualProvider !== null && selectedManualFailed >= maxManualAttempts;
+        const isWuSession = bankTransferSession?.provider === "WESTERN_UNION";
+        const sessionMethodLabel = isWuSession ? "Western Union" : "Bank Transfer";
+
+        return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto">
-          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl space-y-5 my-auto">
+          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl space-y-5 my-auto max-h-[92vh] overflow-y-auto">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]">
                   {bankTransferSession
-                    ? "Bank Transfer — 15-Minute Payslip Upload"
+                    ? `${sessionMethodLabel} — 20-Minute ${isWuSession ? "Receipt" : "Payslip"} Upload (Attempt ${bankTransferSession.attemptNumber} of ${maxManualAttempts})`
                     : "Choose Payment Gateway"}
                 </div>
                 <h3 className="font-heading text-lg font-bold text-[#0A0F1A] mt-0.5">
@@ -3741,6 +3958,7 @@ export function ClientPortalDashboard() {
                   setPaymentModal(null);
                   setBankTransferSession(null);
                   setBankSlipFile(null);
+                  setTransferRefInput("");
                   setBankSuccessMsg(null);
                   setPaymentError(null);
                 }}
@@ -3762,30 +3980,28 @@ export function ClientPortalDashboard() {
                       darkBg: false,
                     },
                     {
-                      id: "DODO" as const,
-                      name: "Dodo Payments",
-                      desc: "Global Merchant-of-Record Card & Invoice Checkout",
-                      logo: "/assets/payments/dodo-logo.jpg",
-                      darkBg: true,
-                    },
-                    {
-                      id: "PAYPAL" as const,
-                      name: "PayPal",
-                      desc: "PayPal Business / Express Checkout in USD",
-                      logo: "/assets/payments/paypal-logo.jpg",
+                      id: "BANK_TRANSFER" as const,
+                      name: "Bank Transfer",
+                      desc: "Direct Wire / SWIFT Deposit · 20-Min Payslip Upload (Up to 3 Attempts)",
+                      logo: "/assets/payments/bank-transfer-logo.png",
                       darkBg: false,
                     },
                     {
-                      id: "BANK_TRANSFER" as const,
-                      name: "Bank Transfer",
-                      desc: "Direct Wire / SWIFT Deposit · 15-Min Payslip Upload & Admin Approval",
-                      logo: "/assets/payments/bank-transfer-logo.png",
+                      id: "WESTERN_UNION" as const,
+                      name: "Western Union",
+                      desc: "Global Money Transfer (MTCN) · 20-Min Receipt Upload (Up to 3 Attempts)",
+                      logo: "/assets/payments/western-union-logo.png",
                       darkBg: false,
                     },
                   ]
                 ).map((gw) => {
                   const st = providerStatuses?.[gw.id];
                   const isSelected = selectedGateway === gw.id;
+                  const isManual = gw.id === "BANK_TRANSFER" || gw.id === "WESTERN_UNION";
+                  const failedCount = isManual
+                    ? getManualFailedAttempts(paymentModal.purpose, paymentModal.targetId, gw.id)
+                    : 0;
+                  const attemptsExhausted = isManual && failedCount >= maxManualAttempts;
                   return (
                     <button
                       key={gw.id}
@@ -3797,20 +4013,22 @@ export function ClientPortalDashboard() {
                       }}
                       className={`w-full text-left rounded-xl border-2 p-3.5 transition flex items-center justify-between gap-3 ${
                         isSelected
-                          ? "border-[#1D4ED8] bg-sky-50/70"
+                          ? attemptsExhausted
+                            ? "border-red-400 bg-red-50/60"
+                            : "border-[#1D4ED8] bg-sky-50/70"
                           : "border-slate-200 hover:border-slate-300"
                       }`}
                     >
                       <div className="flex items-center gap-3.5 min-w-0">
                         <div
-                          className={`shrink-0 h-14 w-36 rounded-lg border flex items-center justify-center px-2.5 py-2 overflow-hidden ${
+                          className={`shrink-0 h-14 w-36 rounded-lg border flex items-center justify-center px-1.5 py-1.5 overflow-hidden ${
                             gw.darkBg
                               ? "bg-[#0D0D0D] border-slate-800"
                               : "bg-white border-slate-200"
                           }`}
                         >
                           <img
-                            src={`${gw.logo}?v=2`}
+                            src={`${gw.logo}?v=3`}
                             alt={`${gw.name} logo`}
                             className="h-full w-full object-contain"
                           />
@@ -3822,20 +4040,45 @@ export function ClientPortalDashboard() {
                       </div>
                       <span
                         className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                          gw.id === "BANK_TRANSFER" || st?.configured
-                            ? "bg-emerald-100 text-emerald-800"
-                            : "bg-amber-100 text-amber-800"
+                          attemptsExhausted
+                            ? "bg-red-100 text-red-700"
+                            : isManual || st?.configured
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-amber-100 text-amber-800"
                         }`}
                       >
-                        {gw.id === "BANK_TRANSFER"
-                          ? "Direct Transfer"
-                          : st?.configured
-                            ? `Ready (${st.mode})`
-                            : "Keys needed in .env"}
+                        {attemptsExhausted
+                          ? `${failedCount}/${maxManualAttempts} Failed`
+                          : isManual
+                            ? failedCount > 0
+                              ? `Attempt ${failedCount + 1}/${maxManualAttempts}`
+                              : gw.id === "WESTERN_UNION"
+                                ? "Money Transfer"
+                                : "Direct Transfer"
+                            : st?.configured
+                              ? `Ready (${st.mode})`
+                              : "Keys needed in .env"}
                       </span>
                     </button>
                   );
                 })}
+
+                {selectedManualExhausted && (
+                  <div className="rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-red-900 space-y-1.5">
+                    <div className="font-bold">
+                      All {maxManualAttempts} {selectedGateway === "WESTERN_UNION" ? "Western Union" : "Bank Transfer"} attempts have failed or expired.
+                    </div>
+                    <div className="text-[11px] text-red-800">
+                      Please contact <strong>Via Codos</strong> support for manual payment assistance:
+                    </div>
+                    <a
+                      href={`mailto:${supportEmail}?subject=${encodeURIComponent(`Payment Assistance (${paymentModal.title})`)}`}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-white border border-red-300 px-3 py-1 text-[11px] font-bold text-[#0A192F] hover:bg-red-100"
+                    >
+                      Contact Via Codos: {supportEmail}
+                    </a>
+                  </div>
+                )}
               </div>
             )}
 
@@ -3843,12 +4086,26 @@ export function ClientPortalDashboard() {
               const mins = String(Math.floor(bankCountdownSec / 60)).padStart(2, "0");
               const secs = String(bankCountdownSec % 60).padStart(2, "0");
               const expired = bankCountdownSec <= 0;
+              const isWu = bankTransferSession.provider === "WESTERN_UNION";
+              const failedUsed = Math.max(
+                bankTransferSession.attemptNumber,
+                getManualFailedAttempts(
+                  paymentModal.purpose,
+                  paymentModal.targetId,
+                  bankTransferSession.provider
+                )
+              );
+              const attemptsRemaining = Math.max(0, maxManualAttempts - failedUsed);
+
               return (
                 <div className="rounded-xl border-2 border-[#1D4ED8]/30 bg-slate-50 p-4 space-y-3.5 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="font-bold text-[#0A192F] flex items-center gap-1.5">
                       <Landmark className="h-4 w-4 text-[#1D4ED8]" />
                       Order Ref: <span className="font-mono text-[#1D4ED8]">{bankTransferSession.orderRef}</span>
+                      <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                        Attempt {bankTransferSession.attemptNumber}/{maxManualAttempts}
+                      </span>
                     </div>
                     <span
                       className={`inline-flex items-center gap-1 rounded-full px-3 py-1 font-mono text-xs font-extrabold ${
@@ -3864,42 +4121,115 @@ export function ClientPortalDashboard() {
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-slate-700 bg-white rounded-lg border border-slate-200 p-3">
-                    <div>
-                      <strong>Beneficiary:</strong> {bankDetails?.beneficiaryName || "Via Codos (Pvt) Ltd"}
+                  {isWu ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-slate-700 bg-white rounded-lg border border-slate-200 p-3">
+                      <div>
+                        <strong>Receiver Name:</strong> {westernUnionDetails?.receiverName || "Via Codos (Pvt) Ltd"}
+                      </div>
+                      <div>
+                        <strong>Country:</strong> {westernUnionDetails?.country || "Sri Lanka"}
+                      </div>
+                      <div>
+                        <strong>City:</strong> {westernUnionDetails?.city || "Galle / Colombo"}
+                      </div>
+                      <div>
+                        <strong>Support Email:</strong> {westernUnionDetails?.contactEmail || supportEmail}
+                      </div>
                     </div>
-                    <div>
-                      <strong>Bank:</strong> {bankDetails?.bankName || "Commercial Bank / Global Wire"}
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-slate-700 bg-white rounded-lg border border-slate-200 p-3">
+                      <div>
+                        <strong>Beneficiary:</strong> {bankDetails?.beneficiaryName || "Via Codos (Pvt) Ltd"}
+                      </div>
+                      <div>
+                        <strong>Bank:</strong> {bankDetails?.bankName || "Commercial Bank / Global Wire"}
+                      </div>
+                      <div>
+                        <strong>Account / IBAN:</strong> {bankDetails?.accountNumber || supportEmail}
+                      </div>
+                      <div>
+                        <strong>SWIFT / Branch:</strong> {bankDetails?.swiftCode || "Check Invoice"} ({bankDetails?.branchName || "Galle"})
+                      </div>
                     </div>
-                    <div>
-                      <strong>Account / IBAN:</strong> {bankDetails?.accountNumber || "info@viacodos.com"}
-                    </div>
-                    <div>
-                      <strong>SWIFT / Branch:</strong> {bankDetails?.swiftCode || "Check Invoice"} ({bankDetails?.branchName || "Galle"})
-                    </div>
-                  </div>
+                  )}
 
                   <p className="text-[11px] text-slate-600">
-                    Complete your bank transfer for <strong>${bankTransferSession.amountUsd.toLocaleString()} USD</strong> and upload your <strong>Bank Payslip / Digital Payslip</strong> before the 15-minute timer expires. After uploading, Admin will review your payslip and approve to unlock task assignment.
+                    {isWu ? (
+                      <>
+                        {westernUnionDetails?.instructions ||
+                          "Send funds in USD via Western Union, then enter your MTCN reference and upload your receipt photo or PDF before the 20-minute timer expires."}{" "}
+                        Amount: <strong>${bankTransferSession.amountUsd.toLocaleString()} USD</strong>. Admin will verify your MTCN &amp; receipt to unlock access.
+                      </>
+                    ) : (
+                      <>
+                        Complete your bank transfer for <strong>${bankTransferSession.amountUsd.toLocaleString()} USD</strong> and upload your <strong>Bank Payslip / Digital Payslip</strong> before the 20-minute timer expires. After uploading, Admin will review your payslip and approve to unlock task assignment.
+                      </>
+                    )}
                   </p>
 
                   {expired ? (
-                    <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-red-800 space-y-2">
-                      <div className="font-bold">The 15-minute transfer upload window expired.</div>
-                      <button
-                        type="button"
-                        disabled={processingGateway}
-                        onClick={() => void handleStartBankTransfer()}
-                        className="rounded-full bg-[#1D4ED8] px-4 py-1.5 text-[11px] font-bold text-white hover:bg-[#0A192F]"
-                      >
-                        Start New 15-Minute Bank Transfer Session →
-                      </button>
-                    </div>
+                    attemptsRemaining > 0 ? (
+                      <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-950 space-y-2">
+                        <div className="font-bold">
+                          The 20-minute transfer upload window expired (Attempt {failedUsed} of {maxManualAttempts} failed).
+                        </div>
+                        <div className="text-[11px]">
+                          You have <strong>{attemptsRemaining}</strong> attempt{attemptsRemaining === 1 ? "" : "s"} remaining.
+                        </div>
+                        <button
+                          type="button"
+                          disabled={processingGateway}
+                          onClick={() =>
+                            void handleStartManualTransfer(
+                              bankTransferSession.provider,
+                              bankTransferSession.orderRef
+                            )
+                          }
+                          className="rounded-full bg-[#1D4ED8] px-4 py-1.5 text-[11px] font-bold text-white hover:bg-[#0A192F] disabled:opacity-50"
+                        >
+                          {processingGateway
+                            ? "Starting..."
+                            : `Try Again — Start Attempt ${failedUsed + 1} of ${maxManualAttempts} →`}
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-red-900 space-y-2">
+                        <div className="font-bold">
+                          Time expired — all {maxManualAttempts} attempts have failed.
+                        </div>
+                        <div className="text-[11px] text-red-800">
+                          You cannot start another automatic retry for this method. Please contact{" "}
+                          <strong>Via Codos</strong> directly for assistance:
+                        </div>
+                        <a
+                          href={`mailto:${supportEmail}?subject=${encodeURIComponent(`Payment Support — ${bankTransferSession.orderRef}`)}`}
+                          className="inline-flex items-center gap-1.5 rounded-full bg-white border border-red-300 px-3.5 py-1.5 text-[11px] font-bold text-[#0A192F] hover:bg-red-100"
+                        >
+                          Contact Via Codos: {supportEmail}
+                        </a>
+                      </div>
+                    )
                   ) : (
                     <>
+                      {isWu && (
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-700 mb-1">
+                            Western Union MTCN / Receipt Reference *
+                          </label>
+                          <input
+                            type="text"
+                            value={transferRefInput}
+                            onChange={(e) => setTransferRefInput(e.target.value)}
+                            placeholder="e.g. MTCN 123-456-7890"
+                            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                          />
+                        </div>
+                      )}
                       <div>
                         <label className="block text-[10px] font-bold text-slate-700 mb-1">
-                          Upload Bank Payslip / Digital Payslip (PDF, PNG, JPG, WEBP) *
+                          {isWu
+                            ? "Upload Western Union Receipt (PDF, PNG, JPG, WEBP) *"
+                            : "Upload Bank Payslip / Digital Payslip (PDF, PNG, JPG, WEBP) *"}
                         </label>
                         <input
                           type="file"
@@ -3913,15 +4243,29 @@ export function ClientPortalDashboard() {
                           </div>
                         )}
                       </div>
+                      {!isWu && (
+                        <div>
+                          <label className="block text-[10px] font-bold text-slate-700 mb-1">
+                            Bank Transfer Reference (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={transferRefInput}
+                            onChange={(e) => setTransferRefInput(e.target.value)}
+                            placeholder="e.g. TXN-987654"
+                            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                          />
+                        </div>
+                      )}
                       <div>
                         <label className="block text-[10px] font-bold text-slate-700 mb-1">
-                          Sender Bank Name (Optional)
+                          {isWu ? "Sender Full Name / Country (Optional)" : "Sender Bank Name (Optional)"}
                         </label>
                         <input
                           type="text"
                           value={senderBank}
                           onChange={(e) => setSenderBank(e.target.value)}
-                          placeholder="e.g. HSBC / BOC / Wise"
+                          placeholder={isWu ? "e.g. John Doe — United Kingdom" : "e.g. HSBC / BOC / Wise"}
                           className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
                         />
                       </div>
@@ -3933,7 +4277,7 @@ export function ClientPortalDashboard() {
 
             {bankSuccessMsg && (
               <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900 space-y-1">
-                <div className="font-bold">✓ Payslip Submitted — Waiting for Admin Approval</div>
+                <div className="font-bold">✓ Receipt Submitted — Waiting for Admin Approval</div>
                 <div>{bankSuccessMsg}</div>
               </div>
             )}
@@ -3963,6 +4307,7 @@ export function ClientPortalDashboard() {
                   setPaymentModal(null);
                   setBankTransferSession(null);
                   setBankSlipFile(null);
+                  setTransferRefInput("");
                   setBankSuccessMsg(null);
                   setPaymentError(null);
                 }}
@@ -3979,34 +4324,37 @@ export function ClientPortalDashboard() {
                     className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" />
-                    {processingGateway ? "Uploading Payslip..." : "Upload Payslip & Submit for Approval →"}
+                    {processingGateway
+                      ? "Uploading Receipt..."
+                      : isWuSession
+                        ? "Upload Receipt & Submit for Approval →"
+                        : "Upload Payslip & Submit for Approval →"}
                   </button>
                 ) : (
                   <button
                     type="button"
-                    disabled={processingGateway}
+                    disabled={processingGateway || selectedManualExhausted}
                     onClick={() => void handleGatewayCheckout()}
                     className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#0A192F] disabled:opacity-50"
                   >
                     <CreditCard className="h-3.5 w-3.5" />
                     {processingGateway
                       ? "Processing..."
-                      : selectedGateway === "BANK_TRANSFER"
-                        ? "Proceed with Bank Transfer →"
-                        : `Continue with ${
-                            selectedGateway === "PAYHERE"
-                              ? "PayHere"
-                              : selectedGateway === "DODO"
-                                ? "Dodo Payments"
-                                : "PayPal"
-                          } →`}
+                      : selectedManualExhausted
+                        ? "3/3 Attempts Used — Contact Via Codos"
+                        : selectedGateway === "BANK_TRANSFER"
+                          ? "Proceed with Bank Transfer →"
+                          : selectedGateway === "WESTERN_UNION"
+                            ? "Proceed with Western Union →"
+                            : "Continue with PayHere →"}
                   </button>
                 )
               )}
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

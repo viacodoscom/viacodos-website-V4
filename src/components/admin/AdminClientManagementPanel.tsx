@@ -445,8 +445,8 @@ export function AdminClientManagementPanel({
                                     </span>
                                   </div>
                                   <div className="text-[11px] text-slate-600">
-                                    Cycle #{bp.currentCycleNumber}: {bp.cycleLabel} · Initial 20%:{" "}
-                                    <strong>${bp.initialDepositUsd}</strong> · 80% Balance:{" "}
+                                    Cycle #{bp.currentCycleNumber}: {bp.cycleLabel} · Initial 5%:{" "}
+                                    <strong>${bp.initialDepositUsd}</strong> · 95% Balance:{" "}
                                     <strong>${bp.firstMonthBalanceUsd}</strong> · Due:{" "}
                                     <strong>${bp.amountDueNowUsd}</strong> on {bp.nextDueDate}
                                   </div>

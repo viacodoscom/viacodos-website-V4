@@ -102,7 +102,7 @@ export async function GET() {
         interviews: { orderBy: { createdAt: "desc" } },
         meetings: { orderBy: { createdAt: "desc" } },
       },
-      orderBy: { updatedAt: "desc" },
+      orderBy: { createdAt: "desc" },
     }),
     prisma.staffingInquiry.findMany({ orderBy: { createdAt: "desc" } }),
     listAllBillingPlansForAdmin(),
@@ -411,8 +411,8 @@ async function releaseCustomCvForPipelineRequest(params: {
   if (isInitialApprove) {
     await dispatchEmail({
       toEmail: pipe.client.email,
-      subject: `Profile & Custom CV Released: ${pipe.talent.profileCode} — Via Codos Client Portal`,
-      bodyText: `Dear ${pipe.client.name},\n\nYour request for Profile ${pipe.talent.profileCode} (${dossier.headline || pipe.talent.roleTitle}) has been approved! Log in to /portal to inspect and download the custom anonymized CV dossier and schedule your AI interview.`,
+      subject: `Profile & CV Released: ${pipe.talent.profileCode} — Via Codos Client Portal`,
+      bodyText: `Dear ${pipe.client.name},\n\nYour request for Profile ${pipe.talent.profileCode} (${dossier.headline || pipe.talent.roleTitle}) has been approved! Log in to /portal to inspect and download the anonymized CV dossier and schedule your AI interview.`,
       relatedEntity: `ProfileRequest:${pipe.id}`,
     });
   }
@@ -437,8 +437,8 @@ async function releaseCustomCvForPipelineRequest(params: {
       recipientId: pipe.clientId,
       category: "PIPELINE",
       title: isInitialApprove
-        ? `Custom CV Released: ${pipe.talent.profileCode}`
-        : `Custom CV Updated: ${pipe.talent.profileCode}`,
+        ? `CV Released: ${pipe.talent.profileCode}`
+        : `CV Updated: ${pipe.talent.profileCode}`,
       message: `${pipe.talent.profileCode} (${dossier.headline || pipe.talent.roleTitle}) is ready in your Client Portal. Review the dossier and schedule Step 3 Interview.`,
       linkUrl: "/portal",
     },
@@ -740,8 +740,8 @@ export async function POST(req: NextRequest) {
       if (newlyCreatedAccount) {
         await dispatchEmail({
           toEmail: clientUser.email,
-          subject: `Client Portal Ready [${inquiry.referenceCode}] — Inspect Your Custom CV`,
-          bodyText: `Dear ${clientUser.name},\n\nYour Via Codos Client Portal account (${clientUser.companyName}) has been provisioned for request ${inquiry.referenceCode}.\n\nOpen /portal/login and click "Forgot Password" with this email to set your password via OTP, then review the customized CV dossier for ${talent.profileCode} and schedule your Step 3 Interview.\n\nVia Codos Delivery Team`,
+          subject: `Client Portal Ready [${inquiry.referenceCode}] — Inspect Your Released CV`,
+          bodyText: `Dear ${clientUser.name},\n\nYour Via Codos Client Portal account (${clientUser.companyName}) has been provisioned for request ${inquiry.referenceCode}.\n\nOpen /portal/login and click "Forgot Password" with this email to set your password via OTP, then review the released CV dossier for ${talent.profileCode} and schedule your Step 3 Interview.\n\nVia Codos Delivery Team`,
           relatedEntity: `StaffingInquiry:${inquiry.id}`,
         });
       }
@@ -1208,7 +1208,7 @@ export async function POST(req: NextRequest) {
             toEmail: client.email,
             ccEmail: await lookupAdminNotifyEmail(),
             subject: `${wasConfigured ? "Updated" : "Published"} Payment Plan (${planTypeLabel}): ${updated.profileCode}`,
-            bodyText: `Dear ${client.name},\n\nVia Codos Management has ${wasConfigured ? "updated" : "set"} your engagement pricing for ${updated.profileCode} (${updated.roleTitle}).\n\nPlan Type: ${planTypeLabel}\nFull Agreed Rate: $${updated.fullMonthlyRateUsd.toLocaleString()} USD / ${cycleUnit}\n- Initial Pipeline Deposit (20%): $${updated.initialDepositUsd.toLocaleString()} USD\n- After 1st ${cycleUnit} finishes (80%): $${updated.firstMonthBalanceUsd.toLocaleString()} USD\n- Subsequent ${cycleUnit}s (100%): $${updated.fullMonthlyRateUsd.toLocaleString()} USD\n\nCurrent Amount Due (${updatedDue.cycleLabel}): $${updatedDue.amountUsd.toLocaleString()} USD (Due: ${updated.nextDueDate})\n\nView and settle in your Client Portal (/portal -> Payments).\n\nRegards,\nVia Codos Finance`,
+            bodyText: `Dear ${client.name},\n\nVia Codos Management has ${wasConfigured ? "updated" : "set"} your engagement pricing for ${updated.profileCode} (${updated.roleTitle}).\n\nPlan Type: ${planTypeLabel}\nFull Agreed Rate: $${updated.fullMonthlyRateUsd.toLocaleString()} USD / ${cycleUnit}\n- Initial Pipeline Deposit (5%): $${updated.initialDepositUsd.toLocaleString()} USD\n- After 1st ${cycleUnit} finishes (95%): $${updated.firstMonthBalanceUsd.toLocaleString()} USD\n- Subsequent ${cycleUnit}s (100%): $${updated.fullMonthlyRateUsd.toLocaleString()} USD\n\nCurrent Amount Due (${updatedDue.cycleLabel}): $${updatedDue.amountUsd.toLocaleString()} USD (Due: ${updated.nextDueDate})\n\nView and settle in your Client Portal (/portal -> Payments).\n\nRegards,\nVia Codos Finance`,
             relatedEntity: `MonthlyBillingPlan:${updated.id}`,
           });
         } catch (emailErr) {
@@ -1220,7 +1220,7 @@ export async function POST(req: NextRequest) {
             recipientId: client.id,
             category: "PAYMENT",
             title: `${wasConfigured ? "Pricing Updated" : "Payment Plan Ready"} (${planTypeLabel}): ${updated.profileCode}`,
-            message: `Admin set $${updated.fullMonthlyRateUsd.toLocaleString()} (${planTypeLabel}) — 20% initial ($${updated.initialDepositUsd.toLocaleString()}), 80% after 1st ${cycleUnit} ($${updated.firstMonthBalanceUsd.toLocaleString()}), 100% next ${cycleUnit}s onward.`,
+            message: `Admin set $${updated.fullMonthlyRateUsd.toLocaleString()} (${planTypeLabel}) — 5% initial ($${updated.initialDepositUsd.toLocaleString()}), 95% after 1st ${cycleUnit} ($${updated.firstMonthBalanceUsd.toLocaleString()}), 100% next ${cycleUnit}s onward.`,
             linkUrl: "/portal",
           },
           {
@@ -1228,7 +1228,7 @@ export async function POST(req: NextRequest) {
             recipientId: "ALL_ADMINS",
             category: "PAYMENT",
             title: `Saved ${planTypeLabel} Plan (${updated.profileCode})`,
-            message: `Published $${updated.fullMonthlyRateUsd.toLocaleString()} (${updated.initialDepositUsd}/${updated.firstMonthBalanceUsd} 20%/80%) for ${client.companyName}.`,
+            message: `Published $${updated.fullMonthlyRateUsd.toLocaleString()} (${updated.initialDepositUsd}/${updated.firstMonthBalanceUsd} 5%/95%) for ${client.companyName}.`,
             linkUrl: "/admin",
           },
         ]);
@@ -1242,7 +1242,7 @@ export async function POST(req: NextRequest) {
         entityType: "MonthlyBillingPlan",
         entityId: updated.id,
         entityLabel: updated.profileCode,
-        summary: `Updated ${updatedDue.planType} plan (${updated.nextDueDate}) & pricing ($${updated.fullMonthlyRateUsd}, 20% $${updated.initialDepositUsd}, 80% $${updated.firstMonthBalanceUsd}) for ${updated.profileCode}.`,
+        summary: `Updated ${updatedDue.planType} plan (${updated.nextDueDate}) & pricing ($${updated.fullMonthlyRateUsd}, 5% $${updated.initialDepositUsd}, 95% $${updated.firstMonthBalanceUsd}) for ${updated.profileCode}.`,
       });
       return NextResponse.json({ plan: updated });
     }
@@ -1288,13 +1288,15 @@ export async function POST(req: NextRequest) {
       if (!declined) {
         return NextResponse.json({ error: "Transaction not found or already paid." }, { status: 404 });
       }
+      const isWu = declined.provider === "WESTERN_UNION";
+      const slipWord = isWu ? "Western Union receipt" : "bank slip";
       await createPortalNotifications([
         {
           recipientRole: "CLIENT",
           recipientId: declined.clientId,
           category: "PAYMENT",
-          title: `Bank Slip Declined (${declined.orderRef})`,
-          message: `Admin declined bank slip for ${declined.itemLabel}${reason ? `: ${reason}` : ""}. Please start a new Bank Transfer and upload a clear receipt.`,
+          title: `${isWu ? "Western Union Receipt" : "Bank Slip"} Declined (${declined.orderRef})`,
+          message: `Admin declined ${slipWord} for ${declined.itemLabel}${reason ? `: ${reason}` : ""}. Please retry (up to 3 attempts) or contact Via Codos Support at ${await lookupAdminNotifyEmail()}.`,
           linkUrl: "/portal",
         },
       ]);
@@ -1341,7 +1343,7 @@ export async function POST(req: NextRequest) {
       const customNote =
         typeof body.message === "string" && body.message.trim()
           ? body.message.trim()
-          : `${planTypeLabel} Payment Reminder: $${due.amountUsd.toLocaleString()} USD (${due.cycleLabel}) for ${target.profileCode} is due on ${target.nextDueDate}. Complete payment in Client Portal -> Payments (PayHere, Dodo Payments, PayPal, or Bank Transfer).`;
+          : `${planTypeLabel} Payment Reminder: $${due.amountUsd.toLocaleString()} USD (${due.cycleLabel}) for ${target.profileCode} is due on ${target.nextDueDate}. Complete payment in Client Portal -> Payments (PayHere or Bank Transfer).`;
 
       const lockCollaboration =
         typeof body.lockCollaboration === "boolean" ? body.lockCollaboration : undefined;
@@ -1352,7 +1354,7 @@ export async function POST(req: NextRequest) {
         toEmail: client.email,
         ccEmail: await lookupAdminNotifyEmail(),
         subject: `Payment Required [${planTypeLabel}] (${target.nextDueDate}) — ${target.profileCode}`,
-        bodyText: `Dear ${client.name},\n\nVia Codos Management is reminding you to complete your ${planTypeLabel} billing cycle for ${target.profileCode} (${target.roleTitle}).\n\nInvoice No.: ${cycleInvoice?.invoiceNo || "Auto-Generated"}\nCycle: ${due.cycleLabel}\nDue Date: ${target.nextDueDate}\nAmount Due: $${due.amountUsd.toLocaleString()} USD\n\nPlease settle this payment in your Client Portal (/portal -> Payments tab) via PayHere, Dodo Payments, PayPal, or Bank Transfer.\n\nRegards,\nVia Codos Legal & Finance`,
+        bodyText: `Dear ${client.name},\n\nVia Codos Management is reminding you to complete your ${planTypeLabel} billing cycle for ${target.profileCode} (${target.roleTitle}).\n\nInvoice No.: ${cycleInvoice?.invoiceNo || "Auto-Generated"}\nCycle: ${due.cycleLabel}\nDue Date: ${target.nextDueDate}\nAmount Due: $${due.amountUsd.toLocaleString()} USD\n\nPlease settle this payment in your Client Portal (/portal -> Payments tab) via PayHere or Bank Transfer.\n\nRegards,\nVia Codos Legal & Finance`,
         attachmentPath: cycleInvoice?.pdfPath
           ? path.join(process.cwd(), cycleInvoice.pdfPath)
           : undefined,
@@ -1366,7 +1368,7 @@ export async function POST(req: NextRequest) {
           recipientId: client.id,
           category: "PAYMENT",
           title: `Payment Reminder (${planTypeLabel}): ${target.profileCode} ($${due.amountUsd.toLocaleString()} USD)`,
-          message: `Admin sent a payment notice for ${due.cycleLabel} (Due ${target.nextDueDate}). Pay in Payments tab (PayHere, Dodo, PayPal, or Bank Transfer).`,
+          message: `Admin sent a payment notice for ${due.cycleLabel} (Due ${target.nextDueDate}). Pay in Payments tab (PayHere or Bank Transfer).`,
           linkUrl: "/portal",
         },
         {
@@ -1448,7 +1450,7 @@ export async function POST(req: NextRequest) {
         purpose: due.purpose,
         targetId: target.pipelineRequestId,
         itemLabel: `${due.cycleLabel} — ${target.profileCode} (${target.roleTitle})`,
-        provider: "DODO",
+        provider: "BANK_TRANSFER",
         amountUsd: due.amountUsd,
         currency: "USD",
       });

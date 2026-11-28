@@ -89,20 +89,26 @@ export async function POST(
         { status: 400 }
       );
     }
-    if (!signerFullName || !signatureDataUrl || !signedDateText) {
+    const createdByTag = String(sigReq.createdBy || "");
+    const isEngineerContract = isEngineerContractTag(createdByTag);
+    const cleanFullName = String(signerFullName || "").trim();
+    const cleanDateText = String(signedDateText || "").trim();
+    const effectiveSignerTitle = isEngineerContract
+      ? "Employee"
+      : String(signerTitle || "").trim();
+
+    if (!cleanFullName || !signatureDataUrl || !cleanDateText) {
       return NextResponse.json(
         { error: "Full name, date, and placed signature are required." },
         { status: 400 }
       );
     }
-
-    const createdByTag = String(sigReq.createdBy || "");
-    const isEngineerContract = isEngineerContractTag(createdByTag);
-    const effectiveSignerTitle = isEngineerContract
-      ? "Employee"
-      : signerTitle
-      ? String(signerTitle)
-      : null;
+    if (!isEngineerContract && !effectiveSignerTitle) {
+      return NextResponse.json(
+        { error: "Title / Role is required to sign this agreement." },
+        { status: 400 }
+      );
+    }
 
     const signerIp =
       req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
@@ -120,9 +126,9 @@ export async function POST(
       clientCompany: sigReq.clientCompany,
       partyBName: sigReq.partyBName,
       partyBEmail: sigReq.partyBEmail,
-      signerFullName: String(signerFullName),
+      signerFullName: cleanFullName,
       signerTitle: effectiveSignerTitle,
-      signedDateText: String(signedDateText),
+      signedDateText: cleanDateText,
       signatureDataUrl: String(signatureDataUrl),
       signatureMode: String(signatureMode || "DRAW"),
       signaturePosition: signaturePosition || { xPct: 0.1, yPct: 0.2 },
@@ -136,9 +142,9 @@ export async function POST(
         signatureMode: String(signatureMode || "DRAW"),
         signatureDataUrl: String(signatureDataUrl),
         signaturePositionJson: JSON.stringify(signaturePosition || { xPct: 0.1, yPct: 0.2 }),
-        signerFullName: String(signerFullName),
+        signerFullName: cleanFullName,
         signerTitle: effectiveSignerTitle,
-        signedDateText: String(signedDateText),
+        signedDateText: cleanDateText,
         agreedToElectronic: true,
         signerIp,
         verificationHash: pdfResult.verificationHash,

@@ -1,8 +1,6 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -152,7 +150,6 @@ export function OnlineMeetingRoom({
   roomCode: string;
   portalContext?: "management" | "portal";
 }) {
-  const router = useRouter();
   const [title, setTitle] = useState("Via Codos Online Meeting Room");
   const [selfInfo, setSelfInfo] = useState<{ role: string; name: string } | null>(null);
   const [meetingMeta, setMeetingMeta] = useState<{
@@ -189,6 +186,7 @@ export function OnlineMeetingRoom({
   const nextPlayTimeRef = useRef<number>(0);
   const audioPlayChainRef = useRef<Promise<void>>(Promise.resolve());
   const lastAudioIdRef = useRef<number>(0);
+  const isLeavingRef = useRef<boolean>(false);
 
   // End-to-End Encryption (ECDH P-256 + HKDF-SHA256 + AES-256-GCM) state
   const e2eeIdentityRef = useRef<E2eeKeyPairRecord | null>(null);
@@ -332,6 +330,7 @@ export function OnlineMeetingRoom({
   useEffect(() => {
     let cancelled = false;
     const poll = async () => {
+      if (cancelled || isLeavingRef.current) return;
       try {
         const { identity, mediaKey } = await ensureRoomCryptoReady();
         const sep = liveApiBase.includes("?") ? "&" : "?";
@@ -339,8 +338,9 @@ export function OnlineMeetingRoom({
           `${liveApiBase}${sep}sinceAudio=${lastAudioIdRef.current}`,
           { cache: "no-store" }
         );
+        if (cancelled || isLeavingRef.current) return;
         if (res.status === 401) {
-          router.push(portalContext === "management" ? "/admin/login" : "/portal/login");
+          window.location.assign(portalContext === "management" ? "/admin/login" : "/portal/login");
           return;
         }
         if (res.status === 403) {
@@ -350,11 +350,26 @@ export function OnlineMeetingRoom({
         }
         if (!res.ok || cancelled) return;
         const data = await res.json();
-        if (cancelled) return;
+        if (cancelled || isLeavingRef.current) return;
 
-        if (data.title) setTitle(data.title);
-        if (data.self) setSelfInfo(data.self);
-        if (data.meetingMeta) setMeetingMeta(data.meetingMeta);
+        if (data.title) {
+          setTitle((prev) => (prev === data.title ? prev : data.title));
+        }
+        if (data.self) {
+          setSelfInfo((prev) =>
+            prev?.role === data.self.role && prev?.name === data.self.name ? prev : data.self
+          );
+        }
+        if (data.meetingMeta) {
+          setMeetingMeta((prev) =>
+            prev?.isThreeWay === data.meetingMeta.isThreeWay &&
+            prev?.meetingStatus === data.meetingMeta.meetingStatus &&
+            prev?.pipelineStage === data.meetingMeta.pipelineStage &&
+            prev?.profileCode === data.meetingMeta.profileCode
+              ? prev
+              : data.meetingMeta
+          );
+        }
 
         // 1. Unwrap any incoming peer media keys using our ECDH private key
         if (identity && Array.isArray(data.wrappedKeys)) {
@@ -510,7 +525,7 @@ export function OnlineMeetingRoom({
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [ensureRoomCryptoReady, liveApiBase, playAudioChunk, portalContext, postRoom, roomCode, router]);
+  }, [ensureRoomCryptoReady, liveApiBase, playAudioChunk, portalContext, postRoom, roomCode]);
 
   // Capture, encrypt locally with AES-256-GCM, & sync camera / screen frames periodically
   useEffect(() => {
@@ -813,6 +828,19 @@ export function OnlineMeetingRoom({
         ? "Return to Employer Portal"
         : "Return to Client Portal";
 
+  const handleLeaveRoom = () => {
+    isLeavingRef.current = true;
+    camStreamRef.current?.getTracks().forEach((t) => t.stop());
+    micStreamRef.current?.getTracks().forEach((t) => t.stop());
+    screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+    try {
+      void playbackCtxRef.current?.close();
+    } catch {
+      // Ignore cleanup errors
+    }
+    window.location.assign(returnHref);
+  };
+
   return (
     <div className="mx-auto max-w-7xl space-y-5">
       {/* Top Room Header */}
@@ -887,13 +915,14 @@ export function OnlineMeetingRoom({
                 </button>
               )
             ))}
-          <Link
-            href={returnHref}
-            className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 px-4 py-2 text-xs font-semibold text-[#0A0F1A] hover:border-[#0A192F]"
+          <button
+            type="button"
+            onClick={handleLeaveRoom}
+            className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 px-4 py-2 text-xs font-semibold text-[#0A0F1A] hover:border-[#0A192F] cursor-pointer"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             {returnLabel}
-          </Link>
+          </button>
         </div>
       </div>
 
