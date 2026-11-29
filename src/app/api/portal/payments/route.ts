@@ -9,11 +9,13 @@ import {
   createPaymentTransaction,
   ensureMonthlyBillingPlanForPipeline,
   getCycleDueDetails,
+  getManualProviderDisplayName,
   isManualTransferProvider,
   listClientInvoices,
   listClientPaymentTransactions,
   MAX_MANUAL_TRANSFER_ATTEMPTS,
   syncClientBillingPlans,
+  type ManualPaymentProvider,
   type PaymentProvider,
   type PaymentPurpose,
 } from "@/lib/payment-store";
@@ -83,6 +85,7 @@ export async function POST(req: NextRequest) {
     const isStartManualTimer =
       action === "START_BANK_TRANSFER" ||
       action === "START_WESTERN_UNION" ||
+      action === "START_BANK_DEPOSIT" ||
       action === "START_MANUAL_TRANSFER";
 
     if (action !== "INITIATE" && !isStartManualTimer) {
@@ -94,14 +97,19 @@ export async function POST(req: NextRequest) {
         ? "BANK_TRANSFER"
         : action === "START_WESTERN_UNION"
           ? "WESTERN_UNION"
-          : String(body.provider || "").toUpperCase()
+          : action === "START_BANK_DEPOSIT"
+            ? "BANK_DEPOSIT"
+            : String(body.provider || "").toUpperCase()
     ) as PaymentProvider;
     const requestedPurpose = String(body.purpose || "").toUpperCase() as PaymentPurpose;
     const targetId = String(body.targetId || "").trim();
 
-    if (!["PAYHERE", "BANK_TRANSFER", "WESTERN_UNION"].includes(provider)) {
+    if (!["PAYHERE", "BANK_TRANSFER", "WESTERN_UNION", "BANK_DEPOSIT"].includes(provider)) {
       return NextResponse.json(
-        { error: "Invalid payment provider. Choose PayHere, Bank Transfer, or Western Union." },
+        {
+          error:
+            "Invalid payment provider. Choose PayHere, Bank Transfer, Western Union, or Bank Deposit.",
+        },
         { status: 400 }
       );
     }
@@ -207,19 +215,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Client account not found." }, { status: 404 });
     }
 
-    if (isStartManualTimer && (provider === "BANK_TRANSFER" || provider === "WESTERN_UNION")) {
+    if (isStartManualTimer && isManualTransferProvider(provider)) {
+      const manualProvider = provider as ManualPaymentProvider;
       const contactEmail = await lookupAdminNotifyEmail();
       const retryOrderRef = typeof body.retryOrderRef === "string" ? body.retryOrderRef.trim() : null;
       const attemptsUsed = await countFailedManualTransferAttempts({
         clientId: client.id,
         purpose,
         targetId,
-        provider,
+        provider: manualProvider,
         sinceIso: purpose === "STAFF_MONTH_END" ? planLastPaidAt : null,
         retryOrderRef,
       });
 
-      const methodLabel = provider === "WESTERN_UNION" ? "Western Union" : "Bank Transfer";
+      const methodLabel = getManualProviderDisplayName(manualProvider);
       if (attemptsUsed >= MAX_MANUAL_TRANSFER_ATTEMPTS) {
         return NextResponse.json(
           {
@@ -232,25 +241,28 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const expiresAt = new Date(Date.now() + 45 * 60 * 1000).toISOString();
+      const durationMs =
+        manualProvider === "BANK_DEPOSIT" ? 4 * 24 * 60 * 60 * 1000 : 45 * 60 * 1000;
+      const expiresAt = new Date(Date.now() + durationMs).toISOString();
       const tx = await createPaymentTransaction({
         clientId: client.id,
         purpose,
         targetId,
         itemLabel,
-        provider,
+        provider: manualProvider,
         amountUsd,
         currency: "USD",
         bankSlipExpiresAt: expiresAt,
       });
 
       return NextResponse.json({
-        provider,
+        provider: manualProvider,
         mode: "BANK_TRANSFER_TIMER",
         orderRef: tx.orderRef,
         amountUsd,
         itemLabel,
         expiresAt,
+        durationDays: manualProvider === "BANK_DEPOSIT" ? 4 : undefined,
         attemptNumber: attemptsUsed + 1,
         attemptsUsed,
         maxAttempts: MAX_MANUAL_TRANSFER_ATTEMPTS,
@@ -272,13 +284,18 @@ export async function POST(req: NextRequest) {
 
     if (isManualTransferProvider(provider)) {
       const refNote = senderBank ? `${bankReference} (${senderBank})` : bankReference;
-      const methodLabel = provider === "WESTERN_UNION" ? "Western Union" : "Bank Transfer";
+      const methodLabel = getManualProviderDisplayName(provider);
       await attachExternalPaymentRef(tx.orderRef, refNote);
 
       await recordAuditLog({
         actorEmail: session.email,
         actorRole: "CLIENT",
-        action: provider === "WESTERN_UNION" ? "WESTERN_UNION_SUBMITTED" : "BANK_TRANSFER_SUBMITTED",
+        action:
+          provider === "WESTERN_UNION"
+            ? "WESTERN_UNION_SUBMITTED"
+            : provider === "BANK_DEPOSIT"
+              ? "BANK_DEPOSIT_SUBMITTED"
+              : "BANK_TRANSFER_SUBMITTED",
         entityType: "PaymentTransaction",
         entityId: tx.id,
         entityLabel: `${tx.orderRef} (${provider})`,

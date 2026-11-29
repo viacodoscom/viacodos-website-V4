@@ -1286,19 +1286,27 @@ export async function POST(req: NextRequest) {
       if (!orderRef) {
         return NextResponse.json({ error: "orderRef is required." }, { status: 400 });
       }
-      const { rejectBankTransferTransaction } = await import("@/lib/payment-store");
+      const { getManualProviderDisplayName, rejectBankTransferTransaction } = await import(
+        "@/lib/payment-store"
+      );
       const declined = await rejectBankTransferTransaction(orderRef, reason);
       if (!declined) {
         return NextResponse.json({ error: "Transaction not found or already paid." }, { status: 404 });
       }
       const isWu = declined.provider === "WESTERN_UNION";
-      const slipWord = isWu ? "Western Union receipt" : "bank slip";
+      const isDeposit = declined.provider === "BANK_DEPOSIT";
+      const docTitle = isWu
+        ? "Western Union Receipt"
+        : isDeposit
+          ? "Bank Deposit Slip"
+          : "Bank Slip";
+      const slipWord = docTitle.toLowerCase();
       await createPortalNotifications([
         {
           recipientRole: "CLIENT",
           recipientId: declined.clientId,
           category: "PAYMENT",
-          title: `${isWu ? "Western Union Receipt" : "Bank Slip"} Declined (${declined.orderRef})`,
+          title: `${docTitle} Declined (${declined.orderRef})`,
           message: `Admin declined ${slipWord} for ${declined.itemLabel}${reason ? `: ${reason}` : ""}. Please retry (up to 3 attempts) or contact Via Codos Support at ${await lookupAdminNotifyEmail()}.`,
           linkUrl: "/portal",
         },
@@ -1311,7 +1319,7 @@ export async function POST(req: NextRequest) {
         entityType: "PaymentTransaction",
         entityId: declined.id,
         entityLabel: `${declined.orderRef} (${declined.provider})`,
-        summary: `Admin rejected bank transfer slip ${declined.orderRef}${reason ? ` (${reason})` : ""}.`,
+        summary: `Admin rejected ${getManualProviderDisplayName(declined.provider)} slip ${declined.orderRef}${reason ? ` (${reason})` : ""}.`,
       });
       return NextResponse.json({ ok: true, transaction: declined });
     }

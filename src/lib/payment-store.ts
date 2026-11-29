@@ -16,11 +16,18 @@ import {
   isCappedInitialDeposit,
 } from "@/lib/billing-math";
 
-export type PaymentProvider = "PAYHERE" | "BANK_TRANSFER" | "WESTERN_UNION";
+export type ManualPaymentProvider = "BANK_TRANSFER" | "WESTERN_UNION" | "BANK_DEPOSIT";
+export type PaymentProvider = "PAYHERE" | ManualPaymentProvider;
 export const MAX_MANUAL_TRANSFER_ATTEMPTS = 3;
 
 export function isManualTransferProvider(provider: string | null | undefined): boolean {
-  return provider === "BANK_TRANSFER" || provider === "WESTERN_UNION";
+  return provider === "BANK_TRANSFER" || provider === "WESTERN_UNION" || provider === "BANK_DEPOSIT";
+}
+
+export function getManualProviderDisplayName(provider: string | null | undefined): string {
+  if (provider === "WESTERN_UNION") return "Western Union";
+  if (provider === "BANK_DEPOSIT") return "Bank Deposit";
+  return "Bank Transfer";
 }
 export type PaymentPurpose = "PROJECT_TASK_UNIT" | "STAFF_ONBOARDING" | "STAFF_MONTH_END";
 export type BillingPlanType = "MONTHLY" | "WEEKLY" | "TASK_BASED";
@@ -1153,7 +1160,8 @@ export async function attachBankTransferSlip(input: {
   if (!existing || existing.clientId !== input.clientId || !isManualTransferProvider(existing.provider)) {
     return { ok: false, error: "Manual transfer payment session not found." };
   }
-  const methodName = existing.provider === "WESTERN_UNION" ? "Western Union" : "Bank Transfer";
+  const methodName = getManualProviderDisplayName(existing.provider);
+  const windowLabel = existing.provider === "BANK_DEPOSIT" ? "4-day" : "45-minute";
   if (existing.status === "PAID") {
     return { ok: false, error: "This payment has already been settled." };
   }
@@ -1169,7 +1177,7 @@ export async function attachBankTransferSlip(input: {
     `;
     return {
       ok: false,
-      error: `The 45-minute ${methodName.toLowerCase()} upload window has expired. Please start a new ${methodName} attempt.`,
+      error: `The ${windowLabel} ${methodName.toLowerCase()} upload window has expired. Please start a new ${methodName} attempt.`,
     };
   }
 
@@ -1226,9 +1234,15 @@ async function expireStaleBankTransferSessions(): Promise<void> {
   await prisma.$executeRaw`
     UPDATE "PaymentTransaction"
     SET "status" = ${"FAILED"},
-        "externalRef" = COALESCE("externalRef", '45-min upload window expired — no receipt uploaded'),
+        "externalRef" = COALESCE(
+          "externalRef",
+          CASE WHEN "provider" = 'BANK_DEPOSIT'
+            THEN '4-day deposit upload window expired — no slip uploaded'
+            ELSE '45-min upload window expired — no receipt uploaded'
+          END
+        ),
         "updatedAt" = ${now}
-    WHERE "provider" IN ('BANK_TRANSFER', 'WESTERN_UNION')
+    WHERE "provider" IN ('BANK_TRANSFER', 'WESTERN_UNION', 'BANK_DEPOSIT')
       AND "status" = 'PENDING'
       AND "bankSlipPath" IS NULL
       AND "bankSlipExpiresAt" IS NOT NULL
@@ -1240,7 +1254,7 @@ export async function countFailedManualTransferAttempts(input: {
   clientId: string;
   purpose: PaymentPurpose;
   targetId: string;
-  provider: "BANK_TRANSFER" | "WESTERN_UNION";
+  provider: ManualPaymentProvider;
   sinceIso?: string | null;
   retryOrderRef?: string | null;
 }): Promise<number> {
@@ -1250,10 +1264,14 @@ export async function countFailedManualTransferAttempts(input: {
   // If the client clicked "Try Again" right at timer expiry, finalize that expired/ending pending session cleanly
   if (input.retryOrderRef) {
     const graceBoundary = new Date(Date.now() + 5000).toISOString();
+    const expiredNote =
+      input.provider === "BANK_DEPOSIT"
+        ? "4-day deposit upload window expired — no slip uploaded"
+        : "45-min upload window expired — no receipt uploaded";
     await prisma.$executeRaw`
       UPDATE "PaymentTransaction"
       SET "status" = ${"FAILED"},
-          "externalRef" = COALESCE("externalRef", '45-min upload window expired — no receipt uploaded'),
+          "externalRef" = COALESCE("externalRef", ${expiredNote}),
           "updatedAt" = ${now}
       WHERE "orderRef" = ${input.retryOrderRef}
         AND "clientId" = ${input.clientId}

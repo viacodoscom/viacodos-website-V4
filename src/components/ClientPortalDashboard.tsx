@@ -100,7 +100,8 @@ interface ProjectTaskUnitItem {
   paidAt: string | null;
 }
 
-type PaymentGatewayId = "PAYHERE" | "BANK_TRANSFER" | "WESTERN_UNION";
+type ManualGatewayId = "BANK_TRANSFER" | "WESTERN_UNION" | "BANK_DEPOSIT";
+type PaymentGatewayId = "PAYHERE" | ManualGatewayId;
 
 interface BankTransferInfo {
   beneficiaryName: string;
@@ -362,7 +363,7 @@ export function ClientPortalDashboard() {
   const [maxManualAttempts, setMaxManualAttempts] = useState<number>(3);
   const [bankTransferSession, setBankTransferSession] = useState<{
     orderRef: string;
-    provider: "BANK_TRANSFER" | "WESTERN_UNION";
+    provider: ManualGatewayId;
     amountUsd: number;
     itemLabel: string;
     expiresAt: string;
@@ -525,10 +526,28 @@ export function ClientPortalDashboard() {
     return () => window.clearInterval(timer);
   }, [bankTransferSession]);
 
+  const getManualMethodLabel = (provider: ManualGatewayId): string =>
+    provider === "WESTERN_UNION"
+      ? "Western Union"
+      : provider === "BANK_DEPOSIT"
+        ? "Bank Deposit"
+        : "Bank Transfer";
+
+  const formatCountdownRemaining = (totalSec: number): string => {
+    const safe = Math.max(0, Math.floor(totalSec));
+    const days = Math.floor(safe / 86400);
+    const hrs = String(Math.floor((safe % 86400) / 3600)).padStart(2, "0");
+    const mins = String(Math.floor((safe % 3600) / 60)).padStart(2, "0");
+    const secs = String(safe % 60).padStart(2, "0");
+    if (days > 0) return `${days}d ${hrs}:${mins}:${secs}`;
+    if (safe >= 3600) return `${hrs}:${mins}:${secs}`;
+    return `${mins}:${secs}`;
+  };
+
   const getManualFailedAttempts = (
     purpose: string,
     targetId: string,
-    provider: "BANK_TRANSFER" | "WESTERN_UNION"
+    provider: ManualGatewayId
   ): number => {
     const planLastPaid =
       purpose === "STAFF_MONTH_END"
@@ -559,13 +578,14 @@ export function ClientPortalDashboard() {
   };
 
   const handleStartManualTransfer = async (
-    provider: "BANK_TRANSFER" | "WESTERN_UNION",
+    provider: ManualGatewayId,
     retryOrderRef?: string | null
   ) => {
     if (!paymentModal) return;
     setProcessingGateway(true);
     setPaymentError(null);
     setBankSuccessMsg(null);
+    const windowDesc = provider === "BANK_DEPOSIT" ? "4-day deposit" : "45-minute transfer";
     try {
       const res = await fetch("/api/portal/payments", {
         method: "POST",
@@ -582,7 +602,7 @@ export function ClientPortalDashboard() {
       if (data.contactEmail) setSupportEmail(String(data.contactEmail));
       if (!res.ok) {
         if (retryOrderRef) setBankTransferSession(null);
-        setPaymentError(data.error || "Unable to start transfer session.");
+        setPaymentError(data.error || "Unable to start upload session.");
         await loadPaymentInfo();
         return;
       }
@@ -601,7 +621,7 @@ export function ClientPortalDashboard() {
       setTransferRefInput("");
       await loadPaymentInfo();
     } catch {
-      setPaymentError("Network error starting 45-minute transfer upload window.");
+      setPaymentError(`Network error starting ${windowDesc} upload window.`);
     } finally {
       setProcessingGateway(false);
     }
@@ -610,9 +630,18 @@ export function ClientPortalDashboard() {
   const handleBankSlipUpload = async () => {
     if (!bankTransferSession) return;
     const isWu = bankTransferSession.provider === "WESTERN_UNION";
-    const methodLabel = isWu ? "Western Union" : "Bank Transfer";
+    const isDeposit = bankTransferSession.provider === "BANK_DEPOSIT";
+    const methodLabel = getManualMethodLabel(bankTransferSession.provider);
+    const windowLabel = isDeposit ? "4-day" : "45-minute";
+    const slipLabel = isWu
+      ? "Western Union Receipt"
+      : isDeposit
+        ? "Bank Deposit Slip"
+        : "Bank Payslip / Digital Payslip";
     if (bankCountdownSec <= 0) {
-      setPaymentError(`The 45-minute upload window has expired. Please try again with a new ${methodLabel} attempt.`);
+      setPaymentError(
+        `The ${windowLabel} upload window has expired. Please try again with a new ${methodLabel} attempt.`
+      );
       return;
     }
     if (isWu && transferRefInput.trim().length < 3) {
@@ -620,7 +649,7 @@ export function ClientPortalDashboard() {
       return;
     }
     if (!bankSlipFile) {
-      setPaymentError(`Select your ${isWu ? "Western Union Receipt" : "Bank Payslip / Digital Payslip"} file (PDF, PNG, JPG, or WEBP).`);
+      setPaymentError(`Select your ${slipLabel} file (PDF, PNG, JPG, or WEBP).`);
       return;
     }
     setProcessingGateway(true);
@@ -638,13 +667,13 @@ export function ClientPortalDashboard() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setPaymentError(data.error || `Failed to upload ${methodLabel} receipt.`);
+        setPaymentError(data.error || `Failed to upload ${methodLabel} slip.`);
         await loadPaymentInfo();
         return;
       }
       setBankSuccessMsg(
         data.message ||
-          `${methodLabel} receipt uploaded (${bankTransferSession.orderRef}). Please wait for Admin approval & task unlock.`
+          `${methodLabel} slip uploaded (${bankTransferSession.orderRef}). Please wait for Admin approval & task unlock.`
       );
       setBankTransferSession(null);
       setBankSlipFile(null);
@@ -652,7 +681,7 @@ export function ClientPortalDashboard() {
       setTransferRefInput("");
       await loadPaymentInfo();
     } catch {
-      setPaymentError(`Network error while uploading ${methodLabel} receipt.`);
+      setPaymentError(`Network error while uploading ${methodLabel} slip.`);
     } finally {
       setProcessingGateway(false);
     }
@@ -660,7 +689,11 @@ export function ClientPortalDashboard() {
 
   const handleGatewayCheckout = async () => {
     if (!paymentModal) return;
-    if (selectedGateway === "BANK_TRANSFER" || selectedGateway === "WESTERN_UNION") {
+    if (
+      selectedGateway === "BANK_TRANSFER" ||
+      selectedGateway === "WESTERN_UNION" ||
+      selectedGateway === "BANK_DEPOSIT"
+    ) {
       await handleStartManualTransfer(selectedGateway);
       return;
     }
@@ -3239,12 +3272,14 @@ export function ClientPortalDashboard() {
                           ? "Bank Transfer"
                           : tx.provider === "WESTERN_UNION"
                             ? "Western Union"
-                            : tx.provider}
+                            : tx.provider === "BANK_DEPOSIT"
+                              ? "Bank Deposit"
+                              : tx.provider}
                         {tx.externalRef ? ` · Ref: ${tx.externalRef}` : ""} ·{" "}
                         {tx.status === "PAID" && tx.paidAt
                           ? `Approved & Paid: ${new Date(tx.paidAt).toLocaleString()}`
                           : tx.status === "PENDING_APPROVAL"
-                            ? `${tx.provider === "WESTERN_UNION" ? "Receipt" : "Payslip"} Uploaded — Awaiting Admin Approval`
+                            ? `${tx.provider === "WESTERN_UNION" ? "Receipt" : tx.provider === "BANK_DEPOSIT" ? "Deposit Slip" : "Payslip"} Uploaded — Awaiting Admin Approval`
                             : tx.status === "FAILED"
                               ? "Expired / Declined"
                               : "Awaiting Confirmation"}
@@ -3267,14 +3302,16 @@ export function ClientPortalDashboard() {
                       >
                         {tx.status === "PENDING_APPROVAL" ? "AWAITING ADMIN APPROVAL" : tx.status}
                       </span>
-                      {(tx.provider === "BANK_TRANSFER" || tx.provider === "WESTERN_UNION") &&
+                      {(tx.provider === "BANK_TRANSFER" ||
+                        tx.provider === "WESTERN_UNION" ||
+                        tx.provider === "BANK_DEPOSIT") &&
                         tx.status === "PENDING" &&
                         tx.bankSlipExpiresAt &&
                         new Date(tx.bankSlipExpiresAt).getTime() > Date.now() && (
                           <button
                             type="button"
                             onClick={() => {
-                              const manualProv = tx.provider as "BANK_TRANSFER" | "WESTERN_UNION";
+                              const manualProv = tx.provider as ManualGatewayId;
                               const prevFailed = getManualFailedAttempts(
                                 tx.purpose,
                                 tx.targetId,
@@ -3303,7 +3340,9 @@ export function ClientPortalDashboard() {
                             <Clock className="h-3 w-3" />
                             {tx.provider === "WESTERN_UNION"
                               ? "Upload Receipt (Active Timer) →"
-                              : "Upload Payslip (Active Timer) →"}
+                              : tx.provider === "BANK_DEPOSIT"
+                                ? "Upload Deposit Slip (Active Timer) →"
+                                : "Upload Payslip (Active Timer) →"}
                           </button>
                         )}
                       {tx.bankSlipPath && (
@@ -3931,10 +3970,12 @@ export function ClientPortalDashboard() {
         </div>
       )}
 
-      {/* Modal: 3-Method Payment Checkout (PayHere · Bank Transfer · Western Union) */}
+      {/* Modal: 4-Method Payment Checkout (PayHere · Bank Transfer · Western Union · Bank Deposit) */}
       {paymentModal && (() => {
-        const selectedManualProvider =
-          selectedGateway === "BANK_TRANSFER" || selectedGateway === "WESTERN_UNION"
+        const selectedManualProvider: ManualGatewayId | null =
+          selectedGateway === "BANK_TRANSFER" ||
+          selectedGateway === "WESTERN_UNION" ||
+          selectedGateway === "BANK_DEPOSIT"
             ? selectedGateway
             : null;
         const selectedManualFailed = selectedManualProvider
@@ -3947,7 +3988,16 @@ export function ClientPortalDashboard() {
         const selectedManualExhausted =
           selectedManualProvider !== null && selectedManualFailed >= maxManualAttempts;
         const isWuSession = bankTransferSession?.provider === "WESTERN_UNION";
-        const sessionMethodLabel = isWuSession ? "Western Union" : "Bank Transfer";
+        const isDepositSession = bankTransferSession?.provider === "BANK_DEPOSIT";
+        const sessionMethodLabel = bankTransferSession
+          ? getManualMethodLabel(bankTransferSession.provider)
+          : "Bank Transfer";
+        const sessionWindowLabel = isDepositSession ? "4-Day" : "45-Minute";
+        const sessionDocLabel = isWuSession
+          ? "Receipt"
+          : isDepositSession
+            ? "Payment Slip"
+            : "Payslip";
 
         return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto">
@@ -3956,7 +4006,7 @@ export function ClientPortalDashboard() {
               <div>
                 <div className="text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]">
                   {bankTransferSession
-                    ? `${sessionMethodLabel} — 45-Minute ${isWuSession ? "Receipt" : "Payslip"} Upload (Attempt ${bankTransferSession.attemptNumber} of ${maxManualAttempts})`
+                    ? `${sessionMethodLabel} — ${sessionWindowLabel} ${sessionDocLabel} Upload (Attempt ${bankTransferSession.attemptNumber} of ${maxManualAttempts})`
                     : "Choose Payment Gateway"}
                 </div>
                 <h3 className="font-heading text-lg font-bold text-[#0A0F1A] mt-0.5">
@@ -4007,11 +4057,21 @@ export function ClientPortalDashboard() {
                       logo: "/assets/payments/western-union-logo.png",
                       darkBg: false,
                     },
+                    {
+                      id: "BANK_DEPOSIT" as const,
+                      name: "Bank Deposit",
+                      desc: "Visit Bank Branch & Deposit Cash/Cheque · 4-Day Payment Slip Upload (Up to 3 Attempts)",
+                      logo: "/assets/payments/bank-deposit-logo.svg",
+                      darkBg: false,
+                    },
                   ]
                 ).map((gw) => {
                   const st = providerStatuses?.[gw.id];
                   const isSelected = selectedGateway === gw.id;
-                  const isManual = gw.id === "BANK_TRANSFER" || gw.id === "WESTERN_UNION";
+                  const isManual =
+                    gw.id === "BANK_TRANSFER" ||
+                    gw.id === "WESTERN_UNION" ||
+                    gw.id === "BANK_DEPOSIT";
                   const failedCount = isManual
                     ? getManualFailedAttempts(paymentModal.purpose, paymentModal.targetId, gw.id)
                     : 0;
@@ -4068,7 +4128,9 @@ export function ClientPortalDashboard() {
                               ? `Attempt ${failedCount + 1}/${maxManualAttempts}`
                               : gw.id === "WESTERN_UNION"
                                 ? "Money Transfer"
-                                : "Direct Transfer"
+                                : gw.id === "BANK_DEPOSIT"
+                                  ? "4-Day Branch Deposit"
+                                  : "Direct Transfer"
                             : st?.configured
                               ? `Ready (${st.mode})`
                               : "Keys needed in .env"}
@@ -4077,10 +4139,10 @@ export function ClientPortalDashboard() {
                   );
                 })}
 
-                {selectedManualExhausted && (
+                {selectedManualExhausted && selectedManualProvider && (
                   <div className="rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-red-900 space-y-1.5">
                     <div className="font-bold">
-                      All {maxManualAttempts} {selectedGateway === "WESTERN_UNION" ? "Western Union" : "Bank Transfer"} attempts have failed or expired.
+                      All {maxManualAttempts} {getManualMethodLabel(selectedManualProvider)} attempts have failed or expired.
                     </div>
                     <div className="text-[11px] text-red-800">
                       Please contact <strong>Via Codos</strong> support for manual payment assistance:
@@ -4097,10 +4159,10 @@ export function ClientPortalDashboard() {
             )}
 
             {bankTransferSession && !bankSuccessMsg && (() => {
-              const mins = String(Math.floor(bankCountdownSec / 60)).padStart(2, "0");
-              const secs = String(bankCountdownSec % 60).padStart(2, "0");
               const expired = bankCountdownSec <= 0;
               const isWu = bankTransferSession.provider === "WESTERN_UNION";
+              const isDeposit = bankTransferSession.provider === "BANK_DEPOSIT";
+              const formattedTimer = formatCountdownRemaining(bankCountdownSec);
               const failedUsed = Math.max(
                 bankTransferSession.attemptNumber,
                 getManualFailedAttempts(
@@ -4131,7 +4193,7 @@ export function ClientPortalDashboard() {
                       }`}
                     >
                       <Clock className="h-3.5 w-3.5" />
-                      {expired ? "00:00 EXPIRED" : `${mins}:${secs} Left to Upload`}
+                      {expired ? "00:00 EXPIRED" : `${formattedTimer} Left to Upload`}
                     </span>
                   </div>
 
@@ -4212,29 +4274,53 @@ export function ClientPortalDashboard() {
                         {bankCard("Additional Bank Details (If Needed)")}
                       </div>
                     ) : (
-                      bankCard("Bank Account Details for Wire / Direct Deposit")
+                      bankCard(
+                        isDeposit
+                          ? "Via Codos Bank Details — Visit Relevant Bank Branch to Deposit"
+                          : "Bank Account Details for Wire / Direct Deposit"
+                      )
                     );
                   })()}
 
-                  <p className="text-[11px] text-slate-600">
-                    {isWu ? (
-                      <>
-                        {westernUnionDetails?.instructions ||
-                          "Send funds in USD via Western Union, then enter your MTCN reference and upload your receipt photo or PDF before the 45-minute timer expires."}{" "}
-                        Amount: <strong>${bankTransferSession.amountUsd.toLocaleString()} USD</strong>. Admin will verify your MTCN &amp; receipt to unlock access.
-                      </>
-                    ) : (
-                      <>
-                        Complete your bank transfer for <strong>${bankTransferSession.amountUsd.toLocaleString()} USD</strong> and upload your <strong>Bank Payslip / Digital Payslip</strong> before the 45-minute timer expires. After uploading, Admin will review your payslip and approve to unlock task assignment.
-                      </>
-                    )}
-                  </p>
+                  {isDeposit ? (
+                    <div className="rounded-lg border border-sky-200 bg-sky-50/80 p-3.5 text-xs text-[#0A192F] space-y-1.5">
+                      <div className="font-bold text-[#1D4ED8]">
+                        Deposit Instructions (4-Day Window):
+                      </div>
+                      <ol className="list-decimal list-inside space-y-1 text-[11px] text-slate-700">
+                        <li>
+                          Go to your relevant bank branch (e.g.{" "}
+                          <strong>{bankDetails?.bankName || "Hatton National Bank PLC (HNB)"} — {bankDetails?.bankAddress || "Galle Branch"}</strong> or correspondent branch).
+                        </li>
+                        <li>
+                          Deposit <strong>${bankTransferSession.amountUsd.toLocaleString()} USD</strong> using the exact Beneficiary Name, Account Number, and Bank/Branch codes shown above.
+                        </li>
+                        <li>
+                          Take a clear photo or scan of your stamped <strong>Payment Slip</strong> and upload it below before the <strong>4-day timer</strong> expires.
+                        </li>
+                      </ol>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-slate-600">
+                      {isWu ? (
+                        <>
+                          {westernUnionDetails?.instructions ||
+                            "Send funds in USD via Western Union, then enter your MTCN reference and upload your receipt photo or PDF before the 45-minute timer expires."}{" "}
+                          Amount: <strong>${bankTransferSession.amountUsd.toLocaleString()} USD</strong>. Admin will verify your MTCN &amp; receipt to unlock access.
+                        </>
+                      ) : (
+                        <>
+                          Complete your bank transfer for <strong>${bankTransferSession.amountUsd.toLocaleString()} USD</strong> and upload your <strong>Bank Payslip / Digital Payslip</strong> before the 45-minute timer expires. After uploading, Admin will review your payslip and approve to unlock task assignment.
+                        </>
+                      )}
+                    </p>
+                  )}
 
                   {expired ? (
                     attemptsRemaining > 0 ? (
                       <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-950 space-y-2">
                         <div className="font-bold">
-                          The 45-minute transfer upload window expired (Attempt {failedUsed} of {maxManualAttempts} failed).
+                          The {isDeposit ? "4-day" : "45-minute"} {isDeposit ? "deposit" : "transfer"} upload window expired (Attempt {failedUsed} of {maxManualAttempts} failed).
                         </div>
                         <div className="text-[11px]">
                           You have <strong>{attemptsRemaining}</strong> attempt{attemptsRemaining === 1 ? "" : "s"} remaining.
@@ -4292,7 +4378,9 @@ export function ClientPortalDashboard() {
                         <label className="block text-[10px] font-bold text-slate-700 mb-1">
                           {isWu
                             ? "Upload Western Union Receipt (PDF, PNG, JPG, WEBP) *"
-                            : "Upload Bank Payslip / Digital Payslip (PDF, PNG, JPG, WEBP) *"}
+                            : isDeposit
+                              ? "Upload Bank Deposit Payment Slip (PDF, PNG, JPG, WEBP) *"
+                              : "Upload Bank Payslip / Digital Payslip (PDF, PNG, JPG, WEBP) *"}
                         </label>
                         <input
                           type="file"
@@ -4309,26 +4397,38 @@ export function ClientPortalDashboard() {
                       {!isWu && (
                         <div>
                           <label className="block text-[10px] font-bold text-slate-700 mb-1">
-                            Bank Transfer Reference (Optional)
+                            {isDeposit
+                              ? "Deposit Slip / Branch Receipt Reference (Optional)"
+                              : "Bank Transfer Reference (Optional)"}
                           </label>
                           <input
                             type="text"
                             value={transferRefInput}
                             onChange={(e) => setTransferRefInput(e.target.value)}
-                            placeholder="e.g. TXN-987654"
+                            placeholder={isDeposit ? "e.g. DEP-123456" : "e.g. TXN-987654"}
                             className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
                           />
                         </div>
                       )}
                       <div>
                         <label className="block text-[10px] font-bold text-slate-700 mb-1">
-                          {isWu ? "Sender Full Name / Country (Optional)" : "Sender Bank Name (Optional)"}
+                          {isWu
+                            ? "Sender Full Name / Country (Optional)"
+                            : isDeposit
+                              ? "Deposited Bank / Branch Name (Optional)"
+                              : "Sender Bank Name (Optional)"}
                         </label>
                         <input
                           type="text"
                           value={senderBank}
                           onChange={(e) => setSenderBank(e.target.value)}
-                          placeholder={isWu ? "e.g. John Doe — United Kingdom" : "e.g. HSBC / BOC / Wise"}
+                          placeholder={
+                            isWu
+                              ? "e.g. John Doe — United Kingdom"
+                              : isDeposit
+                                ? "e.g. HNB Galle Branch"
+                                : "e.g. HSBC / BOC / Wise"
+                          }
                           className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
                         />
                       </div>
@@ -4388,10 +4488,12 @@ export function ClientPortalDashboard() {
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     {processingGateway
-                      ? "Uploading Receipt..."
+                      ? "Uploading Slip..."
                       : isWuSession
                         ? "Upload Receipt & Submit for Approval →"
-                        : "Upload Payslip & Submit for Approval →"}
+                        : isDepositSession
+                          ? "Upload Payment Slip & Submit for Approval →"
+                          : "Upload Payslip & Submit for Approval →"}
                   </button>
                 ) : (
                   <button
@@ -4409,7 +4511,9 @@ export function ClientPortalDashboard() {
                           ? "Proceed with Bank Transfer →"
                           : selectedGateway === "WESTERN_UNION"
                             ? "Proceed with Western Union →"
-                            : "Continue with PayHere →"}
+                            : selectedGateway === "BANK_DEPOSIT"
+                              ? "Proceed with Bank Deposit →"
+                              : "Continue with PayHere →"}
                   </button>
                 )
               )}

@@ -32,6 +32,11 @@ export function getPaymentProvidersStatus(): Record<PaymentProvider, ProviderSta
       mode: "direct_transfer",
       missingEnv: [],
     },
+    BANK_DEPOSIT: {
+      configured: true,
+      mode: "branch_deposit",
+      missingEnv: [],
+    },
   };
 }
 

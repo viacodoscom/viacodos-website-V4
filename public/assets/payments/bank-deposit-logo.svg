@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 80" width="260" height="80" role="img" aria-label="Bank Deposit">
+  <rect width="260" height="80" rx="10" fill="#ffffff" />
+  <g transform="translate(18, 16)">
+    <polygon points="24,2 46,14 2,14" fill="#0F766E" />
+    <rect x="6" y="17" width="6" height="20" rx="1" fill="#0A192F" />
+    <rect x="21" y="17" width="6" height="20" rx="1" fill="#0A192F" />
+    <rect x="36" y="17" width="6" height="20" rx="1" fill="#0A192F" />
+    <rect x="2" y="39" width="44" height="5" rx="1.5" fill="#0F766E" />
+  </g>
+  <text x="76" y="37" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="20" font-weight="800" fill="#0A192F" letter-spacing="0.4">BANK</text>
+  <text x="76" y="59" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="20" font-weight="800" fill="#0F766E" letter-spacing="0.4">DEPOSIT</text>
+</svg>
+

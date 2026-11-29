@@ -321,7 +321,9 @@ export function AdminBillingPlansPanel({
                 const isPendingApproval = tx.status === "PENDING_APPROVAL";
                 const isPaid = tx.status === "PAID";
                 const isManualProvider =
-                  tx.provider === "BANK_TRANSFER" || tx.provider === "WESTERN_UNION";
+                  tx.provider === "BANK_TRANSFER" ||
+                  tx.provider === "WESTERN_UNION" ||
+                  tx.provider === "BANK_DEPOSIT";
                 const isBankAwaitingUpload =
                   isManualProvider && tx.status === "PENDING" && !tx.bankSlipPath;
                 const isBankExpired =
@@ -361,7 +363,9 @@ export function AdminBillingPlansPanel({
                               ? "Bank Transfer"
                               : tx.provider === "WESTERN_UNION"
                                 ? "Western Union"
-                                : tx.provider}
+                                : tx.provider === "BANK_DEPOSIT"
+                                  ? "Bank Deposit"
+                                  : tx.provider}
                           </strong>
                           {tx.externalRef ? ` · ${tx.externalRef}` : ""}
                           {tx.bankSlipName ? ` · Uploaded File: ${tx.bankSlipName}` : ""}

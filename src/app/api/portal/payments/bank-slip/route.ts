@@ -5,6 +5,7 @@ import { validateAndScanUploadBuffer } from "@/lib/security";
 import { storeFileBytes } from "@/lib/storage";
 import {
   attachBankTransferSlip,
+  getManualProviderDisplayName,
   getPaymentTransactionByOrderRef,
   isManualTransferProvider,
 } from "@/lib/payment-store";
@@ -41,8 +42,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Payment receipt session not found." }, { status: 404 });
     }
     const isWesternUnion = existing.provider === "WESTERN_UNION";
-    const methodLabel = isWesternUnion ? "Western Union" : "Bank Transfer";
-    const docLabel = isWesternUnion ? "Western Union Receipt" : "Bank Payslip";
+    const isBankDeposit = existing.provider === "BANK_DEPOSIT";
+    const methodLabel = getManualProviderDisplayName(existing.provider);
+    const docLabel = isWesternUnion
+      ? "Western Union Receipt"
+      : isBankDeposit
+        ? "Bank Deposit Slip"
+        : "Bank Payslip";
 
     const buffer = Buffer.from(await file.arrayBuffer());
     const lowerName = file.name.toLowerCase();
@@ -89,7 +95,11 @@ export async function POST(req: NextRequest) {
     await recordAuditLog({
       actorEmail: session.email,
       actorRole: "CLIENT",
-      action: isWesternUnion ? "WESTERN_UNION_SLIP_UPLOADED" : "BANK_SLIP_UPLOADED",
+      action: isWesternUnion
+        ? "WESTERN_UNION_SLIP_UPLOADED"
+        : isBankDeposit
+          ? "BANK_DEPOSIT_SLIP_UPLOADED"
+          : "BANK_SLIP_UPLOADED",
       entityType: "PaymentTransaction",
       entityId: result.transaction.id,
       entityLabel: `${orderRef} (${existing.provider})`,
