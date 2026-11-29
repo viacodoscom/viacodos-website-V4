@@ -27,6 +27,7 @@ import {
   Landmark,
 } from "lucide-react";
 import { PortalManagementConnectPanel } from "@/components/PortalManagementConnectPanel";
+import { INITIAL_DEPOSIT_CAP_USD, isCappedInitialDeposit } from "@/lib/billing-math";
 import {
   MeetingTimeWithAllTimezones,
   TimezoneSlotPicker,
@@ -104,14 +105,19 @@ type PaymentGatewayId = "PAYHERE" | "BANK_TRANSFER" | "WESTERN_UNION";
 interface BankTransferInfo {
   beneficiaryName: string;
   bankName: string;
+  bankAddress?: string;
+  country?: string;
   accountNumber: string;
   swiftCode: string;
+  branchCode?: string;
+  bankCode?: string;
   branchName: string;
   instructions: string;
 }
 
 interface WesternUnionInfo {
   receiverName: string;
+  nicNumber?: string;
   country: string;
   city: string;
   contactEmail: string;
@@ -595,7 +601,7 @@ export function ClientPortalDashboard() {
       setTransferRefInput("");
       await loadPaymentInfo();
     } catch {
-      setPaymentError("Network error starting 20-minute transfer upload window.");
+      setPaymentError("Network error starting 45-minute transfer upload window.");
     } finally {
       setProcessingGateway(false);
     }
@@ -606,7 +612,7 @@ export function ClientPortalDashboard() {
     const isWu = bankTransferSession.provider === "WESTERN_UNION";
     const methodLabel = isWu ? "Western Union" : "Bank Transfer";
     if (bankCountdownSec <= 0) {
-      setPaymentError(`The 20-minute upload window has expired. Please try again with a new ${methodLabel} attempt.`);
+      setPaymentError(`The 45-minute upload window has expired. Please try again with a new ${methodLabel} attempt.`);
       return;
     }
     if (isWu && transferRefInput.trim().length < 3) {
@@ -1589,7 +1595,7 @@ export function ClientPortalDashboard() {
                             <Clock className="h-5 w-5 text-amber-700 shrink-0 mt-0.5" />
                             <div>
                               <strong>Awaiting Admin Price &amp; Plan Setup:</strong>{" "}
-                              Agreements are complete. Via Codos Admin is finalizing your agreed pricing plan (Monthly, Weekly, or Task-Based). Once published, your <strong>5% initial payment</strong> will appear here. Meanwhile, you can communicate with Via Codos Management anytime.
+                              Agreements are complete. Via Codos Admin is finalizing your agreed pricing plan (Monthly, Weekly, or Task-Based). Once published, your <strong>initial deposit (5% up to $3,600, or $135 above $3,600)</strong> will appear here. Meanwhile, you can communicate with Via Codos Management anytime.
                             </div>
                           </div>
                           <button
@@ -1602,6 +1608,10 @@ export function ClientPortalDashboard() {
                         </div>
                       );
                     }
+
+                    const isCapped = isCappedInitialDeposit(plan!.fullMonthlyRateUsd);
+                    const initTag = isCapped ? `$${INITIAL_DEPOSIT_CAP_USD} Cap (> $3,600)` : "5%";
+                    const balTag = isCapped ? "Remaining Balance" : "95%";
 
                     return (
                       <div className="rounded-xl border-2 border-[#1D4ED8] bg-sky-50/70 p-4 flex flex-wrap items-center justify-between gap-4">
@@ -1617,7 +1627,7 @@ export function ClientPortalDashboard() {
                               <strong>PayHere, Bank Transfer, or Western Union</strong> to unlock direct engineer chat &amp; task assignment.
                             </div>
                             <div className="text-[11px] text-slate-600">
-                              Agreed Price: <strong>${plan!.fullMonthlyRateUsd.toLocaleString()}</strong> · Initial (5%): <strong>${plan!.initialDepositUsd.toLocaleString()}</strong> · After 1st {unitWord} finishes (95%): <strong>${plan!.firstMonthBalanceUsd.toLocaleString()}</strong> · Next {unitWord}s onward: <strong>100% (${plan!.fullMonthlyRateUsd.toLocaleString()})</strong>
+                              Agreed Price: <strong>${plan!.fullMonthlyRateUsd.toLocaleString()}</strong> · Initial ({initTag}): <strong>${plan!.initialDepositUsd.toLocaleString()}</strong> · After 1st {unitWord} finishes ({balTag}): <strong>${plan!.firstMonthBalanceUsd.toLocaleString()}</strong> · Next {unitWord}s onward: <strong>100% (${plan!.fullMonthlyRateUsd.toLocaleString()})</strong>
                             </div>
                           </div>
                         </div>
@@ -2248,12 +2258,16 @@ export function ClientPortalDashboard() {
                             {!priceReady ? (
                               <p className="text-xs text-slate-500">
                                 After completing your Management Meeting, Admin sets your{" "}
-                                <strong>Monthly / Weekly / Task-Based</strong> price. Initial 5% payment appears here once Admin publishes the price.
+                                <strong>Monthly / Weekly / Task-Based</strong> price. Your initial deposit (5% up to $3,600, or $135 above $3,600) appears here once Admin publishes the price.
                               </p>
                             ) : (
                               <p className="text-xs text-slate-500">
                                 <strong>{dueLabel}:</strong> Pay{" "}
-                                <strong>${dueAmt.toLocaleString()} USD</strong> (5% initial of ${plan!.fullMonthlyRateUsd.toLocaleString()}). Remaining 95% is paid after 1st finish, then 100% onward.
+                                <strong>${dueAmt.toLocaleString()} USD</strong> (
+                                {isCappedInitialDeposit(plan!.fullMonthlyRateUsd)
+                                  ? `$${INITIAL_DEPOSIT_CAP_USD} fixed cap for > $3,600 rate`
+                                  : `5% initial of $${plan!.fullMonthlyRateUsd.toLocaleString()}`}
+                                ). Remaining balance is paid after 1st finish, then 100% onward.
                               </p>
                             )}
                           </div>
@@ -2273,7 +2287,7 @@ export function ClientPortalDashboard() {
                             className="w-full rounded-full bg-[#1D4ED8] py-2 text-xs font-bold text-white hover:bg-[#0A192F] disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed transition"
                           >
                             {step6ReadyToPay
-                              ? `Pay 5% Deposit ($${dueAmt.toLocaleString()}) →`
+                              ? `Pay ${isCappedInitialDeposit(plan!.fullMonthlyRateUsd) ? "$135" : "5%"} Deposit ($${dueAmt.toLocaleString()}) →`
                               : !allSigsSigned
                                 ? "Sign Contract First"
                                 : !engineerContractSigned
@@ -2424,7 +2438,7 @@ export function ClientPortalDashboard() {
                               ) : (
                                 <>
                                   <strong>Complete Payment to Assign Tasks &amp; Message Engineer Directly:</strong>{" "}
-                                  Until your Initial 5% Step 6 Payment is completed (<strong>HIRED</strong>), you can only communicate with <strong>Via Codos Management</strong>. Direct engineer chat and task assignment unlock right after payment.
+                                  Until your Initial Step 6 Deposit Payment is completed (<strong>HIRED</strong>), you can only communicate with <strong>Via Codos Management</strong>. Direct engineer chat and task assignment unlock right after payment.
                                 </>
                               )}
                             </div>
@@ -2918,7 +2932,7 @@ export function ClientPortalDashboard() {
                 Monthly, Weekly &amp; Task-Based Payment Schedules ({billingPlans.length})
               </h4>
               <span className="text-[11px] text-slate-500">
-                Admin-configured pricing: 5% Initial → 95% After 1st Finish → 100% Onward
+                Admin-configured pricing: 5% (≤ $3,600) or $135 (&gt; $3,600) Initial → Remaining Balance → 100% Onward
               </span>
             </div>
 
@@ -2983,7 +2997,7 @@ export function ClientPortalDashboard() {
                           </h5>
                           {!priceReady ? (
                             <p className="text-xs text-amber-800 font-medium pt-1">
-                              Admin has not finalized and published the agreed price yet. Once published after your Management Meeting, full breakdown &amp; 5% initial payment appear here.
+                              Admin has not finalized and published the agreed price yet. Once published after your Management Meeting, full breakdown &amp; initial deposit appear here.
                             </p>
                           ) : (
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 text-[11px] text-slate-600">
@@ -2991,10 +3005,10 @@ export function ClientPortalDashboard() {
                                 Agreed {pTypeLabel} Price: <strong className="text-[#0A0F1A]">${plan.fullMonthlyRateUsd.toLocaleString()}/{unitWord}</strong>
                               </div>
                               <div>
-                                Initial Deposit (5%): <strong className="text-[#0A0F1A]">${plan.initialDepositUsd.toLocaleString()}</strong>
+                                Initial Deposit ({isCappedInitialDeposit(plan.fullMonthlyRateUsd) ? "$135 > $3,600" : "5%"}): <strong className="text-[#0A0F1A]">${plan.initialDepositUsd.toLocaleString()}</strong>
                               </div>
                               <div>
-                                After 1st {unitWord} (95%): <strong className="text-[#0A0F1A]">${plan.firstMonthBalanceUsd.toLocaleString()}</strong>
+                                After 1st {unitWord} ({isCappedInitialDeposit(plan.fullMonthlyRateUsd) ? "Balance" : "95%"}): <strong className="text-[#0A0F1A]">${plan.firstMonthBalanceUsd.toLocaleString()}</strong>
                               </div>
                               <div>
                                 Due Date (Next {unitWord}s 100%): <strong className="text-[#1D4ED8]">{plan.nextDueDate}</strong>
@@ -3937,12 +3951,12 @@ export function ClientPortalDashboard() {
 
         return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto">
-          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl space-y-5 my-auto max-h-[92vh] overflow-y-auto">
+          <div className="w-full max-w-2xl rounded-2xl bg-white p-6 sm:p-7 shadow-2xl space-y-5 my-auto max-h-[94vh] overflow-y-auto">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="text-[11px] font-bold uppercase tracking-wider text-[#1D4ED8]">
                   {bankTransferSession
-                    ? `${sessionMethodLabel} — 20-Minute ${isWuSession ? "Receipt" : "Payslip"} Upload (Attempt ${bankTransferSession.attemptNumber} of ${maxManualAttempts})`
+                    ? `${sessionMethodLabel} — 45-Minute ${isWuSession ? "Receipt" : "Payslip"} Upload (Attempt ${bankTransferSession.attemptNumber} of ${maxManualAttempts})`
                     : "Choose Payment Gateway"}
                 </div>
                 <h3 className="font-heading text-lg font-bold text-[#0A0F1A] mt-0.5">
@@ -3982,14 +3996,14 @@ export function ClientPortalDashboard() {
                     {
                       id: "BANK_TRANSFER" as const,
                       name: "Bank Transfer",
-                      desc: "Direct Wire / SWIFT Deposit · 20-Min Payslip Upload (Up to 3 Attempts)",
+                      desc: "Direct Wire / SWIFT Deposit · 45-Min Payslip Upload (Up to 3 Attempts)",
                       logo: "/assets/payments/bank-transfer-logo.png",
                       darkBg: false,
                     },
                     {
                       id: "WESTERN_UNION" as const,
                       name: "Western Union",
-                      desc: "Global Money Transfer (MTCN) · 20-Min Receipt Upload (Up to 3 Attempts)",
+                      desc: "Global Money Transfer (MTCN) · 45-Min Receipt Upload (Up to 3 Attempts)",
                       logo: "/assets/payments/western-union-logo.png",
                       darkBg: false,
                     },
@@ -4121,48 +4135,97 @@ export function ClientPortalDashboard() {
                     </span>
                   </div>
 
-                  {isWu ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-slate-700 bg-white rounded-lg border border-slate-200 p-3">
-                      <div>
-                        <strong>Receiver Name:</strong> {westernUnionDetails?.receiverName || "Via Codos (Pvt) Ltd"}
+                  {(() => {
+                    const bankFields = [
+                      { label: "Beneficiary Name", value: bankDetails?.beneficiaryName || "VIA CODOS (PVT) LTD", tone: "bold" },
+                      { label: "Bank Name", value: bankDetails?.bankName || "Hatton National Bank PLC (HNB)", tone: "bold" },
+                      { label: "Bank Address", value: bankDetails?.bankAddress || "Galle Branch", tone: "normal" },
+                      { label: "Country", value: bankDetails?.country || "Sri Lanka", tone: "normal" },
+                      { label: "Account Number", value: bankDetails?.accountNumber || "013010035641", tone: "accent" },
+                      { label: "SWIFT / BIC Code", value: bankDetails?.swiftCode || "HBLILKLX", tone: "accent" },
+                      { label: "Branch Code", value: bankDetails?.branchCode || "013", tone: "mono" },
+                      { label: "Bank Code", value: bankDetails?.bankCode || "7083", tone: "mono" },
+                    ];
+                    const bankCard = (title: string) => (
+                      <div className="bg-white rounded-xl border border-slate-300 p-4 sm:p-5 space-y-3 shadow-xs">
+                        <div className="text-xs font-extrabold uppercase tracking-wider text-[#1D4ED8] border-b border-slate-100 pb-2">
+                          {title}
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-sm text-slate-800">
+                          {bankFields.map((field) => (
+                            <div key={field.label}>
+                              <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                                {field.label}
+                              </div>
+                              <div
+                                className={`mt-0.5 select-all ${
+                                  field.tone === "accent"
+                                    ? "font-mono text-base font-extrabold text-[#1D4ED8]"
+                                    : field.tone === "mono"
+                                      ? "font-mono text-sm font-bold text-[#0A0F1A]"
+                                      : field.tone === "bold"
+                                        ? "font-bold text-[#0A0F1A]"
+                                        : "font-semibold text-[#0A0F1A]"
+                                }`}
+                              >
+                                {field.value}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
                       </div>
-                      <div>
-                        <strong>Country:</strong> {westernUnionDetails?.country || "Sri Lanka"}
+                    );
+
+                    return isWu ? (
+                      <div className="space-y-3">
+                        <div className="bg-white rounded-xl border border-slate-300 p-4 sm:p-5 space-y-3 shadow-xs">
+                          <div className="text-xs font-extrabold uppercase tracking-wider text-[#1D4ED8] border-b border-slate-100 pb-2">
+                            Western Union Receiver Details
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-sm text-slate-800">
+                            <div>
+                              <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Name on NIC</div>
+                              <div className="font-bold text-[#0A0F1A] mt-0.5 select-all">
+                                {westernUnionDetails?.receiverName || "Mohemed Risam Mohemed Aabid"}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">NIC Number</div>
+                              <div className="font-mono text-base font-extrabold text-[#1D4ED8] mt-0.5 select-all">
+                                {westernUnionDetails?.nicNumber || "200406700829"}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Country</div>
+                              <div className="font-semibold text-[#0A0F1A] mt-0.5 select-all">
+                                {westernUnionDetails?.country || "Sri Lanka"}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">Support Email</div>
+                              <div className="font-semibold text-[#0A0F1A] mt-0.5 select-all">
+                                {westernUnionDetails?.contactEmail || supportEmail}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                        {bankCard("Additional Bank Details (If Needed)")}
                       </div>
-                      <div>
-                        <strong>City:</strong> {westernUnionDetails?.city || "Galle / Colombo"}
-                      </div>
-                      <div>
-                        <strong>Support Email:</strong> {westernUnionDetails?.contactEmail || supportEmail}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-slate-700 bg-white rounded-lg border border-slate-200 p-3">
-                      <div>
-                        <strong>Beneficiary:</strong> {bankDetails?.beneficiaryName || "Via Codos (Pvt) Ltd"}
-                      </div>
-                      <div>
-                        <strong>Bank:</strong> {bankDetails?.bankName || "Commercial Bank / Global Wire"}
-                      </div>
-                      <div>
-                        <strong>Account / IBAN:</strong> {bankDetails?.accountNumber || supportEmail}
-                      </div>
-                      <div>
-                        <strong>SWIFT / Branch:</strong> {bankDetails?.swiftCode || "Check Invoice"} ({bankDetails?.branchName || "Galle"})
-                      </div>
-                    </div>
-                  )}
+                    ) : (
+                      bankCard("Bank Account Details for Wire / Direct Deposit")
+                    );
+                  })()}
 
                   <p className="text-[11px] text-slate-600">
                     {isWu ? (
                       <>
                         {westernUnionDetails?.instructions ||
-                          "Send funds in USD via Western Union, then enter your MTCN reference and upload your receipt photo or PDF before the 20-minute timer expires."}{" "}
+                          "Send funds in USD via Western Union, then enter your MTCN reference and upload your receipt photo or PDF before the 45-minute timer expires."}{" "}
                         Amount: <strong>${bankTransferSession.amountUsd.toLocaleString()} USD</strong>. Admin will verify your MTCN &amp; receipt to unlock access.
                       </>
                     ) : (
                       <>
-                        Complete your bank transfer for <strong>${bankTransferSession.amountUsd.toLocaleString()} USD</strong> and upload your <strong>Bank Payslip / Digital Payslip</strong> before the 20-minute timer expires. After uploading, Admin will review your payslip and approve to unlock task assignment.
+                        Complete your bank transfer for <strong>${bankTransferSession.amountUsd.toLocaleString()} USD</strong> and upload your <strong>Bank Payslip / Digital Payslip</strong> before the 45-minute timer expires. After uploading, Admin will review your payslip and approve to unlock task assignment.
                       </>
                     )}
                   </p>
@@ -4171,7 +4234,7 @@ export function ClientPortalDashboard() {
                     attemptsRemaining > 0 ? (
                       <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-950 space-y-2">
                         <div className="font-bold">
-                          The 20-minute transfer upload window expired (Attempt {failedUsed} of {maxManualAttempts} failed).
+                          The 45-minute transfer upload window expired (Attempt {failedUsed} of {maxManualAttempts} failed).
                         </div>
                         <div className="text-[11px]">
                           You have <strong>{attemptsRemaining}</strong> attempt{attemptsRemaining === 1 ? "" : "s"} remaining.

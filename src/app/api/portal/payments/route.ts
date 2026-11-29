@@ -232,7 +232,7 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const expiresAt = new Date(Date.now() + 20 * 60 * 1000).toISOString();
+      const expiresAt = new Date(Date.now() + 45 * 60 * 1000).toISOString();
       const tx = await createPaymentTransaction({
         clientId: client.id,
         purpose,

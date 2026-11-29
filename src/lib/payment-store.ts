@@ -9,6 +9,12 @@ import {
 import { payProjectTaskUnit } from "@/lib/project-task-store";
 import { generateMonthlyPayslipPdf } from "@/lib/payslip-pdf";
 import { generateMonthlyInvoicePdf } from "@/lib/invoice-pdf";
+import {
+  INITIAL_DEPOSIT_CAP_USD,
+  INITIAL_DEPOSIT_PERCENT_THRESHOLD_USD,
+  computeInitialDepositUsd,
+  isCappedInitialDeposit,
+} from "@/lib/billing-math";
 
 export type PaymentProvider = "PAYHERE" | "BANK_TRANSFER" | "WESTERN_UNION";
 export const MAX_MANUAL_TRANSFER_ATTEMPTS = 3;
@@ -109,7 +115,7 @@ export function computeBillingBreakdown(
 } {
   const planType = normalizeBillingPlanType(planTypeRaw);
   const cleanTotal = Math.max(0, Math.round(totalPriceUsd));
-  const initialDepositUsd = Math.round(cleanTotal * 0.05);
+  const initialDepositUsd = computeInitialDepositUsd(cleanTotal);
   const afterFinishBalanceUsd = Math.max(0, cleanTotal - initialDepositUsd);
   return {
     planType,
@@ -188,7 +194,7 @@ export function isPlanCollaborationLocked(plan: Pick<MonthlyBillingPlanRow, "pay
   return Boolean(Number(plan.paymentGateLocked ?? 0) === 1 || plan.paymentGateLocked === true);
 }
 
-const PAYMENT_SCHEMA_VERSION = 4;
+const PAYMENT_SCHEMA_VERSION = 5;
 
 const globalForPay = globalThis as unknown as {
   __vcPaymentSchemaReady?: Promise<void>;
@@ -252,13 +258,17 @@ export function getCycleDueDetails(plan: MonthlyBillingPlanRow): {
     };
   }
 
+  const isCapped = isCappedInitialDeposit(plan.fullMonthlyRateUsd);
+  const initTag = isCapped ? `$${INITIAL_DEPOSIT_CAP_USD} Cap` : "5%";
+  const balTag = isCapped ? "Remaining Balance" : "Remaining 95%";
+
   if (plan.currentCycleNumber <= 0) {
     return {
       amountUsd: plan.initialDepositUsd,
       cycleLabel:
         planType === "TASK_BASED"
-          ? "Initial Pipeline Deposit (5% — Task Start)"
-          : `Initial Pipeline Deposit (5% — 1st ${unitSingular}${ofSuffix})`,
+          ? `Initial Pipeline Deposit (${initTag} — Task Start)`
+          : `Initial Pipeline Deposit (${initTag} — 1st ${unitSingular}${ofSuffix})`,
       purpose: "STAFF_ONBOARDING",
       planType,
       priceConfigured: true,
@@ -270,8 +280,8 @@ export function getCycleDueDetails(plan: MonthlyBillingPlanRow): {
       amountUsd: bal,
       cycleLabel:
         planType === "TASK_BASED"
-          ? "Remaining 95% After Task 1 Finish"
-          : `Remaining 95% After 1st ${unitSingular}${ofSuffix} Finish`,
+          ? `${balTag} After Task 1 Finish`
+          : `${balTag} After 1st ${unitSingular}${ofSuffix} Finish`,
       purpose: "STAFF_MONTH_END",
       planType,
       priceConfigured: true,
@@ -426,6 +436,43 @@ async function initPaymentTables(): Promise<void> {
       "updatedAt" TEXT NOT NULL
     )
   `);
+
+  // Reconcile any unpaid Cycle 0 plan > $3,600 that still has the legacy 5% initial deposit to $135 cap
+  const legacyCappedCandidates = await prisma.$queryRaw<
+    Array<{ id: string; fullMonthlyRateUsd: number; initialDepositUsd: number }>
+  >`
+    SELECT "id", "fullMonthlyRateUsd", "initialDepositUsd"
+    FROM "MonthlyBillingPlan"
+    WHERE "currentCycleNumber" = 0
+      AND "lastPaidAt" IS NULL
+      AND "isPriceConfigured" = 1
+      AND "fullMonthlyRateUsd" > ${INITIAL_DEPOSIT_PERCENT_THRESHOLD_USD}
+  `;
+  const reconcileNow = new Date().toISOString();
+  for (const row of legacyCappedCandidates) {
+    const legacyFivePct = Math.round(row.fullMonthlyRateUsd * 0.05);
+    if (
+      row.initialDepositUsd !== INITIAL_DEPOSIT_CAP_USD &&
+      row.initialDepositUsd === legacyFivePct
+    ) {
+      const updatedBal = Math.max(0, row.fullMonthlyRateUsd - INITIAL_DEPOSIT_CAP_USD);
+      await prisma.$executeRaw`
+        UPDATE "MonthlyBillingPlan"
+        SET "initialDepositUsd" = ${INITIAL_DEPOSIT_CAP_USD},
+            "firstMonthBalanceUsd" = ${updatedBal},
+            "updatedAt" = ${reconcileNow}
+        WHERE "id" = ${row.id}
+      `;
+      await prisma.$executeRaw`
+        UPDATE "BillingInvoice"
+        SET "amountUsd" = ${INITIAL_DEPOSIT_CAP_USD},
+            "cycleLabel" = ${`Initial Pipeline Deposit ($${INITIAL_DEPOSIT_CAP_USD} Cap — 1st Cycle)`},
+            "pdfPath" = ${null},
+            "updatedAt" = ${reconcileNow}
+        WHERE "planId" = ${row.id} AND "cycleNumber" = 0 AND "status" = 'OPEN'
+      `;
+    }
+  }
 }
 
 export async function ensurePaymentSchema(): Promise<void> {
@@ -1122,7 +1169,7 @@ export async function attachBankTransferSlip(input: {
     `;
     return {
       ok: false,
-      error: `The 20-minute ${methodName.toLowerCase()} upload window has expired. Please start a new ${methodName} attempt.`,
+      error: `The 45-minute ${methodName.toLowerCase()} upload window has expired. Please start a new ${methodName} attempt.`,
     };
   }
 
@@ -1179,7 +1226,7 @@ async function expireStaleBankTransferSessions(): Promise<void> {
   await prisma.$executeRaw`
     UPDATE "PaymentTransaction"
     SET "status" = ${"FAILED"},
-        "externalRef" = COALESCE("externalRef", '20-min upload window expired — no receipt uploaded'),
+        "externalRef" = COALESCE("externalRef", '45-min upload window expired — no receipt uploaded'),
         "updatedAt" = ${now}
     WHERE "provider" IN ('BANK_TRANSFER', 'WESTERN_UNION')
       AND "status" = 'PENDING'
@@ -1206,7 +1253,7 @@ export async function countFailedManualTransferAttempts(input: {
     await prisma.$executeRaw`
       UPDATE "PaymentTransaction"
       SET "status" = ${"FAILED"},
-          "externalRef" = COALESCE("externalRef", '20-min upload window expired — no receipt uploaded'),
+          "externalRef" = COALESCE("externalRef", '45-min upload window expired — no receipt uploaded'),
           "updatedAt" = ${now}
       WHERE "orderRef" = ${input.retryOrderRef}
         AND "clientId" = ${input.clientId}
@@ -1319,12 +1366,15 @@ export async function markPaymentTransactionPaid(
 
       const progression = computeNextBillingStateOnSettlement(plan);
       if (plan.currentCycleNumber === 0) {
+        const initTag = isCappedInitialDeposit(plan.fullMonthlyRateUsd)
+          ? `$${INITIAL_DEPOSIT_CAP_USD} Cap`
+          : "5%";
         cycleLabel =
           planType === "TASK_BASED"
-            ? "Initial Pipeline Deposit (5% — Task Start)"
+            ? `Initial Pipeline Deposit (${initTag} — Task Start)`
             : planType === "WEEKLY"
-              ? "Initial Pipeline Deposit (5% — Week 1 Start)"
-              : "Initial Pipeline Deposit (5% — Month 1 Start)";
+              ? `Initial Pipeline Deposit (${initTag} — Week 1 Start)`
+              : `Initial Pipeline Deposit (${initTag} — Month 1 Start)`;
       } else {
         cycleLabel = getCycleDueDetails(plan).cycleLabel;
       }

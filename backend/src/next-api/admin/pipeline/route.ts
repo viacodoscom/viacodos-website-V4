@@ -1203,12 +1203,15 @@ export async function POST(req: NextRequest) {
             : updatedDue.planType === "TASK_BASED"
               ? "task"
               : "month";
+        const isCappedDeposit = updated.fullMonthlyRateUsd > 3600;
+        const initTag = isCappedDeposit ? "$135 Flat (> $3,600)" : "5%";
+        const balTag = isCappedDeposit ? "Remaining Balance" : "95%";
         try {
           await dispatchEmail({
             toEmail: client.email,
             ccEmail: await lookupAdminNotifyEmail(),
             subject: `${wasConfigured ? "Updated" : "Published"} Payment Plan (${planTypeLabel}): ${updated.profileCode}`,
-            bodyText: `Dear ${client.name},\n\nVia Codos Management has ${wasConfigured ? "updated" : "set"} your engagement pricing for ${updated.profileCode} (${updated.roleTitle}).\n\nPlan Type: ${planTypeLabel}\nFull Agreed Rate: $${updated.fullMonthlyRateUsd.toLocaleString()} USD / ${cycleUnit}\n- Initial Pipeline Deposit (5%): $${updated.initialDepositUsd.toLocaleString()} USD\n- After 1st ${cycleUnit} finishes (95%): $${updated.firstMonthBalanceUsd.toLocaleString()} USD\n- Subsequent ${cycleUnit}s (100%): $${updated.fullMonthlyRateUsd.toLocaleString()} USD\n\nCurrent Amount Due (${updatedDue.cycleLabel}): $${updatedDue.amountUsd.toLocaleString()} USD (Due: ${updated.nextDueDate})\n\nView and settle in your Client Portal (/portal -> Payments).\n\nRegards,\nVia Codos Finance`,
+            bodyText: `Dear ${client.name},\n\nVia Codos Management has ${wasConfigured ? "updated" : "set"} your engagement pricing for ${updated.profileCode} (${updated.roleTitle}).\n\nPlan Type: ${planTypeLabel}\nFull Agreed Rate: $${updated.fullMonthlyRateUsd.toLocaleString()} USD / ${cycleUnit}\n- Initial Pipeline Deposit (${initTag}): $${updated.initialDepositUsd.toLocaleString()} USD\n- After 1st ${cycleUnit} finishes (${balTag}): $${updated.firstMonthBalanceUsd.toLocaleString()} USD\n- Subsequent ${cycleUnit}s (100%): $${updated.fullMonthlyRateUsd.toLocaleString()} USD\n\nCurrent Amount Due (${updatedDue.cycleLabel}): $${updatedDue.amountUsd.toLocaleString()} USD (Due: ${updated.nextDueDate})\n\nView and settle in your Client Portal (/portal -> Payments).\n\nRegards,\nVia Codos Finance`,
             relatedEntity: `MonthlyBillingPlan:${updated.id}`,
           });
         } catch (emailErr) {
@@ -1220,7 +1223,7 @@ export async function POST(req: NextRequest) {
             recipientId: client.id,
             category: "PAYMENT",
             title: `${wasConfigured ? "Pricing Updated" : "Payment Plan Ready"} (${planTypeLabel}): ${updated.profileCode}`,
-            message: `Admin set $${updated.fullMonthlyRateUsd.toLocaleString()} (${planTypeLabel}) — 5% initial ($${updated.initialDepositUsd.toLocaleString()}), 95% after 1st ${cycleUnit} ($${updated.firstMonthBalanceUsd.toLocaleString()}), 100% next ${cycleUnit}s onward.`,
+            message: `Admin set $${updated.fullMonthlyRateUsd.toLocaleString()} (${planTypeLabel}) — ${initTag} initial ($${updated.initialDepositUsd.toLocaleString()}), ${balTag} after 1st ${cycleUnit} ($${updated.firstMonthBalanceUsd.toLocaleString()}), 100% next ${cycleUnit}s onward.`,
             linkUrl: "/portal",
           },
           {
@@ -1228,7 +1231,7 @@ export async function POST(req: NextRequest) {
             recipientId: "ALL_ADMINS",
             category: "PAYMENT",
             title: `Saved ${planTypeLabel} Plan (${updated.profileCode})`,
-            message: `Published $${updated.fullMonthlyRateUsd.toLocaleString()} (${updated.initialDepositUsd}/${updated.firstMonthBalanceUsd} 5%/95%) for ${client.companyName}.`,
+            message: `Published $${updated.fullMonthlyRateUsd.toLocaleString()} (${updated.initialDepositUsd}/${updated.firstMonthBalanceUsd} ${initTag}) for ${client.companyName}.`,
             linkUrl: "/admin",
           },
         ]);
@@ -1242,7 +1245,7 @@ export async function POST(req: NextRequest) {
         entityType: "MonthlyBillingPlan",
         entityId: updated.id,
         entityLabel: updated.profileCode,
-        summary: `Updated ${updatedDue.planType} plan (${updated.nextDueDate}) & pricing ($${updated.fullMonthlyRateUsd}, 5% $${updated.initialDepositUsd}, 95% $${updated.firstMonthBalanceUsd}) for ${updated.profileCode}.`,
+        summary: `Updated ${updatedDue.planType} plan (${updated.nextDueDate}) & pricing ($${updated.fullMonthlyRateUsd}, initial $${updated.initialDepositUsd}, balance $${updated.firstMonthBalanceUsd}) for ${updated.profileCode}.`,
       });
       return NextResponse.json({ plan: updated });
     }

@@ -10,6 +10,12 @@ import {
   Unlock,
   XCircle,
 } from "lucide-react";
+import {
+  INITIAL_DEPOSIT_CAP_USD,
+  INITIAL_DEPOSIT_PERCENT_THRESHOLD_USD,
+  computeInitialDepositUsd,
+  isCappedInitialDeposit,
+} from "@/lib/billing-math";
 
 interface AdminBillingPlansPanelProps {
   billingPlans: any[];
@@ -489,7 +495,7 @@ export function AdminBillingPlansPanel({
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
             Appears after the Client Management Meeting. Admin chooses{" "}
-            <strong>Monthly</strong> (enter how many months — cycle automates 5% → 95% → 100% until completed),{" "}
+            <strong>Monthly</strong> (enter how many months — cycle automates 5% up to $3,600 / $135 flat above $3,600 → Remaining Balance → 100% until completed),{" "}
             <strong>Weekly</strong> (enter how many weeks — cycle automates weekly), or{" "}
             <strong>Task-Based</strong> (stays manual after each task finishes). Due dates lock task assignment automatically and unlock automatically once payment succeeds; Admin can also manually Lock/Unlock tasks or inform the client anytime.
           </p>
@@ -588,15 +594,15 @@ export function AdminBillingPlansPanel({
                         onChange={(e) => {
                           const raw = e.target.value;
                           const num = Math.max(0, Math.round(Number(raw) || 0));
-                          const init5 = Math.round(num * 0.05);
-                          const bal95 = Math.max(0, num - init5);
+                          const initDep = computeInitialDepositUsd(num);
+                          const balRem = Math.max(0, num - initDep);
                           setPlanDrafts({
                             ...planDrafts,
                             [p.id]: {
                               ...draft,
                               fullMonthlyRateUsd: raw,
-                              initialDepositUsd: init5,
-                              firstMonthBalanceUsd: bal95,
+                              initialDepositUsd: initDep,
+                              firstMonthBalanceUsd: balRem,
                             },
                           });
                         }}
@@ -605,7 +611,9 @@ export function AdminBillingPlansPanel({
                     </div>
                     <div>
                       <label className="block text-[10px] font-bold text-slate-600 mb-1">
-                        Initial 5% ($)
+                        {isCappedInitialDeposit(Number(draft.fullMonthlyRateUsd))
+                          ? `Initial $${INITIAL_DEPOSIT_CAP_USD} Cap (> $${INITIAL_DEPOSIT_PERCENT_THRESHOLD_USD.toLocaleString()})`
+                          : `Initial 5% (≤ $${INITIAL_DEPOSIT_PERCENT_THRESHOLD_USD.toLocaleString()}) ($)`}
                       </label>
                       <input
                         type="number"
@@ -622,7 +630,9 @@ export function AdminBillingPlansPanel({
                     </div>
                     <div>
                       <label className="block text-[10px] font-bold text-slate-600 mb-1">
-                        After 1st {unitLabel} 95% ($)
+                        {isCappedInitialDeposit(Number(draft.fullMonthlyRateUsd))
+                          ? `After 1st ${unitLabel} Balance ($)`
+                          : `After 1st ${unitLabel} 95% ($)`}
                       </label>
                       <input
                         type="number"
@@ -705,9 +715,9 @@ export function AdminBillingPlansPanel({
                           {p.status === "COMPLETED"
                             ? `Completed (${p.totalDurationCycles} ${unitLabel}s Paid ✓)`
                               : p.currentCycleNumber <= 0
-                                ? `Now: Pipeline 5% Deposit`
+                                ? `Now: Pipeline ${isCappedInitialDeposit(Number(draft.fullMonthlyRateUsd)) ? `$${INITIAL_DEPOSIT_CAP_USD} Cap` : "5%"} Deposit`
                                 : p.currentCycleNumber === 1
-                                  ? `Now: 1st ${unitLabel} End (95%)`
+                                  ? `Now: 1st ${unitLabel} End (${isCappedInitialDeposit(Number(draft.fullMonthlyRateUsd)) ? "Balance" : "95%"})`
                                   : Number(draft.totalDurationCycles) > 0
                                     ? `Now: ${unitLabel} ${p.currentCycleNumber}/${draft.totalDurationCycles} (100%)`
                                     : `Now: ${unitLabel} ${p.currentCycleNumber} (100%)`}
@@ -718,15 +728,18 @@ export function AdminBillingPlansPanel({
 
                   {draft.planType !== "TASK_BASED" && Number(draft.fullMonthlyRateUsd) > 0 && (() => {
                     const tot = Math.max(0, Math.round(Number(draft.totalDurationCycles) || 0));
-                    const initAmt = Math.round(Number(draft.initialDepositUsd) || Math.round(Number(draft.fullMonthlyRateUsd) * 0.05));
-                    const balAmt = Math.round(Number(draft.firstMonthBalanceUsd) || Math.max(0, Number(draft.fullMonthlyRateUsd) - initAmt));
                     const fullAmt = Math.round(Number(draft.fullMonthlyRateUsd));
+                    const isCapped = isCappedInitialDeposit(fullAmt);
+                    const initAmt = Math.round(Number(draft.initialDepositUsd) || computeInitialDepositUsd(fullAmt));
+                    const balAmt = Math.round(Number(draft.firstMonthBalanceUsd) || Math.max(0, fullAmt - initAmt));
                     const uLower = unitLabel.toLowerCase();
                     return (
                       <div className="rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-[11px] text-[#0A192F] flex flex-wrap items-center gap-x-3 gap-y-1">
                         <strong>Auto Schedule:</strong>
                         <span>
-                          <strong>1st {unitLabel}:</strong> 5% (${initAmt.toLocaleString()}) in Pipeline → 95% (${balAmt.toLocaleString()}) at {uLower} 1 end
+                          <strong>1st {unitLabel}:</strong>{" "}
+                          {isCapped ? `$${INITIAL_DEPOSIT_CAP_USD} fixed cap` : "5%"} (${initAmt.toLocaleString()}) in Pipeline →{" "}
+                          {isCapped ? "Balance" : "95%"} (${balAmt.toLocaleString()}) at {uLower} 1 end
                         </span>
                         {tot === 1 ? (
                           <span className="text-emerald-800 font-semibold">→ Completes after {uLower} 1 ✓</span>

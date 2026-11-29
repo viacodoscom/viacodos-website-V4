@@ -37,14 +37,18 @@ export function getPaymentProvidersStatus(): Record<PaymentProvider, ProviderSta
 
 export function getBankTransferDetails() {
   return {
-    beneficiaryName: process.env.BANK_TRANSFER_ACCOUNT_NAME || "Via Codos (Pvt) Ltd",
-    bankName: process.env.BANK_TRANSFER_BANK_NAME || "Contact Via Codos Finance / Configured Bank",
-    accountNumber: process.env.BANK_TRANSFER_ACCOUNT_NO || "Available via info@viacodos.com",
-    swiftCode: process.env.BANK_TRANSFER_SWIFT || "Configured via .env (BANK_TRANSFER_SWIFT)",
-    branchName: process.env.BANK_TRANSFER_BRANCH || "Galle / Sri Lanka",
+    beneficiaryName: process.env.BANK_TRANSFER_ACCOUNT_NAME || "VIA CODOS (PVT) LTD",
+    bankName: process.env.BANK_TRANSFER_BANK_NAME || "Hatton National Bank PLC (HNB)",
+    bankAddress: process.env.BANK_TRANSFER_ADDRESS || "Galle Branch",
+    country: process.env.BANK_TRANSFER_COUNTRY || "Sri Lanka",
+    swiftCode: process.env.BANK_TRANSFER_SWIFT || "HBLILKLX",
+    accountNumber: process.env.BANK_TRANSFER_ACCOUNT_NO || "013010035641",
+    branchCode: process.env.BANK_TRANSFER_BRANCH_CODE || "013",
+    bankCode: process.env.BANK_TRANSFER_BANK_CODE || "7083",
+    branchName: process.env.BANK_TRANSFER_BRANCH || "Galle Branch, Sri Lanka",
     instructions:
       process.env.BANK_TRANSFER_INSTRUCTIONS ||
-      "Include your Profile Code & Order Reference in the transfer remarks, then submit your bank receipt/reference number below for Admin verification.",
+      "Include your Profile Code & Order Reference in the transfer remarks, then submit your bank payslip below for Admin verification.",
   };
 }
 
@@ -52,15 +56,14 @@ export function getWesternUnionDetails() {
   const contactEmail = (process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com").trim();
   return {
     receiverName:
-      process.env.WESTERN_UNION_RECEIVER_NAME ||
-      process.env.BANK_TRANSFER_ACCOUNT_NAME ||
-      "Via Codos (Pvt) Ltd",
+      process.env.WESTERN_UNION_RECEIVER_NAME || "Mohemed Risam Mohemed Aabid",
+    nicNumber: process.env.WESTERN_UNION_NIC || "200406700829",
     country: process.env.WESTERN_UNION_COUNTRY || "Sri Lanka",
-    city: process.env.WESTERN_UNION_CITY || "Galle / Colombo",
+    city: process.env.WESTERN_UNION_CITY || "Galle",
     contactEmail,
     instructions:
       process.env.WESTERN_UNION_INSTRUCTIONS ||
-      `Send via Western Union, enter your MTCN / Receipt Reference, and upload your Western Union receipt within 20 minutes. Need help? Contact ${contactEmail}.`,
+      `Send via Western Union to the receiver below, enter your MTCN / Receipt Reference, and upload your Western Union receipt within 45 minutes. Need help? Contact ${contactEmail}.`,
   };
 }
 

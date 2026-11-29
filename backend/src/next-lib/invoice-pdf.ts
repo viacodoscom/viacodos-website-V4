@@ -248,7 +248,8 @@ export async function generateMonthlyInvoicePdf(
   const instrLines = [
     `Settle online in your Via Codos Client Portal > Payments tab (PayHere),`,
     `or remit bank transfer within thirty (30) days of the invoice date to:`,
-    `Account Name: Via Codos (Pvt) Ltd · Reference: ${input.invoiceNo} — quote on all remittances`,
+    `Beneficiary: VIA CODOS (PVT) LTD · Hatton National Bank PLC (HNB), Galle Branch, Sri Lanka`,
+    `Account No: 013010035641 · SWIFT/BIC: HBLILKLX · Bank Code: 7083 · Branch Code: 013 · Ref: ${input.invoiceNo}`,
     input.paidOrderRef ? `Settled Gateway Receipt Reference: ${input.paidOrderRef}` : "",
   ].filter(Boolean);
 

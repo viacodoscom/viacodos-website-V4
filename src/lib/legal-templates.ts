@@ -187,8 +187,8 @@ export const PIPELINE_AGREEMENT_SPECS: PipelineAgreementSpec[] = [
 <h3>3. Commercial Terms</h3>
 <table>
   <tbody>
-    <tr><td><strong>Engagement Fee</strong></td><td>USD \${{monthlyRateUsd}} / cycle (5% Initial Pipeline Deposit at onboarding; 95% remaining after 1st month/week/task finishes; 100% per subsequent cycle via Client Portal Payments tab)</td></tr>
-    <tr><td><strong>Payment Gateways</strong></td><td>PayHere · Bank Transfer (with official PDF Monthly Payslips)</td></tr>
+    <tr><td><strong>Engagement Fee</strong></td><td>USD \${{monthlyRateUsd}} / cycle (5% Initial Pipeline Deposit up to USD $3,600, or USD $135 flat deposit above USD $3,600 at onboarding; remaining balance after 1st month/week/task finishes; 100% per subsequent cycle via Client Portal Payments tab)</td></tr>
+    <tr><td><strong>Payment Gateways</strong></td><td>PayHere · Bank Transfer · Western Union (with official PDF Monthly Payslips)</td></tr>
     <tr><td><strong>Payment Terms</strong></td><td>Settled via Client Portal per recurring due date configured in Admin Billing Plan</td></tr>
     <tr><td><strong>Currency</strong></td><td>USD</td></tr>
   </tbody>

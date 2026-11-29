@@ -697,6 +697,19 @@ test("Billing Plans: Monthly/Weekly/Task-Based 5%-95%-100% split, admin pricing 
   assert.equal(breakdownTask.afterFinishBalanceUsd, 1425);
   assert.equal(breakdownTask.subsequentFullUsd, 1500);
 
+  // Up to $3,600 uses 5%; above $3,600 uses fixed $135 initial deposit
+  const breakdownAtCapBoundary = computeBillingBreakdown(3600, "MONTHLY");
+  assert.equal(breakdownAtCapBoundary.initialDepositUsd, 180);
+  assert.equal(breakdownAtCapBoundary.afterFinishBalanceUsd, 3420);
+
+  const breakdownAboveCap1 = computeBillingBreakdown(3601, "MONTHLY");
+  assert.equal(breakdownAboveCap1.initialDepositUsd, 135);
+  assert.equal(breakdownAboveCap1.afterFinishBalanceUsd, 3466);
+
+  const breakdownAboveCap2 = computeBillingBreakdown(4500, "WEEKLY");
+  assert.equal(breakdownAboveCap2.initialDepositUsd, 135);
+  assert.equal(breakdownAboveCap2.afterFinishBalanceUsd, 4365);
+
   const basePlan = {
     id: "plan_1",
     pipelineRequestId: "pipe_1",
