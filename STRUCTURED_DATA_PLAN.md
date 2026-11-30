@@ -53,13 +53,13 @@
     "url": "https://viacodos.com/contact"
   },
   "sameAs": [
-    "https://www.linkedin.com/company/via_codos",
+    "https://www.linkedin.com/company/via-codos",
     "https://github.com/viacodos"
   ]
 }
 ```
 
-**Action for dev team:** Update `organizationJsonLd()` in `src/lib/seo.ts` to include the `sameAs` array above (`https://www.linkedin.com/company/via_codos` and `https://github.com/viacodos`).
+**Action for dev team:** Update `organizationJsonLd()` in `src/lib/seo.ts` to include the `sameAs` array above (`https://www.linkedin.com/company/via-codos` and `https://github.com/viacodos`).
 
 ---
 
@@ -232,7 +232,7 @@
 
 | Item | Status | Verified Target URL |
 |---|---|---|
-| LinkedIn company page URL | ✅ Verified | `https://www.linkedin.com/company/via_codos` |
+| LinkedIn company page URL | ✅ Verified | `https://www.linkedin.com/company/via-codos` |
 | GitHub organisation URL | ✅ Verified | `https://github.com/viacodos` |
 | Company logo canonical URL | ✅ Assumed `/assets/via-codos-logo.jpg` | Confirm correct path before go-live |
 

@@ -94,7 +94,7 @@ Completed the 3-day pre-hosting SEO & AEO readiness audit for the Via Codos Next
 |---|---|---|---|
 | **CR-001** | 🔴 High | 8 unimplemented route slugs from Wed/Fri crawl — verify 301 redirects are in place for any externally promoted URLs | `DAY1_REPORT_AND_CHANGE_REQUESTS.md` |
 | **CR-002** | 🟡 Medium | Update `src/app/robots.ts` for production — allow AI bots (`GPTBot`, `OAI-SearchBot`, `ChatGPT-User`, `ClaudeBot`, `PerplexityBot`, `Google-Extended`) — management to choose Option A or B | `ROBOTS_RECOMMENDATION.md` |
-| **CR-003** | 🟡 Medium | Add verified `sameAs` links (`https://www.linkedin.com/company/via_codos` and `https://github.com/viacodos`) to `organizationJsonLd()` in `src/lib/seo.ts` | `STRUCTURED_DATA_PLAN.md` |
+| **CR-003** | 🟡 Medium | Add verified `sameAs` links (`https://www.linkedin.com/company/via-codos` and `https://github.com/viacodos`) to `organizationJsonLd()` in `src/lib/seo.ts` | `STRUCTURED_DATA_PLAN.md` |
 | **CR-004** | 🟡 Medium | Fix duplicate `\| Via Codos \| Via Codos` title suffix on `/services/[slug]` pages; expose `metaTitle`/`metaDescription` in `/admin` Service editor | `FINAL_CRAWL_REPORT.md` |
 | **CR-005** | 🔴 High | Remove `offers.price: "0"` from `softwareJsonLd()` in `src/lib/seo.ts` — inaccurate for quote-based products | `STRUCTURED_DATA_PLAN.md` |
 | **CR-006** | 🟡 Medium | Remove `/case-studies` and `/staff-augmentation/request` from `sitemap.ts` — both return HTTP 307 redirects | `MONDAY_CRAWL_REPORT.md` |
