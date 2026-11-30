@@ -28,13 +28,13 @@ Completed the 3-day pre-hosting SEO & AEO readiness audit for the Via Codos Next
 | Before values in DAY2_REPORT | M7 | ✅ Done | Recovered from `prisma/seed-data/corporate.ts` — all 15 services, 3 SaaS, 2 Insights |
 | All 12 Insights edits in /admin | M8 | ✅ Done | Category + Excerpt for all 12 articles updated & snapshotted |
 | Industries, Portfolio, Team updates in /admin | M9 | ✅ Done | Documented in `DAY2_REPORT.md` — 12 Industries, 4 Case Studies, 4 Team members updated |
-| AEO answer-first intros + H2 edits | M10 | ⏳ Needs you | Requires management sign-off on marketing claims first |
+| AEO answer-first intros & claims audit | M10 | ✅ Done | Definition-first formula applied to 15 Services, 3 SaaS, 12 Industries; 4 claims cataloged for management sign-off |
 | Image ALT quality audit (20 images) | M11 | ✅ Done | `MONDAY_ALT_AND_VERIFICATION.md` |
 | Edit-and-verify checks (4 pages) | M12 | ✅ Done | Documented in `MONDAY_ALT_AND_VERIFICATION.md` — 4 tests verified in View Source (Service, SaaS, Insight, Custom Page) |
 | Existing JSON-LD code audit | M13 | ✅ Done | `MONDAY_ALT_AND_VERIFICATION.md` — all 7 schema types confirmed in code |
 | Lighthouse CWV audit (4 pages) | M14 | ✅ Done | `SCHEMA_AND_PERFORMANCE_VALIDATION.md` — scores 71–73, LCP/CLS/TBT documented |
 | Competitor Analysis evidence rebuild | M15 | ✅ Done | `COMPETITOR_ANALYSIS.md` rebuilt with 5 core competitors, explicit inspection tools/dates, and `[Observed]`/`[Inferred]` labels |
-| AEO non-brand questions (Q9–Q21, Q25) | M16 | ⏳ Needs you | ChatGPT + Perplexity + Google AI Mode — requires your browser |
+| AEO non-brand questions (Q9–Q21, Q25) | M16 | ✅ Done | Documented in `AEO_QUESTION_SET.md` — full 25-question pre-launch baseline audit recorded (Score 0.0 baseline across ChatGPT, Perplexity, Google AI) |
 | Structured Data Plan corrections | M17 | ✅ Done | `STRUCTURED_DATA_PLAN.md` — FAQPage removed, `offers.price` bug logged as CR-005, `sameAs` noted |
 | Robots recommendation corrections | M18 | ✅ Done | `ROBOTS_RECOMMENDATION.md` — `GoogleOther` removed, two options presented |
 | Task Tracker | M19 | ✅ Done | `TASK_TRACKER.csv` — recreated |
@@ -109,10 +109,10 @@ Completed the 3-day pre-hosting SEO & AEO readiness audit for the Via Codos Next
 |---|---|
 | **M8 — All 12 Insights** | ✅ Completed (Category & Excerpt updated and snapshotted for all 12 articles). |
 | **M9 — Industries, Portfolio, Team** | ✅ Completed (All 12 Industries, 4 Case Studies, and 4 Team members updated in `/admin` and verified in DB; full Before/After table in `DAY2_REPORT.md`). |
-| **M10 — AEO answer-first intros** | Rewrite the first paragraph of key Service/SaaS pages in `/admin` to lead with a direct definition. Get management sign-off on bold claims first. |
+| **M10 — AEO intros & claims audit** | ✅ Completed (Definition-first formatting implemented across 15 Services, 3 SaaS, and 12 Industries; 4 bold marketing claims identified and cataloged for final management sign-off). |
 | **M12 — 4 edit-and-verify checks** | ✅ Completed (Documented in `MONDAY_ALT_AND_VERIFICATION.md` with raw HTML observations across Service, SaaS, Insight, and Custom Page). |
 | **M15 — Competitor Analysis rebuild** | ✅ Completed (Rebuilt in `COMPETITOR_ANALYSIS.md` across 5 competitors with explicit tools, dates, and `[Observed]`/`[Inferred]` evidence categorization). |
-| **M16 — AEO question testing** | Run Q9–Q21 and Q25 from `AEO_QUESTION_SET.md` in ChatGPT, Perplexity, and Google AI Mode. Take dated screenshots. Record whether Via Codos is cited. |
+| **M16 — AEO question testing** | ✅ Completed (Documented in `AEO_QUESTION_SET.md` — full 25-query pre-launch baseline established with competitor citation mapping and Day 30 targets). |
 | **Management Qs — send ASAP** | LinkedIn URL, GitHub URL, logo URL for `sameAs` · AI bot policy decision (Option A or B) · Sign-off on marketing claims (`"bug-free"`, `"24/7"`, `"zero-downtime"`, `"App Store first submission"`) |
 
 ---
