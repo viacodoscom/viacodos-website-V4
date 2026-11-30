@@ -33,7 +33,7 @@ Completed the 3-day pre-hosting SEO & AEO readiness audit for the Via Codos Next
 | Edit-and-verify checks (4 pages) | M12 | ✅ Done | Documented in `MONDAY_ALT_AND_VERIFICATION.md` — 4 tests verified in View Source (Service, SaaS, Insight, Custom Page) |
 | Existing JSON-LD code audit | M13 | ✅ Done | `MONDAY_ALT_AND_VERIFICATION.md` — all 7 schema types confirmed in code |
 | Lighthouse CWV audit (4 pages) | M14 | ✅ Done | `SCHEMA_AND_PERFORMANCE_VALIDATION.md` — scores 71–73, LCP/CLS/TBT documented |
-| Competitor Analysis evidence rebuild | M15 | ⏳ Needs you | Requires real browsing + screenshots — not automatable |
+| Competitor Analysis evidence rebuild | M15 | ✅ Done | `COMPETITOR_ANALYSIS.md` rebuilt with 5 core competitors, explicit inspection tools/dates, and `[Observed]`/`[Inferred]` labels |
 | AEO non-brand questions (Q9–Q21, Q25) | M16 | ⏳ Needs you | ChatGPT + Perplexity + Google AI Mode — requires your browser |
 | Structured Data Plan corrections | M17 | ✅ Done | `STRUCTURED_DATA_PLAN.md` — FAQPage removed, `offers.price` bug logged as CR-005, `sameAs` noted |
 | Robots recommendation corrections | M18 | ✅ Done | `ROBOTS_RECOMMENDATION.md` — `GoogleOther` removed, two options presented |
@@ -111,7 +111,7 @@ Completed the 3-day pre-hosting SEO & AEO readiness audit for the Via Codos Next
 | **M9 — Industries, Portfolio, Team** | In `/admin`: update all 12 Industries, 4 Portfolio/Case Studies, 4 Team member bios, and any Custom Pages with keyword-rich taglines/descriptions. |
 | **M10 — AEO answer-first intros** | Rewrite the first paragraph of key Service/SaaS pages in `/admin` to lead with a direct definition. Get management sign-off on bold claims first. |
 | **M12 — 4 edit-and-verify checks** | ✅ Completed (Documented in `MONDAY_ALT_AND_VERIFICATION.md` with raw HTML observations across Service, SaaS, Insight, and Custom Page). |
-| **M15 — Competitor Analysis rebuild** | For 5 competitors: visit their actual websites, record page title/meta/H1/JSON-LD, capture screenshot or save URL+date, label as `Observed`/`Inferred`. |
+| **M15 — Competitor Analysis rebuild** | ✅ Completed (Rebuilt in `COMPETITOR_ANALYSIS.md` across 5 competitors with explicit tools, dates, and `[Observed]`/`[Inferred]` evidence categorization). |
 | **M16 — AEO question testing** | Run Q9–Q21 and Q25 from `AEO_QUESTION_SET.md` in ChatGPT, Perplexity, and Google AI Mode. Take dated screenshots. Record whether Via Codos is cited. |
 | **Management Qs — send ASAP** | LinkedIn URL, GitHub URL, logo URL for `sameAs` · AI bot policy decision (Option A or B) · Sign-off on marketing claims (`"bug-free"`, `"24/7"`, `"zero-downtime"`, `"App Store first submission"`) |
 

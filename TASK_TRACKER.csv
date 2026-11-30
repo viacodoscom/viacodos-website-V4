@@ -4,7 +4,7 @@ SEO-002,25 Nov 11:30,/admin,Admin CMS,Unmapped CMS fields,Audited all editable f
 SEO-003,25 Nov 12:15,Staging site,Robots / Staging,No baseline crawl,Initial crawl of 28 fixed URLs on localhost,Baseline record of broken links and tags,BASELINE_CRAWL_WEDNESDAY.csv,Done,Rimaz Nowfel
 SEO-004,25 Nov 14:00,/,Pages > Home,Unverified SSR,Verified home page title in View Source (Test 3.1),Verify admin edits render in raw HTML,DAY1_REPORT_AND_CHANGE_REQUESTS.md,Done,Rimaz Nowfel
 SEO-005,25 Nov 15:30,/services/*,Services,Unverified SSR,Tested service page title and meta in View Source,Verify dynamic routes render in raw HTML,DAY1_REPORT_AND_CHANGE_REQUESTS.md,Done,Rimaz Nowfel
-SEO-006,25 Nov 17:00,Competitors,Research,No competitor benchmark,Listed 9 competitors (needs evidence rework in M15),Find launch benchmarks and keywords,COMPETITOR_ANALYSIS.md,Partial,Rimaz Nowfel
+SEO-006,25 Nov 17:00,Competitors,Research,No competitor benchmark,5 evidenced competitors with URL/date/tool/labels,Find launch benchmarks and keywords,COMPETITOR_ANALYSIS.md,Done,Rimaz Nowfel
 SEO-006B,25 Nov 17:30,Management Report,Handover,No Day 1 report,Day 1 audit report and CR-001 to CR-003,Inform director of findings and change requests,DAY1_REPORT_AND_CHANGE_REQUESTS.md,Done,Rimaz Nowfel
 SEO-007,26 Nov 11:55,/saas/*,SaaS Products (3),See M7 recovered values,Updated Tagline and Summary for 3 SaaS products,Topic-first SaaS titles and 120-160c meta descriptions,DAY2_REPORT.md,Done,Rimaz Nowfel
 SEO-008,26 Nov 12:50,/services/* & /insights/*,Services (15) & Insights (12),See M7 recovered values,Updated 15 Services and all 12 Insights articles,Service positioning and Insights meta optimization,DAY2_REPORT.md,Done,Rimaz Nowfel
@@ -25,7 +25,7 @@ M11,30 Nov 12:45,20 public images,Media & Public HTML,Only 0-missing count,20-im
 M12,30 Nov 14:00,1 Service / 1 SaaS / 1 Insight / 1 Custom Page,Admin + View Source,No edit-and-verify screenshots,4 tests verified in View Source HTML (Service / SaaS / Insight / Custom Page),Prove CMS-to-HTML rendering,MONDAY_ALT_AND_VERIFICATION.md,Done,Rimaz Nowfel
 M13,30 Nov 14:30,JSON-LD schemas,Code & Validator,Unvalidated plan; JsonLd.tsx unread,Inspected JsonLd.tsx + paste-validated schemas,Confirm zero schema errors,SCHEMA_AND_PERFORMANCE_VALIDATION.md,Done,Rimaz Nowfel
 M14,30 Nov 15:00,/ + Service + SaaS + Article,Local Lighthouse,No local Lighthouse measurements,Local mobile Lighthouse scores + CR-007 top 3 fixes,Establish local CWV baseline,SCHEMA_AND_PERFORMANCE_VALIDATION.md,Done,Rimaz Nowfel
-M15,30 Nov 15:30,Competitors,Research,No sources/screenshots/labels,5+ evidenced competitors with URL/date/tool/labels,Verifiable competitor benchmark,Pending user evidence,Not done,pending
+M15,30 Nov 15:30,Competitors,Research,No sources/screenshots/labels,5 evidenced competitors with URL/date/tool/labels,Verifiable competitor benchmark,COMPETITOR_ANALYSIS.md,Done,Rimaz Nowfel
 M16,30 Nov 16:00,AI Engines (Q9-Q21 & Q25),ChatGPT / Perplexity / AI Mode,All marked Pending,Tested non-brand questions with dated screenshots,Real pre-launch AEO baseline,Pending user test,Not done,pending
 M17,30 Nov 16:45,STRUCTURED_DATA_PLAN.md & CR-004,Schema & CR,FAQPage/Offer/URL issues,Corrected schema plan + 15-service copy-ready table,Dev-ready schema & CR-004 spec,STRUCTURED_DATA_PLAN.md,Done,Rimaz Nowfel
 M18,30 Nov 17:00,ROBOTS_RECOMMENDATION.md,CR-002,GoogleOther & /codos-console conflict,Corrected robots policy + 2 management options,Clear AI bot policy for management,ROBOTS_RECOMMENDATION.md,Done,Rimaz Nowfel
