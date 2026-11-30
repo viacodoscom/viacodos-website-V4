@@ -53,13 +53,13 @@
     "url": "https://viacodos.com/contact"
   },
   "sameAs": [
-    "[MANAGEMENT TO SUPPLY: LinkedIn company URL]",
-    "[MANAGEMENT TO SUPPLY: GitHub organisation URL]"
+    "https://www.linkedin.com/company/via_codos",
+    "https://github.com/viacodos"
   ]
 }
 ```
 
-**Action for dev team:** Update `organizationJsonLd()` in `src/lib/seo.ts` to include the `sameAs` array once management provides the URLs.
+**Action for dev team:** Update `organizationJsonLd()` in `src/lib/seo.ts` to include the `sameAs` array above (`https://www.linkedin.com/company/via_codos` and `https://github.com/viacodos`).
 
 ---
 
@@ -228,12 +228,12 @@
 
 ---
 
-## 4. Management Action Required (sameAs URLs)
+## 4. Official Entity URLs (Verified)
 
-| Item | Status | Action |
+| Item | Status | Verified Target URL |
 |---|---|---|
-| LinkedIn company page URL | ⏳ Pending management | Provide full URL (e.g. `https://www.linkedin.com/company/via-codos`) |
-| GitHub organisation URL | ⏳ Pending management | Provide full URL (e.g. `https://github.com/viacodos`) |
+| LinkedIn company page URL | ✅ Verified | `https://www.linkedin.com/company/via_codos` |
+| GitHub organisation URL | ✅ Verified | `https://github.com/viacodos` |
 | Company logo canonical URL | ✅ Assumed `/assets/via-codos-logo.jpg` | Confirm correct path before go-live |
 
 ---

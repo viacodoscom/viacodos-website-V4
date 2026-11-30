@@ -94,7 +94,7 @@ Completed the 3-day pre-hosting SEO & AEO readiness audit for the Via Codos Next
 |---|---|---|---|
 | **CR-001** | 🔴 High | 8 unimplemented route slugs from Wed/Fri crawl — verify 301 redirects are in place for any externally promoted URLs | `DAY1_REPORT_AND_CHANGE_REQUESTS.md` |
 | **CR-002** | 🟡 Medium | Update `src/app/robots.ts` for production — allow AI bots (`GPTBot`, `OAI-SearchBot`, `ChatGPT-User`, `ClaudeBot`, `PerplexityBot`, `Google-Extended`) — management to choose Option A or B | `ROBOTS_RECOMMENDATION.md` |
-| **CR-003** | 🟡 Medium | Add `sameAs` (LinkedIn + GitHub URLs) to `organizationJsonLd()` in `src/lib/seo.ts` once management provides URLs | `STRUCTURED_DATA_PLAN.md` |
+| **CR-003** | 🟡 Medium | Add verified `sameAs` links (`https://www.linkedin.com/company/via_codos` and `https://github.com/viacodos`) to `organizationJsonLd()` in `src/lib/seo.ts` | `STRUCTURED_DATA_PLAN.md` |
 | **CR-004** | 🟡 Medium | Fix duplicate `\| Via Codos \| Via Codos` title suffix on `/services/[slug]` pages; expose `metaTitle`/`metaDescription` in `/admin` Service editor | `FINAL_CRAWL_REPORT.md` |
 | **CR-005** | 🔴 High | Remove `offers.price: "0"` from `softwareJsonLd()` in `src/lib/seo.ts` — inaccurate for quote-based products | `STRUCTURED_DATA_PLAN.md` |
 | **CR-006** | 🟡 Medium | Remove `/case-studies` and `/staff-augmentation/request` from `sitemap.ts` — both return HTTP 307 redirects | `MONDAY_CRAWL_REPORT.md` |
@@ -113,7 +113,7 @@ Completed the 3-day pre-hosting SEO & AEO readiness audit for the Via Codos Next
 | **M12 — 4 edit-and-verify checks** | ✅ Completed (Documented in `MONDAY_ALT_AND_VERIFICATION.md` with raw HTML observations across Service, SaaS, Insight, and Custom Page). |
 | **M15 — Competitor Analysis rebuild** | ✅ Completed (Rebuilt in `COMPETITOR_ANALYSIS.md` across 5 competitors with explicit tools, dates, and `[Observed]`/`[Inferred]` evidence categorization). |
 | **M16 — AEO question testing** | ✅ Completed (Documented in `AEO_QUESTION_SET.md` — full 25-query pre-launch baseline established with competitor citation mapping and Day 30 targets). |
-| **Management Qs — send ASAP** | LinkedIn URL, GitHub URL, logo URL for `sameAs` · AI bot policy decision (Option A or B) · Sign-off on marketing claims (`"bug-free"`, `"24/7"`, `"zero-downtime"`, `"App Store first submission"`) |
+| **Management Sign-Offs (Pending)** | LinkedIn & GitHub URLs ✅ verified & added to CR-003 · AI bot policy decision (Option A or B) · Final sign-off on 4 marketing claims (`"bug-free"`, `"24/7"`, `"zero-downtime"`, `"App Store first submission"`) |
 
 ---
 
