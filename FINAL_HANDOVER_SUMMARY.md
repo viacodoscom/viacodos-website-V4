@@ -26,7 +26,7 @@ Completed the 3-day pre-hosting SEO & AEO readiness audit for the Via Codos Next
 | Legal pages verification | M5 | ✅ Done | `/legal/privacy-policy` and `/legal/terms-and-conditions` both HTTP 200, in footer |
 | Robots.txt + sitemap inspection | M6 | ✅ Done | Documented in `MONDAY_CRAWL_REPORT.md` |
 | Before values in DAY2_REPORT | M7 | ✅ Done | Recovered from `prisma/seed-data/corporate.ts` — all 15 services, 3 SaaS, 2 Insights |
-| Remaining 10 Insights edits in /admin | M8 | ⏳ Needs you | Category + Excerpt for 10 articles — you must do these in `/admin` |
+| All 12 Insights edits in /admin | M8 | ✅ Done | Category + Excerpt for all 12 articles updated & snapshotted |
 | Industries, Portfolio, Team, Custom Pages | M9 | ⏳ Needs you | In `/admin` — requires your login |
 | AEO answer-first intros + H2 edits | M10 | ⏳ Needs you | Requires management sign-off on marketing claims first |
 | Image ALT quality audit (20 images) | M11 | ✅ Done | `MONDAY_ALT_AND_VERIFICATION.md` |
@@ -107,7 +107,7 @@ Completed the 3-day pre-hosting SEO & AEO readiness audit for the Via Codos Next
 
 | Item | What to Do |
 |---|---|
-| **M8 — 10 remaining Insights** | In `/admin` → Insights: update Category & Excerpt for the 10 articles not yet edited (all except IT Outsourcing 2026 & Sri Lanka Tech Hub). Save & Snapshot each. |
+| **M8 — All 12 Insights** | ✅ Completed (Category & Excerpt updated and snapshotted for all 12 articles). |
 | **M9 — Industries, Portfolio, Team** | In `/admin`: update all 12 Industries, 4 Portfolio/Case Studies, 4 Team member bios, and any Custom Pages with keyword-rich taglines/descriptions. |
 | **M10 — AEO answer-first intros** | Rewrite the first paragraph of key Service/SaaS pages in `/admin` to lead with a direct definition. Get management sign-off on bold claims first. |
 | **M12 — 4 edit-and-verify screenshots** | For 1 Service, 1 SaaS, 1 Insight, 1 Custom Page: screenshot `/admin` before-edit, make a minor test edit, screenshot after, View Source in browser, confirm `<title>`/`<meta description>` updated. |

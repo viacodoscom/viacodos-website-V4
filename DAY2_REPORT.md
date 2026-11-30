@@ -73,14 +73,36 @@ Updated under Admin → Services, SaaS & Content → Services (15) tab.
 
 > All 15 services saved with **"Save & Snapshot Version"**.
 
-### Insights Articles Updated (2 of 12)
+### Insights Articles Updated (12 of 12)
 
-| Article | Field | Before (seed value — recovered Mon 30 Nov from `prisma/seed-data/insights-legal.ts`) | After |
+| Article | Field | Before (seed value — recovered Mon 30 Nov from `prisma/seed-data/insights-legal.ts`) | After (Admin Content Optimisation) |
 |---|---|---|---|
 | **IT Outsourcing in 2026: The Data Behind a Strategic Shift** | Category | Outsourcing | Staff Augmentation & Strategy |
 | **IT Outsourcing in 2026: The Data Behind a Strategic Shift** | Excerpt | Explore how enterprise IT outsourcing is evolving in 2026, with strategic analysis of cost drivers, talent models, and emerging offshore destinations reshaping global technology delivery. | Explore 2026 enterprise IT outsourcing trends, cost analysis, and strategic shifts toward dedicated offshore engineering teams in Sri Lanka. |
 | **Why Sri Lanka Is Emerging as a Top Tech Outsourcing Destination** | Category | Outsourcing | Global Tech Hubs & Talent |
 | **Why Sri Lanka Is Emerging as a Top Tech Outsourcing Destination** | Excerpt | A data-driven look at Sri Lanka's growing reputation as a premier offshore software engineering hub, covering talent quality, cost efficiency, timezone advantages, and English proficiency. | Discover why global enterprises choose Sri Lanka for offshore IT engineering teams, senior technical talent, high retention rates, and timezone advantages. |
+| **The Global Engineering Talent Shortage: Why Companies Are Looking Beyond Their Borders** | Category | Outsourcing | Staff Augmentation & Strategy |
+| **The Global Engineering Talent Shortage: Why Companies Are Looking Beyond Their Borders** | Excerpt | The conversation around global hiring has shifted from 'how do we cut costs' to 'where do we actually find the people.' | Discover why global enterprises are looking beyond their borders for engineering talent — and why the global shortage of AI, cloud, and cybersecurity skills has made offshore hiring a strategic necessity, not a cost play. |
+| **Small Business Cybersecurity by the Numbers: The Cost of Doing Nothing** | Category | Cybersecurity | Cybersecurity |
+| **Small Business Cybersecurity by the Numbers: The Cost of Doing Nothing** | Excerpt | Small businesses have quietly become the primary target of modern cybercrime — not despite their size but because of it. | Small businesses now face four times more data breaches than large enterprises. Explore the 2026 cybersecurity numbers every SMB owner must know — and the three fixes that eliminate the highest-probability attack vectors. |
+| **AI Automation ROI in 2026: What the Data Actually Shows** | Category | AI & Automation | AI & Automation |
+| **AI Automation ROI in 2026: What the Data Actually Shows** | Excerpt | AI automation has moved past the experimental phase — but the honest picture has two halves, and both matter. | 88% of enterprises now use AI in at least one function — but average ROI of 5.8× in 14 months only materialises when data quality and integration are right. Here's what the 2026 data actually shows about AI automation outcomes. |
+| **Why Most Software Projects Run Over Budget — And How to Not Be One of Them** | Category | Technology | Software Engineering |
+| **Why Most Software Projects Run Over Budget — And How to Not Be One of Them** | Excerpt | Custom software has a reputation problem, and the data backs it up. But the causes are avoidable — if your process is built for them. | Only 31% of software projects succeed on time and on budget. Explore the data behind overruns — scope creep, unclear requirements, weak planning — and the delivery model that consistently avoids them. |
+| **The Hidden Cost of a Missed Call: What After-Hours Gaps Really Cost Service Businesses** | Category | AI & Automation | AI & Automation |
+| **The Hidden Cost of a Missed Call: What After-Hours Gaps Really Cost Service Businesses** | Excerpt | Every business that answers a phone has felt it: the call that comes in after hours, goes unanswered, and never comes back. | Every after-hours call that goes unanswered is a lead lost forever. Explore how AI voice agents capture after-hours enquiries, booking requests, and inbound leads 24/7 — and what that means for revenue in service businesses. |
+| **The Future of AI in Customer Service: 24/7 Virtual Agents** | Category | AI & Automation | AI & Automation |
+| **The Future of AI in Customer Service: 24/7 Virtual Agents** | Excerpt | Customer service has a structural problem no amount of hiring fully solves: demand doesn't respect business hours. | Customer demand doesn't follow business hours. Explore how conversational AI and intelligent virtual agents are replacing hold times with instant, accurate responses — 24/7, without additional headcount. |
+| **5 Signs Your Automotive Business Needs an ERP System** | Category | ERP | ERP & Industry Software |
+| **5 Signs Your Automotive Business Needs an ERP System** | Excerpt | Most automotive businesses don't decide to get an ERP — they get pushed into it by an accumulation of daily frictions. | Technicians waiting on parts, service histories locked in spreadsheets, and painful month-end closes — these are the five clearest signals your automotive or service business has outgrown manual operations and needs a purpose-built ERP. |
+| **Building Scalable Engineering Teams: From 1 to 50 Engineers** | Category | Technology | Staff Augmentation & Strategy |
+| **Building Scalable Engineering Teams: From 1 to 50 Engineers** | Excerpt | The practices that work at three engineers break down at fifteen — and again well before fifty. | The engineering practices that work at three people break down at fifteen — and again before fifty. Learn the architecture, process, and staffing decisions that keep software delivery scaling smoothly at every growth stage. |
+| **Digital Transformation Trends in Real Estate** | Category | Industry Insights | ERP & Industry Software |
+| **Digital Transformation Trends in Real Estate** | Excerpt | Real estate has historically been slow to digitise. That is changing quickly — and the fastest movers are pulling ahead. | Real estate is digitising rapidly — and agencies using unified listing pipelines, automated lead routing, and digital transaction tracking are pulling ahead of competitors still running on spreadsheets and manual follow-ups. |
+| **Via Codos Celebrates 500+ Projects Milestone** | Category | News | News |
+| **Via Codos Celebrates 500+ Projects Milestone** | Excerpt | Via Codos has now delivered more than 500 completed projects for clients across six continents. | Via Codos has delivered over 500 completed projects for clients across six continents — from BeltKit ERP running in 100+ automotive centres to Qalam MMS in 200+ institutions and AI Call Colleague deployments worldwide. |
+
+> All 12 Insights articles saved with **"Save & Snapshot Version"**. All before/after values fully recorded.
 
 ---
 
