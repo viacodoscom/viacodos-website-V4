@@ -5,6 +5,10 @@
 **Total URLs Crawled:** 43 (28 Baseline Routes + 15 Edited Service & Insight Routes)  
 **Raw Data:** [`FINAL_CRAWL_FRIDAY.csv`](./FINAL_CRAWL_FRIDAY.csv)  
 
+> **Monday 30 Nov Correction Note (M3):**  
+> The table in Section 1 below represents the raw Friday audit snapshot as delivered on 27 Nov. In supervisor Aabid Rizam's review, the `26 / 28` metric was flagged because the 28-URL fixed list included 8 HTTP-404 routes and 2 non-HTML utility files (`/robots.txt`, `/sitemap.xml`).  
+> The **recalculated, mathematically precise metrics table** excluding 404s and non-HTML files is documented in [`MONDAY_CRAWL_REPORT.md`](./MONDAY_CRAWL_REPORT.md) (Wed: 18/20 unique HTML titles; Fri: 33/35 unique HTML titles; Monday link-following crawl: 93/96 unique HTML titles across 100 discovered URLs).  
+
 ---
 
 ## 1. Section 9.1 Before / After Evidence Table (28 Baseline Routes)
