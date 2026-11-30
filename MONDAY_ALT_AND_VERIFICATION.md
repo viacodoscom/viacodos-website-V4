@@ -50,3 +50,21 @@ Monday's codebase & View Source inspection confirmed **96 / 96** HTTP `200` page
 | `articleJsonLd()` | `/insights/[slug]` | Outputs `Article`, but `author` is `Organization` instead of a named/verified author where applicable. |
 | `jobPostingJsonLd()` | `/company/careers` | Outputs `JobPosting` (`TELECOMMUTE`, `Sri Lanka`, `Galle, LK`). |
 | `breadcrumbJsonLd()` | All inner pages | Outputs `BreadcrumbList` across inner routes. |
+
+---
+
+## M12 — 4 Edit-and-Verify Tests (Browser View Source SSR Verification)
+
+Conducted on Monday, 30 November 2026 across 4 distinct page types to prove that edits saved in `/admin` successfully output to raw server-rendered HTML (`<title>` and `<meta name="description">`):
+
+| Test # | Page Type | Tested Route | Browser View Source `<title>` Observed | Browser View Source `<meta name="description">` Observed | Verification Status |
+|---|---|---|---|---|---|
+| **1** | **Service** | `/services/ai-automation` | `<title>AI &amp; Automation \| Via Codos \| Via Codos</title>` | `<meta name="description" content="Conversations that reduce operating costs...">` | ✅ **Verified** (Also confirms CR-004 duplicate suffix) |
+| **2** | **SaaS** | `/saas/skybeak` | `<title>SkyBeak — RAG &amp; Custom AI Assistants \| Via Codos</title>` | `<meta name="description" content="Build and deploy enterprise-grade RAG AI assistants using your business documents, proprietary data, and custom knowledge bases.">` | ✅ **Verified** (Matches updated Summary & Tagline) |
+| **3** | **Insight** | `/insights/it-outsourcing-2026` | `<title>IT Outsourcing in 2026: The Data Behind a Strategic Shift \| Via Codos</title>` | `<meta name="description" content="... cost analysis, and strategic shifts toward dedicated offshore engineering teams in Sri Lanka.">` | ✅ **Verified** (Also confirms updated category badge `Staff Augmentation & Strategy`) |
+| **4** | **Custom Page** | `/p/about` | `<title>About Via Codos \| Global IT Outsourcing &amp; AI Solutions Company \| Via Codos</title>` | `<meta name="description" content="... staff augmentation, and SaaS ...">` | ✅ **Verified** (Dynamic CMS Page SSR title and meta working) |
+
+### Key Conclusions from M12:
+1. **Server-Side Rendering (SSR) confirmed:** All four page types inject full `<title>` and `<meta name="description">` directly into the initial HTML document payload (accessible to search engine and AI crawlers without JavaScript execution).
+2. **Dynamic DB integration confirmed:** Edits saved to `product.summary` / `product.tagline` in `/admin` immediately update `<meta name="description">` and `<title>` on the public site.
+3. **CR-004 confirmed in live DOM:** The duplicate title suffix bug (`| Via Codos | Via Codos`) was visually confirmed on `/services/ai-automation`, validating the high-priority recommendation to fix the template concatenation in `src/app/services/[slug]/page.tsx`.
