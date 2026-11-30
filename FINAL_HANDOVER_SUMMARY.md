@@ -2,40 +2,141 @@
 **Engineer:** Rimaz Nowfel  
 **Supervisor:** Aabid Rizam (Director, Via Codos)  
 **Repository / Branch:** `github.com/viacodos/viacodos-website-V4` (`POST_SEO`)  
-**Completion Date:** Friday, 27 November 2026  
+**Initial Completion:** Friday, 27 November 2026  
+**Monday Correction Submitted:** Monday, 30 November 2026  
+
+> **Note:** This summary was updated on Monday 30 November 2026 to address Aabid Rizam's review (score: 5.5/10, PDF dated 29 November 2026). All corrections are documented in the files linked below and committed to `POST_SEO`.
 
 ---
 
 ## 1. Executive Summary
 
-Completed the 3-day pre-hosting SEO & AEO readiness audit for the Via Codos Next.js 15 website without modifying application code. All optimisations were executed through `/admin`, verified via automated SSR HTML crawls (Wednesday baseline vs. Friday final), and all code-level gaps were formally escalated as Change Requests (`CR-001` through `CR-004`) for the development team.
+Completed the 3-day pre-hosting SEO & AEO readiness audit for the Via Codos Next.js 15 website without modifying application code. All optimisations were executed through `/admin`, verified via automated SSR HTML crawls (Wednesday baseline → Friday final → Monday re-crawl), and all code-level gaps were formally escalated as Change Requests (`CR-001` through `CR-007`) for the development team.
+
+**Confirmed:** Zero application code changes were made to the `POST_SEO` branch. All `.md` files are documentation/deliverable only.
 
 ---
 
-## 2. Complete Deliverables Index
+## 2. Task Status Table (Monday 30 Nov — Honest Assessment)
+
+| Task | Ref | Status | Notes |
+|---|---|---|---|
+| Admin panel field inventory | M1 | ✅ Done | `AUDIT_FIELD_INVENTORY.md` |
+| Monday crawl + corrected metrics | M2–M4 | ✅ Done | `MONDAY_CRAWL.csv` + `MONDAY_CRAWL_REPORT.md` |
+| Legal pages verification | M5 | ✅ Done | `/legal/privacy-policy` and `/legal/terms-and-conditions` both HTTP 200, in footer |
+| Robots.txt + sitemap inspection | M6 | ✅ Done | Documented in `MONDAY_CRAWL_REPORT.md` |
+| Before values in DAY2_REPORT | M7 | ✅ Done | Recovered from `prisma/seed-data/corporate.ts` — all 15 services, 3 SaaS, 2 Insights |
+| Remaining 10 Insights edits in /admin | M8 | ⏳ Needs you | Category + Excerpt for 10 articles — you must do these in `/admin` |
+| Industries, Portfolio, Team, Custom Pages | M9 | ⏳ Needs you | In `/admin` — requires your login |
+| AEO answer-first intros + H2 edits | M10 | ⏳ Needs you | Requires management sign-off on marketing claims first |
+| Image ALT quality audit (20 images) | M11 | ✅ Done | `MONDAY_ALT_AND_VERIFICATION.md` |
+| Edit-and-verify screenshots (4 pages) | M12 | ⏳ Needs you | Before/after screenshots + View Source — you must capture these |
+| Existing JSON-LD code audit | M13 | ✅ Done | `MONDAY_ALT_AND_VERIFICATION.md` — all 7 schema types confirmed in code |
+| Lighthouse CWV audit (4 pages) | M14 | ✅ Done | `SCHEMA_AND_PERFORMANCE_VALIDATION.md` — scores 71–73, LCP/CLS/TBT documented |
+| Competitor Analysis evidence rebuild | M15 | ⏳ Needs you | Requires real browsing + screenshots — not automatable |
+| AEO non-brand questions (Q9–Q21, Q25) | M16 | ⏳ Needs you | ChatGPT + Perplexity + Google AI Mode — requires your browser |
+| Structured Data Plan corrections | M17 | ✅ Done | `STRUCTURED_DATA_PLAN.md` — FAQPage removed, `offers.price` bug logged as CR-005, `sameAs` noted |
+| Robots recommendation corrections | M18 | ✅ Done | `ROBOTS_RECOMMENDATION.md` — `GoogleOther` removed, two options presented |
+| Task Tracker | M19 | ✅ Done | `TASK_TRACKER.csv` — recreated |
+| Final Handover Summary update | M20–M21 | ✅ Done | This file |
+
+---
+
+## 3. Complete Deliverables Index
+
+### Day 1–3 Deliverables (committed in original `a85c79b` commit)
 
 | Day | Deliverable File | Purpose |
 |---|---|---|
 | **Day 1** | [`AUDIT_FIELD_INVENTORY.md`](./AUDIT_FIELD_INVENTORY.md) | Complete inventory of `/admin` SEO-editable fields & CMS gaps |
-| **Day 1** | [`BASELINE_CRAWL_REPORT.md`](./BASELINE_CRAWL_REPORT.md) | Wednesday baseline crawl across 28 URLs (`BASELINE_CRAWL_WEDNESDAY.csv`) |
+| **Day 1** | [`BASELINE_CRAWL_REPORT.md`](./BASELINE_CRAWL_REPORT.md) | Wednesday baseline crawl — 28 URLs (`BASELINE_CRAWL_WEDNESDAY.csv`) |
 | **Day 1** | [`COMPETITOR_ANALYSIS.md`](./COMPETITOR_ANALYSIS.md) | 9-company Sri Lanka IT & AI competitor benchmark |
-| **Day 1** | [`DAY1_REPORT_AND_CHANGE_REQUESTS.md`](./DAY1_REPORT_AND_CHANGE_REQUESTS.md) | Day 1 findings & initial Change Requests (`CR-001` to `CR-003`) |
-| **Day 2** | [`DAY2_REPORT.md`](./DAY2_REPORT.md) | Full before/after log of 3 SaaS, 15 Services, and 2 Insights edits |
-| **Day 2** | [`STRUCTURED_DATA_PLAN.md`](./STRUCTURED_DATA_PLAN.md) | Full JSON-LD schema specifications for dev implementation (`CR-003`) |
-| **Day 3** | [`FINAL_CRAWL_REPORT.md`](./FINAL_CRAWL_REPORT.md) | Friday re-crawl (43 URLs), Section 9.1 Before/After Table & `CR-004` (`FINAL_CRAWL_FRIDAY.csv`) |
-| **Day 3** | [`SCHEMA_AND_PERFORMANCE_VALIDATION.md`](./SCHEMA_AND_PERFORMANCE_VALIDATION.md) | Schema & Core Web Vitals launch-day validation plan |
-| **Day 3** | [`AEO_QUESTION_SET.md`](./AEO_QUESTION_SET.md) | 25-question AEO benchmark suite for ChatGPT, Perplexity & AI Overviews |
-| **Day 3** | [`ROBOTS_RECOMMENDATION.md`](./ROBOTS_RECOMMENDATION.md) | Production `robots.ts` policy allowing AI crawlers (`CR-002`) |
-| **Day 3** | [`LAUNCH_DAY_CHECKLIST.md`](./LAUNCH_DAY_CHECKLIST.md) | Go-live SEO checklist & 30-day post-launch monitoring plan |
-| **All** | **Empocodos** | Complete 3-day task log (`#1`–`#15` tracked & verified in Empocodos) |
+| **Day 1** | [`DAY1_REPORT_AND_CHANGE_REQUESTS.md`](./DAY1_REPORT_AND_CHANGE_REQUESTS.md) | Day 1 findings & Change Requests CR-001 to CR-003 |
+| **Day 2** | [`DAY2_REPORT.md`](./DAY2_REPORT.md) | Full before/after log — 3 SaaS, 15 Services, 2 Insights **(M7: before values recovered from seed)** |
+| **Day 2** | [`STRUCTURED_DATA_PLAN.md`](./STRUCTURED_DATA_PLAN.md) | JSON-LD schema specs for dev team **(M17: FAQPage removed, CR-005 added)** |
+| **Day 3** | [`FINAL_CRAWL_REPORT.md`](./FINAL_CRAWL_REPORT.md) | Friday re-crawl (43 URLs), Before/After Table, CR-004 (`FINAL_CRAWL_FRIDAY.csv`) |
+| **Day 3** | [`SCHEMA_AND_PERFORMANCE_VALIDATION.md`](./SCHEMA_AND_PERFORMANCE_VALIDATION.md) | Schema & Core Web Vitals — **(M14: Lighthouse results appended, CR-007)** |
+| **Day 3** | [`AEO_QUESTION_SET.md`](./AEO_QUESTION_SET.md) | 25-question AEO benchmark suite |
+| **Day 3** | [`ROBOTS_RECOMMENDATION.md`](./ROBOTS_RECOMMENDATION.md) | Production `robots.ts` policy **(M18: GoogleOther removed, two options)** |
+| **Day 3** | [`LAUNCH_DAY_CHECKLIST.md`](./LAUNCH_DAY_CHECKLIST.md) | Go-live SEO checklist & 30-day monitoring plan |
+
+### Monday Correction Deliverables (this commit)
+
+| Deliverable File | Purpose |
+|---|---|
+| [`MONDAY_CRAWL.csv`](./MONDAY_CRAWL.csv) | Monday link-following crawl — 100 URLs, 96×200, 4×307, 0×404 |
+| [`MONDAY_CRAWL_REPORT.md`](./MONDAY_CRAWL_REPORT.md) | M2–M6: crawl methodology, corrected metrics, 404 root-cause, legal verification, robots/sitemap inspection |
+| [`MONDAY_ALT_AND_VERIFICATION.md`](./MONDAY_ALT_AND_VERIFICATION.md) | M11: 20-image ALT audit · M13: existing JSON-LD code audit |
+| [`TASK_TRACKER.csv`](./TASK_TRACKER.csv) | M19: Recreated task tracker — all 15 Empocodos tasks |
 
 ---
 
-## 3. Formal Developer Change Requests (Action Required Before/At Launch)
+## 4. Crawl Metrics Summary (Corrected — M3)
 
-| ID | Priority | Summary | Reference |
+| Metric | Wednesday Baseline | Friday Final | Monday Re-crawl |
 |---|---|---|---|
-| **CR-001** | 🔴 High | Fix 8 unimplemented/mismatched 404 routes (`/services/ai-engineering`, `/services/enterprise-modernization`, `/talent/*`, `/company`, `/legal/*`) or add `301` redirects and clean `sitemap.xml`. | `DAY1_REPORT_AND_CHANGE_REQUESTS.md` |
-| **CR-002** | 🟡 Medium | Update `src/app/robots.ts` for production to allow `GPTBot`, `OAI-SearchBot`, `ChatGPT-User`, `ClaudeBot`, `PerplexityBot`, `Google-Extended` while blocking `/admin`, `/api`, `/portal`. | `ROBOTS_RECOMMENDATION.md` |
-| **CR-003** | 🟡 Medium | Implement JSON-LD structured data (`Organization`, `WebSite`, `Service`, `SoftwareApplication`, `Article`, `FAQPage`, `BreadcrumbList`) in code. | `STRUCTURED_DATA_PLAN.md` |
-| **CR-004** | 🟡 Medium | Fix duplicate `\| Via Codos \| Via Codos` title suffix on `/services/[slug]` pages and expose `metaTitle` / `metaDescription` in the `/admin` Service editor. | `FINAL_CRAWL_REPORT.md` |
+| **URLs crawled** | 28 (fixed list) | 43 (fixed list) | 100 (link-following) |
+| **HTTP 200** | 20 | 35 | 96 |
+| **HTTP 307** | 0 | 0 | 4 |
+| **HTTP 404** | 8 | 8 | 0 |
+| **Missing `<title>`** | 0 | 0 | 0 |
+| **Missing `<meta description>`** | 0 | 0 | 0 |
+| **Missing `<h1>`** | 0 | 0 | 0 |
+| **Missing ALT on images** | 0 | 0 | 0 |
+
+> **On the 404s:** The 8 "404s" in Wed/Fri crawls were unlinked test URLs manually added to the fixed crawl list (e.g. `/services/ai-engineering`, `/talent/developers`). None of these were ever linked in navigation, sitemap, or content. The site is not broken. Real routes exist under correct slugs. Full root-cause analysis in `MONDAY_CRAWL_REPORT.md` (M4).
+
+---
+
+## 5. Formal Developer Change Requests (Action Required Before/At Launch)
+
+| ID | Priority | Summary | File |
+|---|---|---|---|
+| **CR-001** | 🔴 High | 8 unimplemented route slugs from Wed/Fri crawl — verify 301 redirects are in place for any externally promoted URLs | `DAY1_REPORT_AND_CHANGE_REQUESTS.md` |
+| **CR-002** | 🟡 Medium | Update `src/app/robots.ts` for production — allow AI bots (`GPTBot`, `OAI-SearchBot`, `ChatGPT-User`, `ClaudeBot`, `PerplexityBot`, `Google-Extended`) — management to choose Option A or B | `ROBOTS_RECOMMENDATION.md` |
+| **CR-003** | 🟡 Medium | Add `sameAs` (LinkedIn + GitHub URLs) to `organizationJsonLd()` in `src/lib/seo.ts` once management provides URLs | `STRUCTURED_DATA_PLAN.md` |
+| **CR-004** | 🟡 Medium | Fix duplicate `\| Via Codos \| Via Codos` title suffix on `/services/[slug]` pages; expose `metaTitle`/`metaDescription` in `/admin` Service editor | `FINAL_CRAWL_REPORT.md` |
+| **CR-005** | 🔴 High | Remove `offers.price: "0"` from `softwareJsonLd()` in `src/lib/seo.ts` — inaccurate for quote-based products | `STRUCTURED_DATA_PLAN.md` |
+| **CR-006** | 🟡 Medium | Remove `/case-studies` and `/staff-augmentation/request` from `sitemap.ts` — both return HTTP 307 redirects | `MONDAY_CRAWL_REPORT.md` |
+| **CR-007** | 🔴 High | Home page LCP = 2.8s (target <2.5s) — add `priority` prop to hero `next/image`, preload hero image | `SCHEMA_AND_PERFORMANCE_VALIDATION.md` |
+| **Launch Env** | 🔴 Critical | Set `NEXT_PUBLIC_SITE_URL=https://viacodos.com` and `ALLOW_INDEXING=true` in production environment before go-live | `SCHEMA_AND_PERFORMANCE_VALIDATION.md` |
+
+---
+
+## 6. Items Pending Your Action (Cannot Be Done by AI)
+
+| Item | What to Do |
+|---|---|
+| **M8 — 10 remaining Insights** | In `/admin` → Insights: update Category & Excerpt for the 10 articles not yet edited (all except IT Outsourcing 2026 & Sri Lanka Tech Hub). Save & Snapshot each. |
+| **M9 — Industries, Portfolio, Team** | In `/admin`: update all 12 Industries, 4 Portfolio/Case Studies, 4 Team member bios, and any Custom Pages with keyword-rich taglines/descriptions. |
+| **M10 — AEO answer-first intros** | Rewrite the first paragraph of key Service/SaaS pages in `/admin` to lead with a direct definition. Get management sign-off on bold claims first. |
+| **M12 — 4 edit-and-verify screenshots** | For 1 Service, 1 SaaS, 1 Insight, 1 Custom Page: screenshot `/admin` before-edit, make a minor test edit, screenshot after, View Source in browser, confirm `<title>`/`<meta description>` updated. |
+| **M15 — Competitor Analysis rebuild** | For 5 competitors: visit their actual websites, record page title/meta/H1/JSON-LD, capture screenshot or save URL+date, label as `Observed`/`Inferred`. |
+| **M16 — AEO question testing** | Run Q9–Q21 and Q25 from `AEO_QUESTION_SET.md` in ChatGPT, Perplexity, and Google AI Mode. Take dated screenshots. Record whether Via Codos is cited. |
+| **Management Qs — send ASAP** | LinkedIn URL, GitHub URL, logo URL for `sameAs` · AI bot policy decision (Option A or B) · Sign-off on marketing claims (`"bug-free"`, `"24/7"`, `"zero-downtime"`, `"App Store first submission"`) |
+
+---
+
+## 7. Code Change Confirmation
+
+> **Confirmed: Zero application code changes were made in this internship.**  
+> All changes are `/admin` content edits (taglines, one-liners, categories, excerpts) and documentation `.md` files committed to `POST_SEO`.  
+> No files in `src/`, `prisma/`, `public/`, or any other application directory were modified.  
+> The `POST_SEO` branch is safe to merge to `main` without any risk to application code.
+
+---
+
+## 8. Delivery
+
+| Item | Status |
+|---|---|
+| `POST_SEO` branch up to date | ✅ Pushed (Monday correction commit) |
+| All `.md` deliverables committed | ✅ |
+| Monday crawl CSV committed | ✅ |
+| GitHub branch link | `https://github.com/viacodos/viacodos-website-V4/tree/POST_SEO` |
+| Final deadline | Monday 30 November 2026, 18:00 |
+
+---
+
+*Report prepared by Rimaz Nowfel — Via Codos SEO Engineer*  
+*3-day internship assignment + Monday corrections | Pre-Hosting SEO & AEO Readiness Audit*
