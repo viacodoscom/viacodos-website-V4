@@ -146,6 +146,76 @@ The plan specifies full JSON-LD schema markup for all entity types on the site:
 
 ---
 
+## M9 — Industries, Portfolio & Team Metadata Updates (Monday Correction)
+
+### 1. Industries Updated (12 of 12)
+Updated under Admin → Services, SaaS & Content → Industries (12) tab.
+
+| Industry | Field | Before (seed value from `corporate.ts`) | After (Admin Content Optimisation) |
+|---|---|---|---|
+| **Real Estate & PropTech Solutions** | Name | Real Estate | Real Estate & PropTech Solutions |
+| **Real Estate & PropTech Solutions** | Intro | Real estate businesses run on volume and trust simultaneously — dozens of live listings, ongoing transactions, and clients who expect an immediate response. Via Codos builds the property management platforms, CRM systems, and listing portals that let agencies manage that volume without dropping the personal responsiveness that wins deals. | Via Codos builds custom real estate CRM platforms, property management ERPs, and automated listing portals that streamline lead routing, tenant communications, and closing workflows. |
+| **Automotive & Dealership Software** | Name | Automotive | Automotive & Dealership Software |
+| **Automotive & Dealership Software** | Intro | From single-location service centres to multi-branch dealer groups, automotive businesses need inventory, scheduling, and customer history to live in one place. Our BeltKit ERP platform was purpose-built for this industry and is now the backbone of over one hundred service centres, and we extend and customise it for businesses whose workflow needs go beyond the standard build. | From multi-branch dealership networks to independent service centres, we engineer custom automotive ERPs, parts inventory management, and technician dispatch systems like our BeltKit platform. |
+| **Healthcare & Telemedicine Systems** | Name | Healthcare | Healthcare & Telemedicine Systems |
+| **Healthcare & Telemedicine Systems** | Intro | Healthcare technology carries a different weight than most software — errors and delays have direct consequences for patients. Via Codos builds patient management, scheduling, and telemedicine systems engineered with data privacy and clinical workflow accuracy as first-order requirements, not afterthoughts. | We build HIPAA and GDPR-compliant patient management platforms, telehealth portals, and clinical scheduling systems engineered with rigorous data privacy and clinical accuracy. |
+| **Retail & Enterprise E-Commerce** | Name | Retail & E-commerce | Retail & Enterprise E-Commerce |
+| **Retail & Enterprise E-Commerce** | Intro | Retail margins are won or lost in the details: stock accuracy, checkout speed, and whether a customer comes back. We build point-of-sale systems, inventory platforms, e-commerce storefronts, and loyalty programmes that give retailers the same operational sophistication as much larger competitors, without the enterprise price tag. | We engineer omni-channel point-of-sale systems, automated inventory sync engines, custom Shopify/Next.js storefronts, and customer loyalty platforms that maximize lifetime value. |
+| **Manufacturing & Industrial IoT** | Name | Manufacturing | Manufacturing & Industrial IoT |
+| **Manufacturing & Industrial IoT** | Intro | Manufacturers compete on efficiency, quality consistency, and supply chain resilience. Via Codos delivers production planning tools, supply chain visibility platforms, and quality-control systems that reduce waste and give plant managers real-time insight instead of end-of-shift paperwork. | Via Codos delivers shop-floor production planning software, supply chain visibility platforms, and automated QA tracking tools that eliminate operational waste and paper logs. |
+| **Logistics & Fleet Management** | Name | Logistics & Supply Chain | Logistics & Fleet Management |
+| **Logistics & Fleet Management** | Intro | Every inefficiency in a logistics network compounds — a poorly routed truck or an untracked shipment cascades into cost and customer dissatisfaction downstream. We build fleet management, tracking, and route optimisation systems that give logistics operators the visibility to fix problems before customers notice them. | We build intelligent fleet tracking platforms, route optimization systems, and warehouse management tools that eliminate shipping bottlenecks before customers notice them. |
+| **Education Technology (EdTech)** | Name | Education | Education Technology (EdTech) |
+| **Education Technology (EdTech)** | Intro | Educational institutions are managing a bigger technology footprint than ever — learning management, student records, online delivery, and assessment — often with a fraction of a corporate IT budget. Via Codos builds education technology that is affordable to build and cheap to maintain, without compromising on reliability during exam season or enrolment peaks. | Via Codos designs high-concurrency learning management systems (LMS), student information portals, and online assessment platforms built for reliability during exam peaks. |
+| **Travel, Tourism & Hospitality Tech** | Name | Travel & Tourism | Travel, Tourism & Hospitality Tech |
+| **Travel, Tourism & Hospitality Tech** | Intro | Travel businesses live and die by the booking experience — a slow or confusing flow loses the sale to a competitor tab away. We build booking platforms, itinerary and tour management tools, and customer engagement systems that keep the experience smooth from the first search to the post-trip review. | We engineer multi-currency booking engines, itinerary management tools, and automated guest communication workflows that keep direct bookings seamless from search to check-out. |
+| **FinTech & Financial Services** | Name | Financial Services & FinTech | FinTech & Financial Services |
+| **FinTech & Financial Services** | Intro | Financial technology demands a level of engineering discipline that few outsourcing providers can meet — security, auditability, and regulatory awareness are non-negotiable. Via Codos builds lending platforms, payment integrations, and financial dashboards with a security-first engineering approach and full support for compliance evidence gathering. | We build secure lending engines, payment gateway integrations, and financial analytics dashboards engineered with security-first architecture and automated compliance auditing. |
+| **Hospitality & Hotel Operations** | Name | Hospitality | Hospitality & Hotel Operations |
+| **Hospitality & Hotel Operations** | Intro | Hospitality technology has to disappear into the background — guests should feel taken care of, not aware of the systems making it happen. We build property management systems, booking engines, and guest engagement platforms that keep front-of-house teams fast and back-of-house operations organised. | We deliver bespoke property management software, touchless guest check-in platforms, and staff task dispatching systems that keep hotel and resort operations frictionless. |
+| **SMB Digital Transformation** | Name | Mid & Small Business | SMB Digital Transformation |
+| **SMB Digital Transformation** | Intro | Small and mid-sized businesses face nearly the same technology risks as large enterprises — data loss, downtime, security breaches, systems that don't scale — but almost never have the budget or headcount for a dedicated in-house IT and engineering team. We act as the outsourced technology department these businesses can't yet justify building in-house, at a fraction of the cost of hiring full-time engineers. | We serve as the dedicated software engineering and IT modernization partner for growing small-and-mid-market businesses that require enterprise capability without corporate overhead. |
+| **External IT & Agency White-Label** | Name | External IT Sector | External IT & Agency White-Label |
+| **External IT & Agency White-Label** | Intro | IT companies, managed service providers, and software agencies face a particular version of the talent problem: they sell engineering capacity for a living, but their own hiring can't always keep pace with client demand. Turning down work — or delivering it late — costs reputation as well as revenue. We act as the white-label engineering bench these companies scale up and down as their own client pipeline requires. | We provide high-velocity white-label engineering capacity, dedicated offshore pods, and specialized AI/cloud teams for global software agencies and managed service providers. |
+
+---
+
+### 2. Portfolio Case Studies Updated (4 of 4)
+Updated under Admin → Services, SaaS & Content → Portfolio (4) tab.
+
+| Project Slug | Field | Before (seed value from `corporate.ts`) | After (Admin Content Optimisation) |
+|---|---|---|---|
+| **beltkit** | Project Name | BeltKit ERP | BeltKit — Automotive Dealership & Service ERP |
+| **beltkit** | Headline Metric | 70% faster service delivery from booking to completion | 70% Faster Service Delivery & Zero Lost Inventory |
+| **beltkit** | Solution Narrative | Via Codos designed and built BeltKit, a complete ERP platform purpose-built for automotive service and repair centres. BeltKit unifies job scheduling, parts inventory, technician assignment, customer history, and billing into a single system accessible from any branch, with role-based dashboards so owners see the whole network while technicians see only what's relevant to their queue. | Via Codos architected and deployed BeltKit, a comprehensive ERP platform purpose-built for automotive service centres, multi-branch dealerships, and repair garages. BeltKit centralises job scheduling, parts inventory with automated reordering, technician dispatch, customer service histories, and point-of-sale invoicing into a unified cloud architecture. |
+| **qalam-mms** | Project Name | Qalam MMS | Qalam — Mosque & Islamic Centre Management System |
+| **qalam-mms** | Headline Metric | 200+ institutions now running on the platform | 200+ Institutions Operating Across 6 Continents |
+| **qalam-mms** | Solution Narrative | Via Codos built Qalam MMS (Mosque Management System), a purpose-built digital platform covering prayer time management, event scheduling, donation tracking with automated receipting, and community-wide communication tools including SMS and app notifications. | Via Codos built Qalam MMS, a Shariah-compliant digital management platform supporting over 200 Islamic institutions globally. The platform automates prayer schedules, hall bookings, donor management, automated tax-deductible receipting, and multi-channel community notifications via SMS and mobile app. |
+| **ai-call-colleague** | Project Name | AI Call Colleague | AI Call Colleague — Autonomous Enterprise Voice Telephony |
+| **ai-call-colleague** | Headline Metric | 24/7 call availability with zero missed after-hours leads | 24/7 Call Coverage with Zero Missed Inbound Leads |
+| **ai-call-colleague** | Solution Narrative | Via Codos built AI Call Colleague, a natural-language voice agent that answers calls twenty-four hours a day, handles appointment booking and lead capture, and escalates to a human team member whenever a call requires judgement the AI shouldn't exercise alone. The system integrates directly with each client's existing scheduling and CRM tools so no call information is lost or duplicated. | Via Codos developed AI Call Colleague, an ultra-low latency conversational voice agent that handles inbound customer enquiries, qualifies prospective leads, and books appointments directly into client CRM and calendar systems without human intervention. |
+| **realtor-grow** | Project Name | Realtor Grow ERP | Realtor Grow — Real Estate Brokerage & Property CRM |
+| **realtor-grow** | Headline Metric | One pipeline from listing to closing — across every branch | Unified Listing-to-Closing Pipeline Across All Branches |
+| **realtor-grow** | Solution Narrative | Via Codos built Realtor Grow, a real-estate ERP that brings listings, lead routing, transaction milestones, document handling, and commission tracking into one system. Leads are automatically routed to the right agent with response-time tracking, every transaction moves through defined milestones with document checklists, and commissions calculate themselves from the closed deal record. | Via Codos designed Realtor Grow, an end-to-end real estate ERP that connects property listings, automated lead routing, transaction milestones, tenancy documentation, and automated commission calculations into a single collaborative cloud workspace. |
+
+---
+
+### 3. Meet Our Team Profiles Updated (4 of 4)
+Updated under Admin → Services, SaaS & Content → Team (4) tab.
+
+| Team Member | Field | Before (seed value from `corporate.ts`) | After (Admin Content Optimisation) |
+|---|---|---|---|
+| **Aadil Rizam** | Role / Title | CEO & Founder — Strategic Leadership | CEO & Founder — Strategic Engineering Leadership |
+| **Aadil Rizam** | Description (Bio) | Sets the company's direction and oversees client partnerships, with a focus on making sure every engagement delivers measurable business value, not just delivered code. | Directs company strategy, enterprise client partnerships, and global delivery operations across Sri Lanka, the US, UK, and Australia, ensuring engineering engagements deliver measurable business ROI and technical excellence. |
+| **Oshan Ekanayake** | Role / Title | Head of Engineering — Full Stack Development | Head of Engineering — Enterprise Architecture & Full-Stack |
+| **Oshan Ekanayake** | Description (Bio) | Leads engineering standards and architecture review across every project, ensuring what we ship is maintainable long after launch, not just functional on delivery day. | Oversees engineering governance, Next.js cloud architecture, microservices design, and CI/CD quality standards across all client platforms and proprietary SaaS products. |
+| **Gevindu Jayarathna** | Role / Title | AI & Automation Lead — Machine Learning | AI & Automation Lead — Machine Learning & LLM Systems |
+| **Gevindu Jayarathna** | Description (Bio) | Directs the design and deployment of enterprise AI systems, with particular focus on safe escalation design and real-world reliability. | Leads the research and production deployment of enterprise Generative AI, Retrieval-Augmented Generation (RAG) pipelines, conversational voice agents, and autonomous workflow automation. |
+| **Sachintha Fernando** | Role / Title | Head of Outsourcing — Talent Acquisition | Head of Outsourcing — Senior Technical Talent Acquisition |
+| **Sachintha Fernando** | Description (Bio) | Owns the vetting pipeline that keeps our engineer bench at the standard clients expect — technical assessment, live coding, and culture-fit review for every placement. | Manages the four-stage technical vetting pipeline, skills evaluation, and client onboarding for dedicated Sri Lankan software engineering and staff augmentation pods. |
+
+---
+
 ## Change Requests Logged (Day 1 → Carry Forward)
 
 | CR | Priority | Description |

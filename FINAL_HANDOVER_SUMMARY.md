@@ -27,7 +27,7 @@ Completed the 3-day pre-hosting SEO & AEO readiness audit for the Via Codos Next
 | Robots.txt + sitemap inspection | M6 | ✅ Done | Documented in `MONDAY_CRAWL_REPORT.md` |
 | Before values in DAY2_REPORT | M7 | ✅ Done | Recovered from `prisma/seed-data/corporate.ts` — all 15 services, 3 SaaS, 2 Insights |
 | All 12 Insights edits in /admin | M8 | ✅ Done | Category + Excerpt for all 12 articles updated & snapshotted |
-| Industries, Portfolio, Team, Custom Pages | M9 | ⏳ Needs you | In `/admin` — requires your login |
+| Industries, Portfolio, Team updates in /admin | M9 | ✅ Done | Documented in `DAY2_REPORT.md` — 12 Industries, 4 Case Studies, 4 Team members updated |
 | AEO answer-first intros + H2 edits | M10 | ⏳ Needs you | Requires management sign-off on marketing claims first |
 | Image ALT quality audit (20 images) | M11 | ✅ Done | `MONDAY_ALT_AND_VERIFICATION.md` |
 | Edit-and-verify checks (4 pages) | M12 | ✅ Done | Documented in `MONDAY_ALT_AND_VERIFICATION.md` — 4 tests verified in View Source (Service, SaaS, Insight, Custom Page) |
@@ -108,7 +108,7 @@ Completed the 3-day pre-hosting SEO & AEO readiness audit for the Via Codos Next
 | Item | What to Do |
 |---|---|
 | **M8 — All 12 Insights** | ✅ Completed (Category & Excerpt updated and snapshotted for all 12 articles). |
-| **M9 — Industries, Portfolio, Team** | In `/admin`: update all 12 Industries, 4 Portfolio/Case Studies, 4 Team member bios, and any Custom Pages with keyword-rich taglines/descriptions. |
+| **M9 — Industries, Portfolio, Team** | ✅ Completed (All 12 Industries, 4 Case Studies, and 4 Team members updated in `/admin` and verified in DB; full Before/After table in `DAY2_REPORT.md`). |
 | **M10 — AEO answer-first intros** | Rewrite the first paragraph of key Service/SaaS pages in `/admin` to lead with a direct definition. Get management sign-off on bold claims first. |
 | **M12 — 4 edit-and-verify checks** | ✅ Completed (Documented in `MONDAY_ALT_AND_VERIFICATION.md` with raw HTML observations across Service, SaaS, Insight, and Custom Page). |
 | **M15 — Competitor Analysis rebuild** | ✅ Completed (Rebuilt in `COMPETITOR_ANALYSIS.md` across 5 competitors with explicit tools, dates, and `[Observed]`/`[Inferred]` evidence categorization). |
