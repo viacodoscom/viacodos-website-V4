@@ -183,17 +183,43 @@ async function initManagementTables(): Promise<void> {
       "createdAt" TEXT NOT NULL
     )
   `);
+
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "LiveMeetingWrappedKey" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "roomCode" TEXT NOT NULL,
+      "targetSessionKey" TEXT NOT NULL,
+      "fromSessionKey" TEXT NOT NULL,
+      "fromKeyId" TEXT NOT NULL,
+      "fromPubJwkJson" TEXT NOT NULL,
+      "iv" TEXT NOT NULL,
+      "wk" TEXT NOT NULL,
+      "updatedAt" TEXT NOT NULL
+    )
+  `);
+
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "LiveMeetingAudioChunk" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "roomCode" TEXT NOT NULL,
+      "seq" INTEGER NOT NULL,
+      "fromRole" TEXT NOT NULL,
+      "fromSessionKey" TEXT NOT NULL,
+      "dataUrl" TEXT NOT NULL,
+      "createdAt" TEXT NOT NULL
+    )
+  `);
 }
 
 export async function ensureManagementSchema(): Promise<void> {
-  const g = globalThis as unknown as { __vcManagementSchemaV5Ready?: Promise<void> };
-  if (!g.__vcManagementSchemaV5Ready) {
-    g.__vcManagementSchemaV5Ready = initManagementTables().catch((err) => {
-      g.__vcManagementSchemaV5Ready = undefined;
+  const g = globalThis as unknown as { __vcManagementSchemaV6Ready?: Promise<void> };
+  if (!g.__vcManagementSchemaV6Ready) {
+    g.__vcManagementSchemaV6Ready = initManagementTables().catch((err) => {
+      g.__vcManagementSchemaV6Ready = undefined;
       throw err;
     });
   }
-  await g.__vcManagementSchemaV5Ready;
+  await g.__vcManagementSchemaV6Ready;
 }
 
 export async function listManagerMessagesForClient(
@@ -745,7 +771,167 @@ export async function readMeetingHubSnapshotWithDb(
     }
   }
 
-  return readMeetingHubSnapshot(roomKey, viewerSessionKey, sinceAudioId);
+  // Merge E2EE wrapped keys stored in DB across serverless instances
+  const wrappedRows = await prisma.$queryRaw<
+    Array<{
+      fromSessionKey: string;
+      fromKeyId: string;
+      fromPubJwkJson: string;
+      iv: string;
+      wk: string;
+      updatedAt: string;
+    }>
+  >`
+    SELECT "fromSessionKey", "fromKeyId", "fromPubJwkJson", "iv", "wk", "updatedAt"
+    FROM "LiveMeetingWrappedKey"
+    WHERE "roomCode" = ${roomKey} AND "targetSessionKey" = ${viewerSessionKey}
+  `;
+
+  if (wrappedRows.length > 0) {
+    if (!room.wrappedKeys[viewerSessionKey]) {
+      room.wrappedKeys[viewerSessionKey] = {};
+    }
+    for (const w of wrappedRows) {
+      const updatedMs = Date.parse(w.updatedAt) || Date.now();
+      const existing = room.wrappedKeys[viewerSessionKey][w.fromSessionKey];
+      if (!existing || updatedMs >= existing.updatedAt) {
+        try {
+          const parsedPub = JSON.parse(w.fromPubJwkJson);
+          if (isValidEcPublicJwk(parsedPub)) {
+            room.wrappedKeys[viewerSessionKey][w.fromSessionKey] = {
+              fromSessionKey: w.fromSessionKey,
+              fromKeyId: w.fromKeyId,
+              fromPubJwk: parsedPub,
+              iv: w.iv,
+              wk: w.wk,
+              updatedAt: updatedMs,
+            };
+          }
+        } catch {
+          // Ignore malformed key envelope
+        }
+      }
+    }
+  }
+
+  // Read live encrypted voice chunks from DB so cross-instance audio plays reliably
+  const audioCutoffIso = new Date(Date.now() - 30_000).toISOString();
+  const audioRows = await prisma.$queryRaw<
+    Array<{
+      seq: number;
+      fromRole: string;
+      fromSessionKey: string;
+      dataUrl: string;
+      createdAt: string;
+    }>
+  >`
+    SELECT "seq", "fromRole", "fromSessionKey", "dataUrl", "createdAt"
+    FROM "LiveMeetingAudioChunk"
+    WHERE "roomCode" = ${roomKey} AND "seq" > ${sinceAudioId} AND "fromSessionKey" != ${viewerSessionKey} AND "createdAt" >= ${audioCutoffIso}
+    ORDER BY "seq" ASC
+  `;
+
+  const snapshot = readMeetingHubSnapshot(roomKey, viewerSessionKey, sinceAudioId);
+  const dbAudioChunks: LiveMeetingAudioChunk[] = audioRows.map((a) => ({
+    id: Number(a.seq),
+    fromRole: a.fromRole as PortalActorRole,
+    fromSessionKey: a.fromSessionKey,
+    dataUrl: a.dataUrl,
+    createdAt: Date.parse(a.createdAt) || Date.now(),
+  }));
+
+  return {
+    peers: snapshot.peers,
+    audioChunks: dbAudioChunks.length > 0 ? dbAudioChunks : snapshot.audioChunks,
+    wrappedKeys: snapshot.wrappedKeys,
+  };
+}
+
+export async function relayMeetingWrappedKeyDb(
+  roomCode: string,
+  fromSessionKey: string,
+  fromKeyId: string,
+  fromPubJwk: Record<string, unknown>,
+  targetSessionKey: string,
+  iv: string,
+  wk: string
+): Promise<boolean> {
+  const valid = relayMeetingWrappedKey(
+    roomCode,
+    fromSessionKey,
+    fromKeyId,
+    fromPubJwk,
+    targetSessionKey,
+    iv,
+    wk
+  );
+  if (!valid) return false;
+
+  await ensureManagementSchema();
+  const roomKey = normalizeRoomKey(roomCode);
+  const rowId = `${roomKey}:${targetSessionKey}:${fromSessionKey}`;
+  const pubJson = JSON.stringify(fromPubJwk);
+  const updatedAtIso = new Date().toISOString();
+
+  const updated = await prisma.$executeRaw`
+    UPDATE "LiveMeetingWrappedKey"
+    SET "fromKeyId" = ${fromKeyId}, "fromPubJwkJson" = ${pubJson}, "iv" = ${iv}, "wk" = ${wk}, "updatedAt" = ${updatedAtIso}
+    WHERE "id" = ${rowId}
+  `;
+  if (Number(updated) === 0) {
+    try {
+      await prisma.$executeRaw`
+        INSERT INTO "LiveMeetingWrappedKey" ("id", "roomCode", "targetSessionKey", "fromSessionKey", "fromKeyId", "fromPubJwkJson", "iv", "wk", "updatedAt")
+        VALUES (${rowId}, ${roomKey}, ${targetSessionKey}, ${fromSessionKey}, ${fromKeyId}, ${pubJson}, ${iv}, ${wk}, ${updatedAtIso})
+      `;
+    } catch {
+      await prisma.$executeRaw`
+        UPDATE "LiveMeetingWrappedKey"
+        SET "fromKeyId" = ${fromKeyId}, "fromPubJwkJson" = ${pubJson}, "iv" = ${iv}, "wk" = ${wk}, "updatedAt" = ${updatedAtIso}
+        WHERE "id" = ${rowId}
+      `;
+    }
+  }
+  return true;
+}
+
+export async function pushMeetingAudioChunkDb(
+  roomCode: string,
+  fromRole: PortalActorRole,
+  fromSessionKey: string,
+  dataUrl: string
+): Promise<LiveMeetingAudioChunk | null> {
+  if (!isValidRelayAudioOrCipher(dataUrl)) {
+    return null;
+  }
+  await ensureManagementSchema();
+  const roomKey = normalizeRoomKey(roomCode);
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  const staleIso = new Date(now - 30_000).toISOString();
+
+  const seqRows = await prisma.$queryRaw<Array<{ maxSeq: number | bigint | null }>>`
+    SELECT COALESCE(MAX("seq"), 0) AS "maxSeq" FROM "LiveMeetingAudioChunk" WHERE "roomCode" = ${roomKey}
+  `;
+  const nextSeq = Number(seqRows[0]?.maxSeq ?? 0) + 1;
+  const rowId = `${roomKey}:${nextSeq}:${crypto.randomBytes(6).toString("hex")}`;
+
+  await prisma.$executeRaw`
+    INSERT INTO "LiveMeetingAudioChunk" ("id", "roomCode", "seq", "fromRole", "fromSessionKey", "dataUrl", "createdAt")
+    VALUES (${rowId}, ${roomKey}, ${nextSeq}, ${fromRole}, ${fromSessionKey}, ${dataUrl}, ${nowIso})
+  `;
+
+  await prisma.$executeRaw`
+    DELETE FROM "LiveMeetingAudioChunk" WHERE "roomCode" = ${roomKey} AND "createdAt" < ${staleIso}
+  `;
+
+  return {
+    id: nextSeq,
+    fromRole,
+    fromSessionKey,
+    dataUrl,
+    createdAt: now,
+  };
 }
 
 const ROOM_TICKET_TTL_MS = 12 * 60 * 60 * 1000;

@@ -326,18 +326,26 @@ export function PortalNotificationsPanel({
                             Mark read
                           </button>
                         )}
-                        {item.linkUrl && (
-                          <Link
-                            href={item.linkUrl}
-                            onClick={() => {
-                              if (!item.isRead) void markOneRead(item.id);
-                              setOpen(false);
-                            }}
-                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-[#1D4ED8] hover:bg-sky-50"
-                          >
-                            Open <ExternalLink className="h-2.5 w-2.5" />
-                          </Link>
-                        )}
+                        {item.linkUrl && (() => {
+                          const resolvedLink =
+                            scope === "engineer" && item.linkUrl.startsWith("/meeting/")
+                              ? item.linkUrl.replace(/^\/meeting\//, "/engineer/meeting/")
+                              : scope === "admin" && item.linkUrl.startsWith("/meeting/")
+                                ? item.linkUrl.replace(/^\/meeting\//, "/admin/meeting/")
+                                : item.linkUrl;
+                          return (
+                            <Link
+                              href={resolvedLink}
+                              onClick={() => {
+                                if (!item.isRead) void markOneRead(item.id);
+                                setOpen(false);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-[#1D4ED8] hover:bg-sky-50"
+                            >
+                              Open <ExternalLink className="h-2.5 w-2.5" />
+                            </Link>
+                          );
+                        })()}
                       </div>
                     )}
                   </div>

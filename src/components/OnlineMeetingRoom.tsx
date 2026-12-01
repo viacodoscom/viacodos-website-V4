@@ -25,7 +25,6 @@ import {
   encryptCompactPayloadWithAesKey,
   encryptTextMessageForRecipients,
   ensureBrowserE2eeIdentity,
-  formatSafetyFingerprint,
   generateRoomMediaAesKey,
   isE2eePayload,
   unwrapAesKeyFromPeer,
@@ -212,8 +211,6 @@ export function OnlineMeetingRoom({
   const peerMediaKeysRef = useRef<Map<string, { keyId: string; key: CryptoKey }>>(new Map());
   const wrappedTargetsSentRef = useRef<Map<string, string>>(new Map());
   const peersRef = useRef<PeerMedia[]>([]);
-  const [e2eeSafetyCode, setE2eeSafetyCode] = useState<string>("INIT...");
-  const [e2eeActivePeers, setE2eeActivePeers] = useState<number>(0);
 
   const ensureRoomCryptoReady = useCallback(async (): Promise<{
     identity: E2eeKeyPairRecord | null;
@@ -223,7 +220,6 @@ export function OnlineMeetingRoom({
       if (!e2eeIdentityRef.current) {
         const id = await ensureBrowserE2eeIdentity(`vc_e2ee_room_v1:${roomCode}`, "session");
         e2eeIdentityRef.current = id;
-        setE2eeSafetyCode(formatSafetyFingerprint(id.keyId));
       }
       if (!localMediaKeyRef.current) {
         localMediaKeyRef.current = await generateRoomMediaAesKey();
@@ -233,7 +229,6 @@ export function OnlineMeetingRoom({
         mediaKey: localMediaKeyRef.current,
       };
     } catch {
-      setE2eeSafetyCode("TLS-ONLY");
       return { identity: null, mediaKey: null };
     }
   }, [roomCode]);
@@ -476,11 +471,9 @@ export function OnlineMeetingRoom({
         }
 
         // 3. Decrypt incoming peer camera & screen share frames locally in browser
-        let verifiedPeerCount = 0;
         const decryptedPeers = await Promise.all(
           rawPeers.map(async (p) => {
             const peerKeyEntry = peerMediaKeysRef.current.get(p.sessionKey);
-            if (peerKeyEntry) verifiedPeerCount += 1;
             const next = {
               ...p,
               name: String(p.name || "")
@@ -503,7 +496,6 @@ export function OnlineMeetingRoom({
         );
         if (!cancelled) {
           setPeers(decryptedPeers);
-          setE2eeActivePeers(verifiedPeerCount);
         }
 
         // 4. Decrypt incoming E2EE chat messages locally
@@ -922,15 +914,8 @@ export function OnlineMeetingRoom({
             )}
           </div>
           <h2 className="font-heading text-xl font-extrabold text-[#0A0F1A] mt-0.5">{title}</h2>
-          <p className="text-xs text-slate-500 flex flex-wrap items-center gap-2 mt-0.5">
-            <span>
-              Joined as <strong>{selfInfo?.name || "Participant"}</strong> · {peers.length + 1} participant(s) connected
-            </span>
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800">
-              <Lock className="h-3 w-3" />
-              E2EE Active (ECDH P-256 + AES-256-GCM · Key {e2eeSafetyCode}
-              {e2eeActivePeers > 0 ? ` · ${e2eeActivePeers} verified peer(s)` : ""})
-            </span>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Joined as <strong>{selfInfo?.name || "Participant"}</strong> · {peers.length + 1} participant(s) connected
           </p>
         </div>
 

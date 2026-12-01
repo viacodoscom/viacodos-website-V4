@@ -551,7 +551,7 @@ export function EngineerPortalDashboard() {
                   <a
                     href={
                       iv.interviewMode === "LIVE" && iv.meetingUrl
-                        ? iv.meetingUrl
+                        ? iv.meetingUrl.replace(/^\/meeting\//, "/engineer/meeting/")
                         : `/interview/${iv.token}`
                     }
                     className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition shrink-0"
@@ -891,7 +891,7 @@ export function EngineerPortalDashboard() {
                           </span>
                         ) : iv.interviewMode === "LIVE" && iv.meetingUrl ? (
                           <a
-                            href={iv.meetingUrl}
+                            href={iv.meetingUrl.replace(/^\/meeting\//, "/engineer/meeting/")}
                             className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
                           >
                             <Video className="h-3.5 w-3.5" />
@@ -1125,7 +1125,7 @@ export function EngineerPortalDashboard() {
                       )}
                       {iv.meetingUrl && (
                         <a
-                          href={iv.meetingUrl}
+                          href={iv.meetingUrl.replace(/^\/meeting\//, "/engineer/meeting/")}
                           className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
                         >
                           <Video className="h-3.5 w-3.5" />

@@ -12,9 +12,9 @@ import {
   createManagementMessage,
   listMeetingChatMessages,
   markManagementPortalRoomCompleted,
-  pushMeetingAudioChunk,
+  pushMeetingAudioChunkDb,
   readMeetingHubSnapshotWithDb,
-  relayMeetingWrappedKey,
+  relayMeetingWrappedKeyDb,
   syncMeetingParticipantDb,
   touchMeetingParticipant,
 } from "../../../../next-lib/management-store";
@@ -129,8 +129,11 @@ export async function POST(
     const action = String(body.action || "").toUpperCase();
 
     if (action === "AUDIO_CHUNK") {
-      touchMeetingParticipant(code, auth.sessionKey, auth.role, auth.name);
-      pushMeetingAudioChunk(
+      const updatedRoom = touchMeetingParticipant(code, auth.sessionKey, auth.role, auth.name);
+      if (updatedRoom.participants[auth.sessionKey]) {
+        await syncMeetingParticipantDb(code, auth.sessionKey, updatedRoom.participants[auth.sessionKey]);
+      }
+      await pushMeetingAudioChunkDb(
         code,
         auth.role,
         auth.sessionKey,
@@ -156,23 +159,27 @@ export async function POST(
         body.e2eePublicKey &&
         typeof body.e2eeKeyId === "string"
       ) {
-        for (const item of body.wrappedKeys as Array<{
-          targetSessionKey?: string;
-          iv?: string;
-          wk?: string;
-        }>) {
-          if (item?.targetSessionKey && item.iv && item.wk) {
-            relayMeetingWrappedKey(
-              code,
-              auth.sessionKey,
-              body.e2eeKeyId,
-              body.e2eePublicKey as Record<string, unknown>,
-              item.targetSessionKey,
-              item.iv,
-              item.wk
-            );
-          }
-        }
+        await Promise.all(
+          (
+            body.wrappedKeys as Array<{
+              targetSessionKey?: string;
+              iv?: string;
+              wk?: string;
+            }>
+          ).map(async (item) => {
+            if (item?.targetSessionKey && item.iv && item.wk) {
+              await relayMeetingWrappedKeyDb(
+                code,
+                auth.sessionKey,
+                body.e2eeKeyId,
+                body.e2eePublicKey as Record<string, unknown>,
+                item.targetSessionKey,
+                item.iv,
+                item.wk
+              );
+            }
+          })
+        );
       }
       return NextResponse.json({ ok: true });
     }
