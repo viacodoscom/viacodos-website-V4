@@ -305,6 +305,21 @@ export function OnlineMeetingRoom({
     }
   }, [getPlaybackContext]);
 
+  // Unlock browser AudioContext automatically on the user's first click/keypress in the room
+  useEffect(() => {
+    const onGesture = () => {
+      if (playbackCtxRef.current?.state === "suspended" || !playbackCtxRef.current) {
+        unlockSpeaker();
+      }
+    };
+    window.addEventListener("pointerdown", onGesture, { passive: true });
+    window.addEventListener("keydown", onGesture, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", onGesture);
+      window.removeEventListener("keydown", onGesture);
+    };
+  }, [unlockSpeaker]);
+
   const playAudioChunk = useCallback(
     (dataUrl: string) => {
       audioPlayChainRef.current = audioPlayChainRef.current
@@ -659,6 +674,9 @@ export function OnlineMeetingRoom({
     if (!track) return;
     const ctx = getPlaybackContext();
     if (!ctx) return;
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
+    }
 
     let cancelled = false;
     const source = ctx.createMediaStreamSource(new MediaStream([track]));

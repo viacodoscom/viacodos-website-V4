@@ -1095,7 +1095,7 @@ export async function pushMeetingAudioChunkDb(
   `;
 
   await prisma.$executeRaw`
-    DELETE FROM "LiveMeetingAudioChunk" WHERE "roomCode" = ${roomKey} AND "createdAt" < ${staleIso}
+    DELETE FROM "LiveMeetingAudioChunk" WHERE "roomCode" = ${roomKey} AND "createdAt" < ${staleIso} AND "seq" < ${nextSeq}
   `;
 
   return {
