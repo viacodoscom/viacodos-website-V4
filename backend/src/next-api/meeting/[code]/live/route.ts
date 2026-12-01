@@ -32,7 +32,9 @@ export async function GET(
     code,
     portalContext === "management"
       ? { requireRole: "manager", roomTicket }
-      : { preferParticipantOverAdmin: true, roomTicket }
+      : portalContext === "engineer"
+        ? { requireRole: "engineer", roomTicket }
+        : { preferParticipantOverAdmin: true, roomTicket }
   );
   if (authResult.status === "UNAUTHENTICATED") {
     return NextResponse.json({ error: "Sign in required." }, { status: 401 });
@@ -107,7 +109,9 @@ export async function POST(
     code,
     portalContext === "management"
       ? { requireRole: "manager", roomTicket }
-      : { preferParticipantOverAdmin: true, roomTicket }
+      : portalContext === "engineer"
+        ? { requireRole: "engineer", roomTicket }
+        : { preferParticipantOverAdmin: true, roomTicket }
   );
   if (authResult.status === "UNAUTHENTICATED") {
     return NextResponse.json({ error: "Sign in required." }, { status: 401 });

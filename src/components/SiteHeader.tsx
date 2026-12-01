@@ -38,6 +38,7 @@ export function SiteHeader({
   const inLiveSession = Boolean(
     pathname?.startsWith("/meeting/") ||
       pathname?.startsWith("/admin/meeting/") ||
+      pathname?.startsWith("/engineer/meeting/") ||
       pathname?.startsWith("/interview/")
   );
   const notificationScope: "admin" | "client" | "engineer" | null = loggedInUser

@@ -41,26 +41,33 @@ export type MeetingAuthResult =
 export async function authorizeMeetingRoomParticipant(
   roomCode: string,
   opts?: {
-    requireRole?: "manager";
+    requireRole?: "manager" | "engineer";
     preferParticipantOverAdmin?: boolean;
     roomTicket?: string | null;
   }
 ): Promise<MeetingAuthResult> {
   const [admin, client, engineer] = await Promise.all([
-    getAdminSession(),
-    opts?.requireRole === "manager" ? Promise.resolve(null) : getClientSession(),
+    opts?.requireRole === "engineer" ? Promise.resolve(null) : getAdminSession(),
+    opts?.requireRole === "manager" || opts?.requireRole === "engineer"
+      ? Promise.resolve(null)
+      : getClientSession(),
     opts?.requireRole === "manager" ? Promise.resolve(null) : getEngineerSession(),
   ]);
 
   let verifiedTicket = null as Awaited<ReturnType<typeof lookupLiveMeetingRoomTicket>>;
   if (
     (opts?.requireRole === "manager" && !admin) ||
+    (opts?.requireRole === "engineer" && !engineer) ||
     (!admin && !client && !engineer)
   ) {
     verifiedTicket = await lookupLiveMeetingRoomTicket(roomCode, opts?.roomTicket);
   }
 
   if (opts?.requireRole === "manager" && !admin && verifiedTicket?.role !== "manager") {
+    return { status: "UNAUTHENTICATED" };
+  }
+
+  if (opts?.requireRole === "engineer" && !engineer && verifiedTicket?.role !== "engineer") {
     return { status: "UNAUTHENTICATED" };
   }
 
@@ -165,6 +172,55 @@ export async function authorizeMeetingRoomParticipant(
     return {
       status: "FORBIDDEN",
       reason: "Management meeting rooms require an active Via Codos Administrator session.",
+    };
+  }
+
+  if (opts?.requireRole === "engineer") {
+    if (engineer) {
+      const engineerAllowed =
+        (portalRoom &&
+          ((portalRoom.talentId && portalRoom.talentId === engineer.talentId) ||
+            (portalRoom.profileCode && portalRoom.profileCode === engineer.profileCode))) ||
+        (pipelineMeeting && pipelineMeeting.pipelineRequest.talentId === engineer.talentId);
+
+      if (engineerAllowed) {
+        return {
+          status: "AUTHORIZED",
+          participant: {
+            role: "engineer",
+            sessionKey: `eng:${engineer.engineerId}`,
+            name: `${engineer.name} (${engineer.profileCode})`,
+            email: engineer.email,
+            clientId: primaryClientId,
+            title,
+            meta: baseMeta,
+          },
+        };
+      }
+      return {
+        status: "FORBIDDEN",
+        reason: "This meeting room is not assigned to your engineer profile.",
+      };
+    }
+
+    if (verifiedTicket && verifiedTicket.role === "engineer") {
+      return {
+        status: "AUTHORIZED",
+        participant: {
+          role: "engineer",
+          sessionKey: verifiedTicket.sessionKey,
+          name: verifiedTicket.name,
+          email: verifiedTicket.email,
+          clientId: verifiedTicket.clientId || primaryClientId,
+          title,
+          meta: baseMeta,
+        },
+      };
+    }
+
+    return {
+      status: "FORBIDDEN",
+      reason: "This meeting room is not assigned to your engineer profile.",
     };
   }
 

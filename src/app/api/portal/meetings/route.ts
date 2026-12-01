@@ -139,7 +139,10 @@ export async function POST(req: NextRequest) {
       category: "MEETING",
       title: `3-Way Alignment Call Scheduled`,
       message: `Via Codos Management and ${session.companyName} scheduled a 3-way call for ${formattedSlot}.`,
-      linkUrl: validatedExternalUrl ? null : meeting.meetingLink,
+      linkUrl:
+        validatedExternalUrl || !meeting.meetingLink
+          ? null
+          : meeting.meetingLink.replace(/^\/meeting\//, "/engineer/meeting/"),
     },
   ]);
 

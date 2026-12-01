@@ -33,6 +33,10 @@ export default async function OnlineMeetingRoomPage({
     redirect(`/admin/meeting/${code}`);
   }
 
+  if (authResult.status === "AUTHORIZED" && authResult.participant.role === "engineer") {
+    redirect(`/engineer/meeting/${code}`);
+  }
+
   if (
     authResult.status === "AUTHORIZED" &&
     authResult.participant.role === "engineer" &&

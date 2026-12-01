@@ -485,7 +485,7 @@ export async function POST(req: NextRequest) {
             category: "MEETING",
             title: `Management Meeting Scheduled: ${title}`,
             message: `${managerName} invited you to "${title}" on ${localFormatted} (${timezone}).`,
-            linkUrl: externalMeetingUrl ? null : `/meeting/${room.roomCode}`,
+            linkUrl: externalMeetingUrl ? null : `/engineer/meeting/${room.roomCode}`,
           },
           ...invitedClients.map((c) => ({
             recipientRole: "CLIENT" as const,

@@ -69,6 +69,7 @@ export function PortalNotificationsPanel({
         if (
           pathname.startsWith("/meeting/") ||
           pathname.startsWith("/admin/meeting/") ||
+          pathname.startsWith("/engineer/meeting/") ||
           pathname.startsWith("/interview/")
         ) {
           setNotifications([]);

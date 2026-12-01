@@ -124,7 +124,7 @@ export async function GET() {
             token: iv.token,
             interviewMode: ivMeta?.interviewMode || "AI",
             meetingCode: ivMeta?.meetingCode || null,
-            meetingUrl: ivMeta?.meetingCode ? `/meeting/${ivMeta.meetingCode}` : null,
+            meetingUrl: ivMeta?.meetingCode ? `/engineer/meeting/${ivMeta.meetingCode}` : null,
             meetingAgenda:
               ivMeta?.interviewMode === "LIVE" ? parsedQuestions[0] || null : null,
             scheduledSlot: iv.scheduledSlot,

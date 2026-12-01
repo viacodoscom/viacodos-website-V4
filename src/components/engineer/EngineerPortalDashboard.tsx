@@ -1169,8 +1169,8 @@ export function EngineerPortalDashboard() {
                       const roomHref = isExternal
                         ? m.meetingLink
                         : match
-                          ? `/meeting/${match[1]}`
-                          : m.meetingLink;
+                          ? `/engineer/meeting/${match[1]}`
+                          : m.meetingLink.replace(/^\/meeting\//, "/engineer/meeting/");
                       return (
                         <a
                           href={roomHref}

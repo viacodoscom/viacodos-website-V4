@@ -57,7 +57,7 @@ export async function GET() {
       id: r.id,
       source: "ENGINEER_MANAGEMENT_SYNC",
       roomCode: r.roomCode,
-      roomUrl: r.externalMeetingUrl || `/meeting/${r.roomCode}`,
+      roomUrl: r.externalMeetingUrl || `/engineer/meeting/${r.roomCode}`,
       externalMeetingUrl: r.externalMeetingUrl || null,
       title: r.title,
       profileCode: r.profileCode,
@@ -66,13 +66,17 @@ export async function GET() {
       status: r.status,
     })),
     ...pipelineMeetings.map((m) => {
-      const roomUrl = normalizeMeetingLink(m.meetingLink);
+      const normalized = normalizeMeetingLink(m.meetingLink);
+      const isExternal = normalized.startsWith("http");
+      const roomUrl = isExternal
+        ? normalized
+        : normalized.replace(/^\/meeting\//, "/engineer/meeting/");
       return {
         id: m.id,
         source: "THREE_WAY_PIPELINE",
-        roomCode: roomUrl.startsWith("http") ? `ext-${m.id.slice(-8)}` : roomUrl.replace(/^\/meeting\//, ""),
+        roomCode: isExternal ? `ext-${m.id.slice(-8)}` : normalized.replace(/^\/meeting\//, ""),
         roomUrl,
-        externalMeetingUrl: roomUrl.startsWith("http") ? roomUrl : null,
+        externalMeetingUrl: isExternal ? roomUrl : null,
         title: `3-Way Management Call — ${m.pipelineRequest.client.companyName}`,
         profileCode: m.pipelineRequest.talent.profileCode,
         scheduledSlot: m.scheduledSlot.toISOString(),
@@ -177,7 +181,7 @@ export async function POST(req: NextRequest) {
         createdBy: session.email,
       });
 
-      const resolvedUrl = room.externalMeetingUrl || `/meeting/${room.roomCode}`;
+      const resolvedUrl = room.externalMeetingUrl || `/engineer/meeting/${room.roomCode}`;
       const localFormatted = formatInstantInTimezone(scheduledSlot, timezone);
       const utcFormatted = formatInstantInTimezone(scheduledSlot, "UTC");
 
@@ -195,7 +199,7 @@ export async function POST(req: NextRequest) {
           category: "MEETING",
           title: `Engineer Meeting Booked: ${title}`,
           message: `${senderName} scheduled "${title}" for ${localFormatted} (${timezone}).`,
-          linkUrl: externalMeetingUrl ? null : `/meeting/${room.roomCode}`,
+          linkUrl: externalMeetingUrl ? null : `/admin/meeting/${room.roomCode}`,
         },
         {
           recipientRole: "ENGINEER",
@@ -203,7 +207,7 @@ export async function POST(req: NextRequest) {
           category: "MEETING",
           title: `Management Sync Scheduled: ${title}`,
           message: `Confirmed for ${localFormatted} (${timezone}).`,
-          linkUrl: externalMeetingUrl ? null : `/meeting/${room.roomCode}`,
+          linkUrl: externalMeetingUrl ? null : `/engineer/meeting/${room.roomCode}`,
         },
       ]);
 

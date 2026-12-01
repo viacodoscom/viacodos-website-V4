@@ -160,6 +160,7 @@ export async function POST(req: NextRequest) {
   }
 
   const joinPath = meetingCode ? `/meeting/${meetingCode}` : `/interview/${token}`;
+  const engineerJoinPath = meetingCode ? `/engineer/meeting/${meetingCode}` : `/interview/${token}`;
   const modeLabel =
     interviewMode === "LIVE"
       ? "Live Real-Time Interview (Via Codos Meeting)"
@@ -170,7 +171,7 @@ export async function POST(req: NextRequest) {
         toEmail: engineerEmail || (await lookupAdminNotifyEmail()),
         ccEmail: [await lookupAdminNotifyEmail(), session.email].filter(Boolean).join(", "),
         subject: `New ${interviewMode === "LIVE" ? "Live Meeting" : "AI"} Interview Scheduled: ${pipe.talent.profileCode} with ${session.companyName}`,
-        bodyText: `${session.companyName} scheduled a ${modeLabel} for ${formatInstantInTimezone(slotIso, safeTz)} (${safeTz} · UTC: ${formatInstantInTimezone(slotIso, "UTC")}).\nOpen your Employer / Engineer Portal (/engineer) → AI & Live Interviews tab or join directly at:\n${joinPath}`,
+        bodyText: `${session.companyName} scheduled a ${modeLabel} for ${formatInstantInTimezone(slotIso, safeTz)} (${safeTz} · UTC: ${formatInstantInTimezone(slotIso, "UTC")}).\nOpen your Employer / Engineer Portal (/engineer) → AI & Live Interviews tab or join directly at:\n${engineerJoinPath}`,
         relatedEntity: `AiInterviewSession:${interview.id}`,
       });
     } catch (emailErr) {
@@ -185,7 +186,7 @@ export async function POST(req: NextRequest) {
         category: "INTERVIEW",
         title: `${interviewMode === "LIVE" ? "Live Interview" : "AI Interview"} Scheduled`,
         message: `${session.companyName} scheduled a ${interviewMode === "LIVE" ? "Live Video Interview" : "Timed AI Interview"} for ${slotSummary}.`,
-        linkUrl: joinPath,
+        linkUrl: engineerJoinPath,
       },
       {
         recipientRole: "CLIENT",
@@ -382,13 +383,14 @@ export async function PATCH(req: NextRequest) {
     }
 
     const joinPath = meetingCode ? `/meeting/${meetingCode}` : `/interview/${updated.token}`;
+    const engineerJoinPath = meetingCode ? `/engineer/meeting/${meetingCode}` : `/interview/${updated.token}`;
     const adminNotify = await lookupAdminNotifyEmail();
     try {
       await dispatchEmail({
         toEmail: engineerEmail || adminNotify,
         ccEmail: [adminNotify, session.email].filter(Boolean).join(", "),
         subject: `Interview Updated [${interviewMode}]: ${existing.pipelineRequest.talent.profileCode} with ${session.companyName}`,
-        bodyText: `${session.companyName} updated your Step 3 session to ${interviewMode === "LIVE" ? "Live Real-Time Meeting" : "AI Interview"} for ${formatInstantInTimezone(slotIso, safeTz)} (${safeTz} · UTC: ${formatInstantInTimezone(slotIso, "UTC")}).\nOpen /engineer or join at: ${joinPath}`,
+        bodyText: `${session.companyName} updated your Step 3 session to ${interviewMode === "LIVE" ? "Live Real-Time Meeting" : "AI Interview"} for ${formatInstantInTimezone(slotIso, safeTz)} (${safeTz} · UTC: ${formatInstantInTimezone(slotIso, "UTC")}).\nOpen /engineer or join at: ${engineerJoinPath}`,
         relatedEntity: `AiInterviewSession:${updated.id}`,
       });
     } catch (emailErr) {
@@ -403,7 +405,7 @@ export async function PATCH(req: NextRequest) {
         category: "INTERVIEW",
         title: `Interview Schedule Updated (${interviewMode})`,
         message: `${session.companyName} updated your Step 3 session to ${updatedSlotSummary}.`,
-        linkUrl: joinPath,
+        linkUrl: engineerJoinPath,
       },
       {
         recipientRole: "CLIENT",

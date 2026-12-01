@@ -153,7 +153,7 @@ export function OnlineMeetingRoom({
   initialMeta,
 }: {
   roomCode: string;
-  portalContext?: "management" | "portal";
+  portalContext?: "management" | "portal" | "engineer";
   roomTicket?: string;
   initialRole?: "manager" | "client" | "engineer";
   initialSelfName?: string;
@@ -241,14 +241,16 @@ export function OnlineMeetingRoom({
   const liveApiBase =
     portalContext === "management"
       ? `/api/meeting/${roomCode}/live?context=management`
-      : `/api/meeting/${roomCode}/live?context=portal`;
+      : portalContext === "engineer"
+        ? `/api/meeting/${roomCode}/live?context=engineer`
+        : `/api/meeting/${roomCode}/live?context=portal`;
 
   const getLoginPathForRole = useCallback(() => {
     const effectiveRole = selfInfo?.role || initialRole;
     if (portalContext === "management" || effectiveRole === "manager") {
       return "/admin/login";
     }
-    if (effectiveRole === "engineer") {
+    if (portalContext === "engineer" || effectiveRole === "engineer") {
       return "/engineer/login";
     }
     return "/portal/login";
@@ -868,15 +870,15 @@ export function OnlineMeetingRoom({
   const screenPeer = peers.find((p) => p.isScreenSharing && p.screenDataUrl);
 
   const returnHref =
-    selfInfo?.role === "manager"
+    portalContext === "management" || selfInfo?.role === "manager"
       ? "/admin?tab=MANAGEMENT"
-      : selfInfo?.role === "engineer"
+      : portalContext === "engineer" || selfInfo?.role === "engineer"
         ? "/engineer"
         : "/portal";
   const returnLabel =
-    selfInfo?.role === "manager"
+    portalContext === "management" || selfInfo?.role === "manager"
       ? "Return to Admin Management Portal"
-      : selfInfo?.role === "engineer"
+      : portalContext === "engineer" || selfInfo?.role === "engineer"
         ? "Return to Employer Portal"
         : "Return to Client Portal";
 
