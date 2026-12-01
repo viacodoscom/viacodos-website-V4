@@ -894,118 +894,103 @@ export async function readMeetingHubSnapshotWithDb(
 ) {
   await ensureManagementSchema();
   const roomKey = normalizeRoomKey(roomCode);
-  const room = getOrCreateMeetingHub(roomKey);
   const cutoffIso = new Date(Date.now() - PARTICIPANT_TTL_MS).toISOString();
-
-  const rows = await prisma.$queryRaw<
-    Array<{
-      sessionKey: string;
-      role: string;
-      name: string;
-      isVideoActive: number;
-      isScreenSharing: number;
-      frameDataUrl: string | null;
-      screenDataUrl: string | null;
-      e2eePublicKeyJson: string | null;
-      e2eeKeyId: string | null;
-      lastSeen: string;
-    }>
-  >`
-    SELECT "sessionKey", "role", "name", "isVideoActive", "isScreenSharing",
-           "frameDataUrl", "screenDataUrl", "e2eePublicKeyJson", "e2eeKeyId", "lastSeen"
-    FROM "LiveMeetingPresence"
-    WHERE "roomCode" = ${roomKey} AND "lastSeen" >= ${cutoffIso}
-  `;
-
-  for (const r of rows) {
-    const parsedLastSeen = Date.parse(r.lastSeen) || Date.now();
-    const existing = room.participants[r.sessionKey];
-    if (!existing || parsedLastSeen > existing.lastSeen) {
-      let pubKey: Record<string, unknown> | null = existing?.e2eePublicKey ?? null;
-      if (r.e2eePublicKeyJson) {
-        try {
-          const parsed = JSON.parse(r.e2eePublicKeyJson);
-          if (isValidEcPublicJwk(parsed)) pubKey = parsed;
-        } catch {
-          // Ignore invalid JSON
-        }
-      }
-      room.participants[r.sessionKey] = {
-        role: r.role as PortalActorRole,
-        name: r.name,
-        lastSeen: parsedLastSeen,
-        isVideoActive: Boolean(r.isVideoActive),
-        isScreenSharing: Boolean(r.isScreenSharing),
-        frameDataUrl: r.frameDataUrl,
-        screenDataUrl: r.screenDataUrl,
-        e2eePublicKey: pubKey,
-        e2eeKeyId: r.e2eeKeyId,
-      };
-    }
-  }
-
-  // Merge E2EE wrapped keys stored in DB across serverless instances
-  const wrappedRows = await prisma.$queryRaw<
-    Array<{
-      fromSessionKey: string;
-      fromKeyId: string;
-      fromPubJwkJson: string;
-      iv: string;
-      wk: string;
-      updatedAt: string;
-    }>
-  >`
-    SELECT "fromSessionKey", "fromKeyId", "fromPubJwkJson", "iv", "wk", "updatedAt"
-    FROM "LiveMeetingWrappedKey"
-    WHERE "roomCode" = ${roomKey} AND "targetSessionKey" = ${viewerSessionKey}
-  `;
-
-  if (wrappedRows.length > 0) {
-    if (!room.wrappedKeys[viewerSessionKey]) {
-      room.wrappedKeys[viewerSessionKey] = {};
-    }
-    for (const w of wrappedRows) {
-      const updatedMs = Date.parse(w.updatedAt) || Date.now();
-      const existing = room.wrappedKeys[viewerSessionKey][w.fromSessionKey];
-      if (!existing || updatedMs >= existing.updatedAt) {
-        try {
-          const parsedPub = JSON.parse(w.fromPubJwkJson);
-          if (isValidEcPublicJwk(parsedPub)) {
-            room.wrappedKeys[viewerSessionKey][w.fromSessionKey] = {
-              fromSessionKey: w.fromSessionKey,
-              fromKeyId: w.fromKeyId,
-              fromPubJwk: parsedPub,
-              iv: w.iv,
-              wk: w.wk,
-              updatedAt: updatedMs,
-            };
-          }
-        } catch {
-          // Ignore malformed key envelope
-        }
-      }
-    }
-  }
-
-  // Read live encrypted voice chunks from DB so cross-instance audio plays reliably
   const audioCutoffIso = new Date(Date.now() - 30_000).toISOString();
-  const audioRows = await prisma.$queryRaw<
-    Array<{
-      seq: number;
-      fromRole: string;
-      fromSessionKey: string;
-      dataUrl: string;
-      createdAt: string;
-    }>
-  >`
-    SELECT "seq", "fromRole", "fromSessionKey", "dataUrl", "createdAt"
-    FROM "LiveMeetingAudioChunk"
-    WHERE "roomCode" = ${roomKey} AND "seq" > ${sinceAudioId} AND "fromSessionKey" != ${viewerSessionKey} AND "createdAt" >= ${audioCutoffIso}
-    ORDER BY "seq" ASC
-  `;
 
-  const snapshot = readMeetingHubSnapshot(roomKey, viewerSessionKey, sinceAudioId);
-  const dbAudioChunks: LiveMeetingAudioChunk[] = audioRows.map((a) => ({
+  const [rows, wrappedRows, audioRows] = await Promise.all([
+    prisma.$queryRaw<
+      Array<{
+        sessionKey: string;
+        role: string;
+        name: string;
+        isVideoActive: number;
+        isScreenSharing: number;
+        frameDataUrl: string | null;
+        screenDataUrl: string | null;
+        e2eePublicKeyJson: string | null;
+        e2eeKeyId: string | null;
+        lastSeen: string;
+      }>
+    >`
+      SELECT "sessionKey", "role", "name", "isVideoActive", "isScreenSharing",
+             "frameDataUrl", "screenDataUrl", "e2eePublicKeyJson", "e2eeKeyId", "lastSeen"
+      FROM "LiveMeetingPresence"
+      WHERE "roomCode" = ${roomKey} AND "sessionKey" != ${viewerSessionKey} AND "lastSeen" >= ${cutoffIso}
+    `,
+    prisma.$queryRaw<
+      Array<{
+        fromSessionKey: string;
+        fromKeyId: string;
+        fromPubJwkJson: string;
+        iv: string;
+        wk: string;
+        updatedAt: string;
+      }>
+    >`
+      SELECT "fromSessionKey", "fromKeyId", "fromPubJwkJson", "iv", "wk", "updatedAt"
+      FROM "LiveMeetingWrappedKey"
+      WHERE "roomCode" = ${roomKey} AND "targetSessionKey" = ${viewerSessionKey}
+    `,
+    prisma.$queryRaw<
+      Array<{
+        seq: number;
+        fromRole: string;
+        fromSessionKey: string;
+        dataUrl: string;
+        createdAt: string;
+      }>
+    >`
+      SELECT "seq", "fromRole", "fromSessionKey", "dataUrl", "createdAt"
+      FROM "LiveMeetingAudioChunk"
+      WHERE "roomCode" = ${roomKey} AND "seq" > ${sinceAudioId} AND "fromSessionKey" != ${viewerSessionKey} AND "createdAt" >= ${audioCutoffIso}
+      ORDER BY "seq" ASC
+    `,
+  ]);
+
+  const peers = rows.map((r) => {
+    let pubKey: Record<string, unknown> | null = null;
+    if (r.e2eePublicKeyJson) {
+      try {
+        const parsed = JSON.parse(r.e2eePublicKeyJson);
+        if (isValidEcPublicJwk(parsed)) pubKey = parsed;
+      } catch {
+        // Ignore invalid JSON
+      }
+    }
+    return {
+      sessionKey: r.sessionKey,
+      role: r.role as PortalActorRole,
+      name: r.name,
+      lastSeen: Date.parse(r.lastSeen) || Date.now(),
+      isVideoActive: Boolean(r.isVideoActive),
+      isScreenSharing: Boolean(r.isScreenSharing),
+      frameDataUrl: r.frameDataUrl,
+      screenDataUrl: r.screenDataUrl,
+      e2eePublicKey: pubKey,
+      e2eeKeyId: r.e2eeKeyId,
+    };
+  });
+
+  const wrappedKeys: LiveMeetingWrappedKeyEntry[] = [];
+  for (const w of wrappedRows) {
+    try {
+      const parsedPub = JSON.parse(w.fromPubJwkJson);
+      if (isValidEcPublicJwk(parsedPub)) {
+        wrappedKeys.push({
+          fromSessionKey: w.fromSessionKey,
+          fromKeyId: w.fromKeyId,
+          fromPubJwk: parsedPub,
+          iv: w.iv,
+          wk: w.wk,
+          updatedAt: Date.parse(w.updatedAt) || Date.now(),
+        });
+      }
+    } catch {
+      // Ignore malformed key envelope
+    }
+  }
+
+  const audioChunks: LiveMeetingAudioChunk[] = audioRows.map((a) => ({
     id: Number(a.seq),
     fromRole: a.fromRole as PortalActorRole,
     fromSessionKey: a.fromSessionKey,
@@ -1014,9 +999,9 @@ export async function readMeetingHubSnapshotWithDb(
   }));
 
   return {
-    peers: snapshot.peers,
-    audioChunks: dbAudioChunks.length > 0 ? dbAudioChunks : snapshot.audioChunks,
-    wrappedKeys: snapshot.wrappedKeys,
+    peers,
+    audioChunks,
+    wrappedKeys,
   };
 }
 

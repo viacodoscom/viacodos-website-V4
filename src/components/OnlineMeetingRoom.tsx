@@ -466,6 +466,7 @@ export function OnlineMeetingRoom({
         // 2. Wrap our local AES-256-GCM media key for any newly connected/updated peers (and self-heal own key registration)
         if (identity && mediaKey) {
           const wrappedToSend: Array<{ targetSessionKey: string; iv: string; wk: string }> = [];
+          const wrappedAckPairs: Array<{ sessionKey: string; keyId: string }> = [];
           for (const p of rawPeers) {
             if (p.e2eePublicKey && p.e2eeKeyId) {
               const alreadySent = wrappedTargetsSentRef.current.get(p.sessionKey);
@@ -478,7 +479,7 @@ export function OnlineMeetingRoom({
                     `room:${roomCode}`
                   );
                   wrappedToSend.push({ targetSessionKey: p.sessionKey, ...env });
-                  wrappedTargetsSentRef.current.set(p.sessionKey, p.e2eeKeyId);
+                  wrappedAckPairs.push({ sessionKey: p.sessionKey, keyId: p.e2eeKeyId });
                 } catch {
                   // Retry next poll
                 }
@@ -486,12 +487,17 @@ export function OnlineMeetingRoom({
             }
           }
           if (wrappedToSend.length > 0 || data.self?.hasE2eeKey === false) {
-            void postRoom({
+            const keyRes = await postRoom({
               action: "E2EE_KEY_EXCHANGE",
               e2eePublicKey: identity.publicKeyJwk,
               e2eeKeyId: identity.keyId,
               ...(wrappedToSend.length > 0 ? { wrappedKeys: wrappedToSend } : {}),
             });
+            if (keyRes?.ok) {
+              for (const ack of wrappedAckPairs) {
+                wrappedTargetsSentRef.current.set(ack.sessionKey, ack.keyId);
+              }
+            }
           }
         }
 
