@@ -209,6 +209,10 @@ export function OnlineMeetingRoom({
   // End-to-End Encryption (ECDH P-256 + HKDF-SHA256 + AES-256-GCM) state
   const e2eeIdentityRef = useRef<E2eeKeyPairRecord | null>(null);
   const localMediaKeyRef = useRef<CryptoKey | null>(null);
+  const cryptoReadyPromiseRef = useRef<Promise<{
+    identity: E2eeKeyPairRecord | null;
+    mediaKey: CryptoKey | null;
+  }> | null>(null);
   const peerMediaKeysRef = useRef<
     Map<string, { keyId: string; envelopeSig: string; key: CryptoKey }>
   >(new Map());
@@ -219,21 +223,35 @@ export function OnlineMeetingRoom({
     identity: E2eeKeyPairRecord | null;
     mediaKey: CryptoKey | null;
   }> => {
-    try {
-      if (!e2eeIdentityRef.current) {
-        const id = await ensureBrowserE2eeIdentity(`vc_e2ee_room_v1:${roomCode}`, "session");
-        e2eeIdentityRef.current = id;
-      }
-      if (!localMediaKeyRef.current) {
-        localMediaKeyRef.current = await generateRoomMediaAesKey();
-      }
+    if (e2eeIdentityRef.current && localMediaKeyRef.current) {
       return {
         identity: e2eeIdentityRef.current,
         mediaKey: localMediaKeyRef.current,
       };
-    } catch {
-      return { identity: null, mediaKey: null };
     }
+    if (!cryptoReadyPromiseRef.current) {
+      cryptoReadyPromiseRef.current = (async () => {
+        try {
+          if (!e2eeIdentityRef.current) {
+            e2eeIdentityRef.current = await ensureBrowserE2eeIdentity(
+              `vc_e2ee_room_v1:${roomCode}`,
+              "session"
+            );
+          }
+          if (!localMediaKeyRef.current) {
+            localMediaKeyRef.current = await generateRoomMediaAesKey();
+          }
+          return {
+            identity: e2eeIdentityRef.current,
+            mediaKey: localMediaKeyRef.current,
+          };
+        } catch {
+          cryptoReadyPromiseRef.current = null;
+          return { identity: null, mediaKey: null };
+        }
+      })();
+    }
+    return cryptoReadyPromiseRef.current;
   }, [roomCode]);
 
   const liveApiBase =
@@ -486,7 +504,11 @@ export function OnlineMeetingRoom({
               }
             }
           }
-          if (wrappedToSend.length > 0 || data.self?.hasE2eeKey === false) {
+          if (
+            wrappedToSend.length > 0 ||
+            data.self?.hasE2eeKey === false ||
+            data.self?.e2eeKeyId !== identity.keyId
+          ) {
             const keyRes = await postRoom({
               action: "E2EE_KEY_EXCHANGE",
               e2eePublicKey: identity.publicKeyJwk,

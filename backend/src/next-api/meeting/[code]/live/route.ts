@@ -71,7 +71,7 @@ export async function GET(
   const sinceAudio = Number(searchParams.get("sinceAudio") || "0") || 0;
 
   touchMeetingParticipant(code, auth.sessionKey, auth.role, auth.name);
-  const { hasE2eeKey } = await touchMeetingPresenceHeartbeatDb(
+  const { hasE2eeKey, e2eeKeyId } = await touchMeetingPresenceHeartbeatDb(
     code,
     auth.sessionKey,
     auth.role,
@@ -94,6 +94,7 @@ export async function GET(
       name: auth.name,
       sessionKey: auth.sessionKey,
       hasE2eeKey,
+      e2eeKeyId,
     },
     peers: snapshot.peers,
     audioChunks: snapshot.audioChunks,

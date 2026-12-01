@@ -662,7 +662,7 @@ export async function touchMeetingPresenceHeartbeatDb(
   sessionKey: string,
   role: PortalActorRole,
   name: string
-): Promise<{ hasE2eeKey: boolean }> {
+): Promise<{ hasE2eeKey: boolean; e2eeKeyId: string | null }> {
   await ensureManagementSchema();
   const roomKey = normalizeRoomKey(roomCode);
   const rowId = `${roomKey}:${sessionKey}`;
@@ -693,13 +693,14 @@ export async function touchMeetingPresenceHeartbeatDb(
         WHERE "id" = ${rowId}
       `;
     }
-    return { hasE2eeKey: false };
+    return { hasE2eeKey: false, e2eeKeyId: null };
   }
 
   const rows = await prisma.$queryRaw<Array<{ e2eeKeyId: string | null }>>`
     SELECT "e2eeKeyId" FROM "LiveMeetingPresence" WHERE "id" = ${rowId} LIMIT 1
   `;
-  return { hasE2eeKey: Boolean(rows[0]?.e2eeKeyId) };
+  const e2eeKeyId = rows[0]?.e2eeKeyId ?? null;
+  return { hasE2eeKey: Boolean(e2eeKeyId), e2eeKeyId };
 }
 
 export async function syncMeetingParticipantKeysDb(
