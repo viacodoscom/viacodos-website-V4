@@ -3,6 +3,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ShieldAlert } from "lucide-react";
 import { authorizeMeetingRoomParticipant } from "@/lib/meeting-auth";
+import { issueLiveMeetingRoomTicket } from "@/lib/management-store";
 import { PublicShell } from "@/components/SiteChrome";
 import { OnlineMeetingRoom } from "@/components/OnlineMeetingRoom";
 import { buildNoIndexMetadata } from "@/lib/seo";
@@ -106,12 +107,25 @@ export default async function OnlineMeetingRoomPage({
     );
   }
 
+  const roomTicket =
+    authResult.status === "AUTHORIZED"
+      ? await issueLiveMeetingRoomTicket({
+          roomCode: code,
+          sessionKey: authResult.participant.sessionKey,
+          role: authResult.participant.role,
+          name: authResult.participant.name,
+          email: authResult.participant.email,
+          clientId: authResult.participant.clientId,
+        }).catch(() => null)
+      : null;
+
   return (
     <PublicShell>
       <section className="py-8 bg-[#F8FAFC] min-h-[82vh]">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <OnlineMeetingRoom
             roomCode={code}
+            roomTicket={roomTicket || undefined}
             initialRole={
               authResult.status === "AUTHORIZED" ? authResult.participant.role : undefined
             }

@@ -168,17 +168,32 @@ async function initManagementTables(): Promise<void> {
       "lastSeen" TEXT NOT NULL
     )
   `);
+
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "LiveMeetingRoomTicket" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "tokenHash" TEXT NOT NULL UNIQUE,
+      "roomCode" TEXT NOT NULL,
+      "sessionKey" TEXT NOT NULL,
+      "role" TEXT NOT NULL,
+      "name" TEXT NOT NULL,
+      "email" TEXT NOT NULL,
+      "clientId" TEXT NOT NULL,
+      "expiresAt" TEXT NOT NULL,
+      "createdAt" TEXT NOT NULL
+    )
+  `);
 }
 
 export async function ensureManagementSchema(): Promise<void> {
-  const g = globalThis as unknown as { __vcManagementSchemaV4Ready?: Promise<void> };
-  if (!g.__vcManagementSchemaV4Ready) {
-    g.__vcManagementSchemaV4Ready = initManagementTables().catch((err) => {
-      g.__vcManagementSchemaV4Ready = undefined;
+  const g = globalThis as unknown as { __vcManagementSchemaV5Ready?: Promise<void> };
+  if (!g.__vcManagementSchemaV5Ready) {
+    g.__vcManagementSchemaV5Ready = initManagementTables().catch((err) => {
+      g.__vcManagementSchemaV5Ready = undefined;
       throw err;
     });
   }
-  await g.__vcManagementSchemaV4Ready;
+  await g.__vcManagementSchemaV5Ready;
 }
 
 export async function listManagerMessagesForClient(
@@ -731,5 +746,99 @@ export async function readMeetingHubSnapshotWithDb(
   }
 
   return readMeetingHubSnapshot(roomKey, viewerSessionKey, sinceAudioId);
+}
+
+const ROOM_TICKET_TTL_MS = 12 * 60 * 60 * 1000;
+
+function hashRoomTicketToken(rawToken: string): string {
+  return crypto.createHash("sha256").update(rawToken).digest("hex");
+}
+
+/**
+ * Mints a short-lived cryptographic ticket bound strictly to one room and authorized participant,
+ * stored as a SHA-256 hash in the database so live room polling continues working seamlessly
+ * even across split frontend/backend serverless instances.
+ */
+export async function issueLiveMeetingRoomTicket(input: {
+  roomCode: string;
+  sessionKey: string;
+  role: PortalActorRole;
+  name: string;
+  email: string;
+  clientId: string;
+}): Promise<string> {
+  await ensureManagementSchema();
+  const roomKey = normalizeRoomKey(input.roomCode);
+  const rawToken = `rmtk_${crypto.randomBytes(32).toString("hex")}`;
+  const tokenHash = hashRoomTicketToken(rawToken);
+  const id = `tk_${crypto.randomBytes(12).toString("hex")}`;
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  const expiresAtIso = new Date(now + ROOM_TICKET_TTL_MS).toISOString();
+
+  await prisma.$executeRaw`
+    DELETE FROM "LiveMeetingRoomTicket" WHERE "expiresAt" < ${nowIso}
+  `;
+
+  await prisma.$executeRaw`
+    INSERT INTO "LiveMeetingRoomTicket" ("id", "tokenHash", "roomCode", "sessionKey", "role", "name", "email", "clientId", "expiresAt", "createdAt")
+    VALUES (${id}, ${tokenHash}, ${roomKey}, ${input.sessionKey}, ${input.role}, ${input.name}, ${input.email}, ${input.clientId}, ${expiresAtIso}, ${nowIso})
+  `;
+
+  return rawToken;
+}
+
+export interface VerifiedLiveRoomTicket {
+  sessionKey: string;
+  role: PortalActorRole;
+  name: string;
+  email: string;
+  clientId: string;
+}
+
+export async function lookupLiveMeetingRoomTicket(
+  roomCode: string,
+  rawToken: string | null | undefined
+): Promise<VerifiedLiveRoomTicket | null> {
+  const token = String(rawToken || "").trim();
+  if (!token.startsWith("rmtk_") || token.length < 30) {
+    return null;
+  }
+  await ensureManagementSchema();
+  const roomKey = normalizeRoomKey(roomCode);
+  const tokenHash = hashRoomTicketToken(token);
+  const nowIso = new Date().toISOString();
+
+  const rows = await prisma.$queryRaw<
+    Array<{
+      sessionKey: string;
+      role: string;
+      name: string;
+      email: string;
+      clientId: string;
+      expiresAt: string;
+    }>
+  >`
+    SELECT "sessionKey", "role", "name", "email", "clientId", "expiresAt"
+    FROM "LiveMeetingRoomTicket"
+    WHERE "tokenHash" = ${tokenHash} AND "roomCode" = ${roomKey}
+    LIMIT 1
+  `;
+
+  const row = rows[0];
+  if (!row || row.expiresAt < nowIso) {
+    return null;
+  }
+  if (row.role !== "manager" && row.role !== "client" && row.role !== "engineer") {
+    return null;
+  }
+
+  return {
+    sessionKey: row.sessionKey,
+    role: row.role,
+    name: row.name,
+    email: row.email,
+    clientId: row.clientId,
+  };
 }
 

@@ -27,11 +27,12 @@ export async function GET(
   const { code } = await params;
   const { searchParams } = new URL(req.url);
   const portalContext = searchParams.get("context");
+  const roomTicket = req.headers.get("x-vc-meeting-ticket");
   const authResult = await authorizeMeetingRoomParticipant(
     code,
     portalContext === "management"
-      ? { requireRole: "manager" }
-      : { preferParticipantOverAdmin: true }
+      ? { requireRole: "manager", roomTicket }
+      : { preferParticipantOverAdmin: true, roomTicket }
   );
   if (authResult.status === "UNAUTHENTICATED") {
     return NextResponse.json({ error: "Sign in required." }, { status: 401 });
@@ -101,11 +102,12 @@ export async function POST(
   const { code } = await params;
   const { searchParams } = new URL(req.url);
   const portalContext = searchParams.get("context");
+  const roomTicket = req.headers.get("x-vc-meeting-ticket");
   const authResult = await authorizeMeetingRoomParticipant(
     code,
     portalContext === "management"
-      ? { requireRole: "manager" }
-      : { preferParticipantOverAdmin: true }
+      ? { requireRole: "manager", roomTicket }
+      : { preferParticipantOverAdmin: true, roomTicket }
   );
   if (authResult.status === "UNAUTHENTICATED") {
     return NextResponse.json({ error: "Sign in required." }, { status: 401 });

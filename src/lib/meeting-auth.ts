@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { getAdminSession, getClientSession, getEngineerSession } from "@/lib/auth";
 import {
   findManagementPortalRoomByCode,
+  lookupLiveMeetingRoomTicket,
   parseAllowedClientIds,
   type PortalActorRole,
 } from "@/lib/management-store";
@@ -39,7 +40,11 @@ export type MeetingAuthResult =
 
 export async function authorizeMeetingRoomParticipant(
   roomCode: string,
-  opts?: { requireRole?: "manager"; preferParticipantOverAdmin?: boolean }
+  opts?: {
+    requireRole?: "manager";
+    preferParticipantOverAdmin?: boolean;
+    roomTicket?: string | null;
+  }
 ): Promise<MeetingAuthResult> {
   const [admin, client, engineer] = await Promise.all([
     getAdminSession(),
@@ -47,11 +52,19 @@ export async function authorizeMeetingRoomParticipant(
     opts?.requireRole === "manager" ? Promise.resolve(null) : getEngineerSession(),
   ]);
 
-  if (opts?.requireRole === "manager" && !admin) {
+  let verifiedTicket = null as Awaited<ReturnType<typeof lookupLiveMeetingRoomTicket>>;
+  if (
+    (opts?.requireRole === "manager" && !admin) ||
+    (!admin && !client && !engineer)
+  ) {
+    verifiedTicket = await lookupLiveMeetingRoomTicket(roomCode, opts?.roomTicket);
+  }
+
+  if (opts?.requireRole === "manager" && !admin && verifiedTicket?.role !== "manager") {
     return { status: "UNAUTHENTICATED" };
   }
 
-  if (!admin && !client && !engineer) {
+  if (!admin && !client && !engineer && !verifiedTicket) {
     return { status: "UNAUTHENTICATED" };
   }
 
@@ -124,6 +137,28 @@ export async function authorizeMeetingRoomParticipant(
         },
       };
     }
+  }
+
+  if (verifiedTicket && verifiedTicket.role === "manager" && opts?.requireRole === "manager") {
+    if (isPrivateClientInterviewRoom) {
+      return {
+        status: "FORBIDDEN",
+        reason:
+          "This room is a private Client–Engineer Live Interview session and cannot be opened from the Management Portal.",
+      };
+    }
+    return {
+      status: "AUTHORIZED",
+      participant: {
+        role: "manager",
+        sessionKey: verifiedTicket.sessionKey,
+        name: verifiedTicket.name,
+        email: verifiedTicket.email,
+        clientId: primaryClientId,
+        title,
+        meta: baseMeta,
+      },
+    };
   }
 
   if (opts?.requireRole === "manager") {
@@ -199,6 +234,29 @@ export async function authorizeMeetingRoomParticipant(
         meta: baseMeta,
       },
     };
+  }
+
+  if (verifiedTicket) {
+    const ticketClientValid =
+      verifiedTicket.role === "client" && allowedClientIds.includes(verifiedTicket.clientId);
+    const ticketEngineerValid =
+      verifiedTicket.role === "engineer" && verifiedTicket.sessionKey.startsWith("eng:");
+    const ticketManagerValid =
+      verifiedTicket.role === "manager" && !isPrivateClientInterviewRoom;
+    if (ticketClientValid || ticketEngineerValid || ticketManagerValid) {
+      return {
+        status: "AUTHORIZED",
+        participant: {
+          role: verifiedTicket.role,
+          sessionKey: verifiedTicket.sessionKey,
+          name: verifiedTicket.name,
+          email: verifiedTicket.email,
+          clientId: verifiedTicket.clientId || primaryClientId,
+          title,
+          meta: baseMeta,
+        },
+      };
+    }
   }
 
   if (client || engineer) {

@@ -5,6 +5,7 @@ import { ArrowLeft, ShieldAlert } from "lucide-react";
 import { getAdminSession } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { authorizeMeetingRoomParticipant } from "@/lib/meeting-auth";
+import { issueLiveMeetingRoomTicket } from "@/lib/management-store";
 import { ViaCodosLogo } from "@/components/ViaCodosLogo";
 import { OnlineMeetingRoom } from "@/components/OnlineMeetingRoom";
 import { buildNoIndexMetadata } from "@/lib/seo";
@@ -38,6 +39,18 @@ export default async function AdminManagementMeetingRoomPage({
   const authResult = await authorizeMeetingRoomParticipant(code, {
     requireRole: "manager",
   });
+
+  const roomTicket =
+    authResult.status === "AUTHORIZED"
+      ? await issueLiveMeetingRoomTicket({
+          roomCode: code,
+          sessionKey: authResult.participant.sessionKey,
+          role: authResult.participant.role,
+          name: authResult.participant.name,
+          email: authResult.participant.email,
+          clientId: authResult.participant.clientId,
+        }).catch(() => null)
+      : null;
 
   return (
     <div className="min-h-screen bg-[#F8FAFC]">
@@ -93,6 +106,7 @@ export default async function AdminManagementMeetingRoomPage({
           <OnlineMeetingRoom
             roomCode={code}
             portalContext="management"
+            roomTicket={roomTicket || undefined}
             initialRole={
               authResult.status === "AUTHORIZED" ? authResult.participant.role : "manager"
             }
