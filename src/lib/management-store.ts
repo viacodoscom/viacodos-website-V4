@@ -657,6 +657,179 @@ export function readMeetingHubSnapshot(
   };
 }
 
+export async function touchMeetingPresenceHeartbeatDb(
+  roomCode: string,
+  sessionKey: string,
+  role: PortalActorRole,
+  name: string
+): Promise<{ hasE2eeKey: boolean }> {
+  await ensureManagementSchema();
+  const roomKey = normalizeRoomKey(roomCode);
+  const rowId = `${roomKey}:${sessionKey}`;
+  const lastSeenIso = new Date().toISOString();
+
+  const updatedCount = await prisma.$executeRaw`
+    UPDATE "LiveMeetingPresence"
+    SET "role" = ${role}, "name" = ${name}, "lastSeen" = ${lastSeenIso}
+    WHERE "id" = ${rowId}
+  `;
+
+  if (Number(updatedCount) === 0) {
+    try {
+      await prisma.$executeRaw`
+        INSERT INTO "LiveMeetingPresence" (
+          "id", "roomCode", "sessionKey", "role", "name",
+          "isVideoActive", "isScreenSharing", "frameDataUrl", "screenDataUrl",
+          "e2eePublicKeyJson", "e2eeKeyId", "lastSeen"
+        ) VALUES (
+          ${rowId}, ${roomKey}, ${sessionKey}, ${role}, ${name},
+          ${0}, ${0}, ${null}, ${null}, ${null}, ${null}, ${lastSeenIso}
+        )
+      `;
+    } catch {
+      await prisma.$executeRaw`
+        UPDATE "LiveMeetingPresence"
+        SET "role" = ${role}, "name" = ${name}, "lastSeen" = ${lastSeenIso}
+        WHERE "id" = ${rowId}
+      `;
+    }
+    return { hasE2eeKey: false };
+  }
+
+  const rows = await prisma.$queryRaw<Array<{ e2eeKeyId: string | null }>>`
+    SELECT "e2eeKeyId" FROM "LiveMeetingPresence" WHERE "id" = ${rowId} LIMIT 1
+  `;
+  return { hasE2eeKey: Boolean(rows[0]?.e2eeKeyId) };
+}
+
+export async function syncMeetingParticipantKeysDb(
+  roomCode: string,
+  sessionKey: string,
+  role: PortalActorRole,
+  name: string,
+  e2eePublicKey: Record<string, unknown> | undefined,
+  e2eeKeyId: string | undefined
+): Promise<void> {
+  if (!e2eePublicKey || !isValidEcPublicJwk(e2eePublicKey) || !e2eeKeyId) {
+    await touchMeetingPresenceHeartbeatDb(roomCode, sessionKey, role, name);
+    return;
+  }
+  await ensureManagementSchema();
+  const roomKey = normalizeRoomKey(roomCode);
+  const rowId = `${roomKey}:${sessionKey}`;
+  const pubJson = JSON.stringify(e2eePublicKey);
+  const lastSeenIso = new Date().toISOString();
+
+  const updatedCount = await prisma.$executeRaw`
+    UPDATE "LiveMeetingPresence"
+    SET
+      "role" = ${role},
+      "name" = ${name},
+      "e2eePublicKeyJson" = ${pubJson},
+      "e2eeKeyId" = ${e2eeKeyId},
+      "lastSeen" = ${lastSeenIso}
+    WHERE "id" = ${rowId}
+  `;
+  if (Number(updatedCount) === 0) {
+    try {
+      await prisma.$executeRaw`
+        INSERT INTO "LiveMeetingPresence" (
+          "id", "roomCode", "sessionKey", "role", "name",
+          "isVideoActive", "isScreenSharing", "frameDataUrl", "screenDataUrl",
+          "e2eePublicKeyJson", "e2eeKeyId", "lastSeen"
+        ) VALUES (
+          ${rowId}, ${roomKey}, ${sessionKey}, ${role}, ${name},
+          ${0}, ${0}, ${null}, ${null}, ${pubJson}, ${e2eeKeyId}, ${lastSeenIso}
+        )
+      `;
+    } catch {
+      await prisma.$executeRaw`
+        UPDATE "LiveMeetingPresence"
+        SET
+          "role" = ${role},
+          "name" = ${name},
+          "e2eePublicKeyJson" = ${pubJson},
+          "e2eeKeyId" = ${e2eeKeyId},
+          "lastSeen" = ${lastSeenIso}
+        WHERE "id" = ${rowId}
+      `;
+    }
+  }
+}
+
+export async function syncMeetingParticipantMediaDb(
+  roomCode: string,
+  sessionKey: string,
+  role: PortalActorRole,
+  name: string,
+  opts: {
+    isVideoActive?: boolean;
+    isScreenSharing?: boolean;
+    frameDataUrl?: string;
+    screenDataUrl?: string;
+    e2eePublicKey?: Record<string, unknown>;
+    e2eeKeyId?: string;
+  }
+): Promise<void> {
+  await ensureManagementSchema();
+  const roomKey = normalizeRoomKey(roomCode);
+  const rowId = `${roomKey}:${sessionKey}`;
+  const lastSeenIso = new Date().toISOString();
+  const validFrame = isValidRelayImageOrCipher(opts.frameDataUrl) ? opts.frameDataUrl : undefined;
+  const validScreen = isValidRelayImageOrCipher(opts.screenDataUrl) ? opts.screenDataUrl : undefined;
+
+  await touchMeetingPresenceHeartbeatDb(roomCode, sessionKey, role, name);
+
+  if (opts.e2eePublicKey && isValidEcPublicJwk(opts.e2eePublicKey) && opts.e2eeKeyId) {
+    const pubJson = JSON.stringify(opts.e2eePublicKey);
+    await prisma.$executeRaw`
+      UPDATE "LiveMeetingPresence"
+      SET "e2eePublicKeyJson" = ${pubJson}, "e2eeKeyId" = ${opts.e2eeKeyId}, "lastSeen" = ${lastSeenIso}
+      WHERE "id" = ${rowId}
+    `;
+  }
+
+  if (opts.isVideoActive === false) {
+    await prisma.$executeRaw`
+      UPDATE "LiveMeetingPresence"
+      SET "isVideoActive" = ${0}, "frameDataUrl" = ${null}, "lastSeen" = ${lastSeenIso}
+      WHERE "id" = ${rowId}
+    `;
+  } else if (typeof opts.isVideoActive === "boolean" && validFrame) {
+    await prisma.$executeRaw`
+      UPDATE "LiveMeetingPresence"
+      SET "isVideoActive" = ${opts.isVideoActive ? 1 : 0}, "frameDataUrl" = ${validFrame}, "lastSeen" = ${lastSeenIso}
+      WHERE "id" = ${rowId}
+    `;
+  } else if (typeof opts.isVideoActive === "boolean") {
+    await prisma.$executeRaw`
+      UPDATE "LiveMeetingPresence"
+      SET "isVideoActive" = ${opts.isVideoActive ? 1 : 0}, "lastSeen" = ${lastSeenIso}
+      WHERE "id" = ${rowId}
+    `;
+  }
+
+  if (opts.isScreenSharing === false) {
+    await prisma.$executeRaw`
+      UPDATE "LiveMeetingPresence"
+      SET "isScreenSharing" = ${0}, "screenDataUrl" = ${null}, "lastSeen" = ${lastSeenIso}
+      WHERE "id" = ${rowId}
+    `;
+  } else if (typeof opts.isScreenSharing === "boolean" && validScreen) {
+    await prisma.$executeRaw`
+      UPDATE "LiveMeetingPresence"
+      SET "isScreenSharing" = ${opts.isScreenSharing ? 1 : 0}, "screenDataUrl" = ${validScreen}, "lastSeen" = ${lastSeenIso}
+      WHERE "id" = ${rowId}
+    `;
+  } else if (typeof opts.isScreenSharing === "boolean") {
+    await prisma.$executeRaw`
+      UPDATE "LiveMeetingPresence"
+      SET "isScreenSharing" = ${opts.isScreenSharing ? 1 : 0}, "lastSeen" = ${lastSeenIso}
+      WHERE "id" = ${rowId}
+    `;
+  }
+}
+
 export async function syncMeetingParticipantDb(
   roomCode: string,
   sessionKey: string,

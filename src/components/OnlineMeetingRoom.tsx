@@ -209,7 +209,9 @@ export function OnlineMeetingRoom({
   // End-to-End Encryption (ECDH P-256 + HKDF-SHA256 + AES-256-GCM) state
   const e2eeIdentityRef = useRef<E2eeKeyPairRecord | null>(null);
   const localMediaKeyRef = useRef<CryptoKey | null>(null);
-  const peerMediaKeysRef = useRef<Map<string, { keyId: string; key: CryptoKey }>>(new Map());
+  const peerMediaKeysRef = useRef<
+    Map<string, { keyId: string; envelopeSig: string; key: CryptoKey }>
+  >(new Map());
   const wrappedTargetsSentRef = useRef<Map<string, string>>(new Map());
   const peersRef = useRef<PeerMedia[]>([]);
 
@@ -421,8 +423,9 @@ export function OnlineMeetingRoom({
         // 1. Unwrap any incoming peer media keys using our ECDH private key
         if (identity && Array.isArray(data.wrappedKeys)) {
           for (const wk of data.wrappedKeys as WrappedKeyEnvelope[]) {
+            const envelopeSig = `${wk.fromKeyId}:${wk.iv}:${wk.wk}`;
             const cached = peerMediaKeysRef.current.get(wk.fromSessionKey);
-            if (!cached || cached.keyId !== wk.fromKeyId) {
+            if (!cached || cached.envelopeSig !== envelopeSig) {
               try {
                 const unwrapped = await unwrapAesKeyFromPeer(
                   { iv: wk.iv, wk: wk.wk },
@@ -432,6 +435,7 @@ export function OnlineMeetingRoom({
                 );
                 peerMediaKeysRef.current.set(wk.fromSessionKey, {
                   keyId: wk.fromKeyId,
+                  envelopeSig,
                   key: unwrapped,
                 });
               } catch {
@@ -444,7 +448,7 @@ export function OnlineMeetingRoom({
         const rawPeers = (data.peers || []) as PeerMedia[];
         peersRef.current = rawPeers;
 
-        // 2. Wrap our local AES-256-GCM media key for any newly connected/updated peers
+        // 2. Wrap our local AES-256-GCM media key for any newly connected/updated peers (and self-heal own key registration)
         if (identity && mediaKey) {
           const wrappedToSend: Array<{ targetSessionKey: string; iv: string; wk: string }> = [];
           for (const p of rawPeers) {
@@ -466,12 +470,12 @@ export function OnlineMeetingRoom({
               }
             }
           }
-          if (wrappedToSend.length > 0) {
+          if (wrappedToSend.length > 0 || data.self?.hasE2eeKey === false) {
             void postRoom({
               action: "E2EE_KEY_EXCHANGE",
               e2eePublicKey: identity.publicKeyJwk,
               e2eeKeyId: identity.keyId,
-              wrappedKeys: wrappedToSend,
+              ...(wrappedToSend.length > 0 ? { wrappedKeys: wrappedToSend } : {}),
             });
           }
         }
@@ -583,7 +587,9 @@ export function OnlineMeetingRoom({
   // Capture, encrypt locally with AES-256-GCM, & sync camera / screen frames periodically
   useEffect(() => {
     if (!camEnabled && !screenEnabled) return;
-    const timer = setInterval(async () => {
+    let cancelled = false;
+    const syncFrames = async () => {
+      if (cancelled) return;
       const { identity, mediaKey } = await ensureRoomCryptoReady();
       let frameDataUrl: string | null = null;
       let screenDataUrl: string | null = null;
@@ -620,6 +626,7 @@ export function OnlineMeetingRoom({
         }
       }
 
+      if (cancelled) return;
       void postRoom({
         action: "SYNC_MEDIA",
         isVideoActive: camEnabled,
@@ -630,9 +637,16 @@ export function OnlineMeetingRoom({
         ...(frameDataUrl ? { frameDataUrl } : {}),
         ...(screenDataUrl ? { screenDataUrl } : {}),
       });
-    }, 900);
+    };
 
-    return () => clearInterval(timer);
+    const initialTimer = setTimeout(() => void syncFrames(), 250);
+    const timer = setInterval(() => void syncFrames(), 900);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(initialTimer);
+      clearInterval(timer);
+    };
   }, [camEnabled, ensureRoomCryptoReady, postRoom, screenEnabled]);
 
   // Capture & transmit 16 kHz PCM/WAV voice chunks when microphone is active

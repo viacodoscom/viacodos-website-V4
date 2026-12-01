@@ -15,8 +15,10 @@ import {
   pushMeetingAudioChunkDb,
   readMeetingHubSnapshotWithDb,
   relayMeetingWrappedKeyDb,
-  syncMeetingParticipantDb,
+  syncMeetingParticipantKeysDb,
+  syncMeetingParticipantMediaDb,
   touchMeetingParticipant,
+  touchMeetingPresenceHeartbeatDb,
 } from "@/lib/management-store";
 import { getInterviewMetaByMeetingCode } from "@/lib/google-drive";
 
@@ -68,11 +70,13 @@ export async function GET(
 
   const sinceAudio = Number(searchParams.get("sinceAudio") || "0") || 0;
 
-  const roomAfterTouch = touchMeetingParticipant(code, auth.sessionKey, auth.role, auth.name);
-  const participantMedia = roomAfterTouch.participants[auth.sessionKey];
-  if (participantMedia) {
-    await syncMeetingParticipantDb(code, auth.sessionKey, participantMedia);
-  }
+  touchMeetingParticipant(code, auth.sessionKey, auth.role, auth.name);
+  const { hasE2eeKey } = await touchMeetingPresenceHeartbeatDb(
+    code,
+    auth.sessionKey,
+    auth.role,
+    auth.name
+  );
   const snapshot = await readMeetingHubSnapshotWithDb(code, auth.sessionKey, sinceAudio);
   const chatMessages = await listMeetingChatMessages(code);
 
@@ -89,6 +93,7 @@ export async function GET(
       role: auth.role,
       name: auth.name,
       sessionKey: auth.sessionKey,
+      hasE2eeKey,
     },
     peers: snapshot.peers,
     audioChunks: snapshot.audioChunks,
@@ -129,10 +134,8 @@ export async function POST(
     const action = String(body.action || "").toUpperCase();
 
     if (action === "AUDIO_CHUNK") {
-      const updatedRoom = touchMeetingParticipant(code, auth.sessionKey, auth.role, auth.name);
-      if (updatedRoom.participants[auth.sessionKey]) {
-        await syncMeetingParticipantDb(code, auth.sessionKey, updatedRoom.participants[auth.sessionKey]);
-      }
+      touchMeetingParticipant(code, auth.sessionKey, auth.role, auth.name);
+      await touchMeetingPresenceHeartbeatDb(code, auth.sessionKey, auth.role, auth.name);
       await pushMeetingAudioChunkDb(
         code,
         auth.role,
@@ -143,21 +146,28 @@ export async function POST(
     }
 
     if (action === "E2EE_KEY_EXCHANGE") {
-      const updatedRoom = touchMeetingParticipant(code, auth.sessionKey, auth.role, auth.name, {
-        e2eePublicKey:
-          body.e2eePublicKey && typeof body.e2eePublicKey === "object"
-            ? (body.e2eePublicKey as Record<string, unknown>)
-            : undefined,
-        e2eeKeyId: typeof body.e2eeKeyId === "string" ? body.e2eeKeyId : undefined,
+      const pubKeyObj =
+        body.e2eePublicKey && typeof body.e2eePublicKey === "object"
+          ? (body.e2eePublicKey as Record<string, unknown>)
+          : undefined;
+      const keyIdStr = typeof body.e2eeKeyId === "string" ? body.e2eeKeyId : undefined;
+      touchMeetingParticipant(code, auth.sessionKey, auth.role, auth.name, {
+        e2eePublicKey: pubKeyObj,
+        e2eeKeyId: keyIdStr,
       });
-      if (updatedRoom.participants[auth.sessionKey]) {
-        await syncMeetingParticipantDb(code, auth.sessionKey, updatedRoom.participants[auth.sessionKey]);
-      }
+      await syncMeetingParticipantKeysDb(
+        code,
+        auth.sessionKey,
+        auth.role,
+        auth.name,
+        pubKeyObj,
+        keyIdStr
+      );
 
       if (
         Array.isArray(body.wrappedKeys) &&
-        body.e2eePublicKey &&
-        typeof body.e2eeKeyId === "string"
+        pubKeyObj &&
+        keyIdStr
       ) {
         await Promise.all(
           (
@@ -171,8 +181,8 @@ export async function POST(
               await relayMeetingWrappedKeyDb(
                 code,
                 auth.sessionKey,
-                body.e2eeKeyId,
-                body.e2eePublicKey as Record<string, unknown>,
+                keyIdStr,
+                pubKeyObj,
                 item.targetSessionKey,
                 item.iv,
                 item.wk
@@ -185,7 +195,7 @@ export async function POST(
     }
 
     if (action === "SYNC_MEDIA") {
-      const updatedRoom = touchMeetingParticipant(code, auth.sessionKey, auth.role, auth.name, {
+      const mediaPayload = {
         isVideoActive:
           typeof body.isVideoActive === "boolean" ? body.isVideoActive : undefined,
         isScreenSharing:
@@ -197,10 +207,9 @@ export async function POST(
             ? (body.e2eePublicKey as Record<string, unknown>)
             : undefined,
         e2eeKeyId: typeof body.e2eeKeyId === "string" ? body.e2eeKeyId : undefined,
-      });
-      if (updatedRoom.participants[auth.sessionKey]) {
-        await syncMeetingParticipantDb(code, auth.sessionKey, updatedRoom.participants[auth.sessionKey]);
-      }
+      };
+      touchMeetingParticipant(code, auth.sessionKey, auth.role, auth.name, mediaPayload);
+      await syncMeetingParticipantMediaDb(code, auth.sessionKey, auth.role, auth.name, mediaPayload);
       return NextResponse.json({ ok: true });
     }
 
