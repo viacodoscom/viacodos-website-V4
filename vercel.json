@@ -2,5 +2,5 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
   "installCommand": "npm ci",
-  "buildCommand": "npx prisma generate --schema=prisma/schema.azure.prisma && npm run build"
+  "buildCommand": "node scripts/prisma-generate-auto.mjs && npm run build"
 }

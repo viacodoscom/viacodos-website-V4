@@ -3,7 +3,19 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-const url = String(process.env.DATABASE_URL || "").trim().toLowerCase();
+function resolveDatabaseUrl() {
+  if (process.env.DATABASE_URL?.trim()) return process.env.DATABASE_URL.trim();
+  const envPath = path.join(process.cwd(), ".env");
+  if (fs.existsSync(envPath)) {
+    const match = fs.readFileSync(envPath, "utf8").match(/^DATABASE_URL=(.+)$/m);
+    if (match?.[1]) {
+      return match[1].trim().replace(/^["']|["']$/g, "");
+    }
+  }
+  return "";
+}
+
+const url = resolveDatabaseUrl().toLowerCase();
 let schema = "prisma/schema.prisma";
 
 if (url.startsWith("postgresql://") || url.startsWith("postgres://")) {
