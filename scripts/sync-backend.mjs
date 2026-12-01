@@ -61,9 +61,10 @@ function rewriteImportsForFile(code, fromFileAbs) {
 ensureCleanDir(DEST_LIB);
 ensureCleanDir(DEST_API);
 
-// 1. Copy server libraries (skip browser React hooks like use-e2ee-chat.ts)
+// 1. Copy server libraries (skip Next.js/browser-only files like use-e2ee-chat.ts and seo.ts)
+const SKIPPED_LIBS = new Set(["use-e2ee-chat.ts", "seo.ts"]);
 const libFiles = walkFiles(SRC_LIB, ".ts").filter(
-  (f) => path.basename(f) !== "use-e2ee-chat.ts"
+  (f) => !SKIPPED_LIBS.has(path.basename(f))
 );
 for (const srcFile of libFiles) {
   const rel = path.relative(SRC_LIB, srcFile);

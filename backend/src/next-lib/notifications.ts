@@ -49,20 +49,20 @@ export async function ensureNotificationSchema(): Promise<void> {
     globalForNotif.__vcNotificationSchemaReady = (async () => {
       await prisma.$executeRawUnsafe(`
         CREATE TABLE IF NOT EXISTS "PortalNotification" (
-          id TEXT PRIMARY KEY,
-          recipientRole TEXT NOT NULL,
-          recipientId TEXT NOT NULL,
-          category TEXT NOT NULL,
-          title TEXT NOT NULL,
-          message TEXT NOT NULL,
-          linkUrl TEXT,
-          isRead INTEGER NOT NULL DEFAULT 0,
-          createdAt TEXT NOT NULL
+          "id" TEXT PRIMARY KEY,
+          "recipientRole" TEXT NOT NULL,
+          "recipientId" TEXT NOT NULL,
+          "category" TEXT NOT NULL,
+          "title" TEXT NOT NULL,
+          "message" TEXT NOT NULL,
+          "linkUrl" TEXT,
+          "isRead" INTEGER NOT NULL DEFAULT 0,
+          "createdAt" TEXT NOT NULL
         );
       `);
       await prisma.$executeRawUnsafe(`
         CREATE INDEX IF NOT EXISTS "idx_PortalNotification_recipient"
-        ON "PortalNotification" (recipientRole, recipientId, createdAt);
+        ON "PortalNotification" ("recipientRole", "recipientId", "createdAt");
       `);
     })().catch((err) => {
       globalForNotif.__vcNotificationSchemaReady = undefined;
@@ -111,7 +111,7 @@ export async function createPortalNotifications(
       if (!item.recipientId || !item.title || !item.message) continue;
       const id = `notif_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
       await prisma.$executeRawUnsafe(
-        `INSERT INTO "PortalNotification" (id, recipientRole, recipientId, category, title, message, linkUrl, isRead, createdAt)
+        `INSERT INTO "PortalNotification" ("id", "recipientRole", "recipientId", "category", "title", "message", "linkUrl", "isRead", "createdAt")
          VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`,
         id,
         item.recipientRole,
@@ -156,15 +156,15 @@ export async function listNotificationsForActor(
     }>
   >(
     actor.role === "ADMIN"
-      ? `SELECT id, recipientRole, recipientId, category, title, message, linkUrl, isRead, createdAt
+      ? `SELECT "id", "recipientRole", "recipientId", "category", "title", "message", "linkUrl", "isRead", "createdAt"
          FROM "PortalNotification"
-         WHERE recipientRole = 'ADMIN'
-         ORDER BY createdAt DESC
+         WHERE "recipientRole" = 'ADMIN'
+         ORDER BY "createdAt" DESC
          LIMIT ?`
-      : `SELECT id, recipientRole, recipientId, category, title, message, linkUrl, isRead, createdAt
+      : `SELECT "id", "recipientRole", "recipientId", "category", "title", "message", "linkUrl", "isRead", "createdAt"
          FROM "PortalNotification"
-         WHERE recipientRole = ? AND recipientId = ?
-         ORDER BY createdAt DESC
+         WHERE "recipientRole" = ? AND "recipientId" = ?
+         ORDER BY "createdAt" DESC
          LIMIT ?`,
     ...(actor.role === "ADMIN"
       ? [safeLimit]
@@ -187,8 +187,8 @@ export async function listNotificationsForActor(
 
   const unreadRows = await prisma.$queryRawUnsafe<Array<{ cnt: number | bigint }>>(
     actor.role === "ADMIN"
-      ? `SELECT COUNT(*) AS cnt FROM "PortalNotification" WHERE recipientRole = 'ADMIN' AND isRead = 0`
-      : `SELECT COUNT(*) AS cnt FROM "PortalNotification" WHERE recipientRole = ? AND recipientId = ? AND isRead = 0`,
+      ? `SELECT COUNT(*) AS cnt FROM "PortalNotification" WHERE "recipientRole" = 'ADMIN' AND "isRead" = 0`
+      : `SELECT COUNT(*) AS cnt FROM "PortalNotification" WHERE "recipientRole" = ? AND "recipientId" = ? AND "isRead" = 0`,
     ...(actor.role === "ADMIN" ? [] : [actor.role, targetId]),
   );
 
@@ -211,11 +211,11 @@ export async function markNotificationsReadForActor(
   if (options.markAllRead) {
     if (actor.role === "ADMIN") {
       await prisma.$executeRawUnsafe(
-        `UPDATE "PortalNotification" SET isRead = 1 WHERE recipientRole = 'ADMIN' AND isRead = 0`,
+        `UPDATE "PortalNotification" SET "isRead" = 1 WHERE "recipientRole" = 'ADMIN' AND "isRead" = 0`,
       );
     } else {
       await prisma.$executeRawUnsafe(
-        `UPDATE "PortalNotification" SET isRead = 1 WHERE recipientRole = ? AND recipientId = ? AND isRead = 0`,
+        `UPDATE "PortalNotification" SET "isRead" = 1 WHERE "recipientRole" = ? AND "recipientId" = ? AND "isRead" = 0`,
         actor.role,
         targetId,
       );
@@ -226,12 +226,12 @@ export async function markNotificationsReadForActor(
   if (options.notificationId) {
     if (actor.role === "ADMIN") {
       await prisma.$executeRawUnsafe(
-        `UPDATE "PortalNotification" SET isRead = 1 WHERE id = ? AND recipientRole = 'ADMIN'`,
+        `UPDATE "PortalNotification" SET "isRead" = 1 WHERE "id" = ? AND "recipientRole" = 'ADMIN'`,
         options.notificationId,
       );
     } else {
       await prisma.$executeRawUnsafe(
-        `UPDATE "PortalNotification" SET isRead = 1 WHERE id = ? AND recipientRole = ? AND recipientId = ?`,
+        `UPDATE "PortalNotification" SET "isRead" = 1 WHERE "id" = ? AND "recipientRole" = ? AND "recipientId" = ?`,
         options.notificationId,
         actor.role,
         targetId,

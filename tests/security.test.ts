@@ -57,7 +57,9 @@ import {
   isPipelineContractReleasedLocked,
 } from "../src/lib/legal-templates";
 import {
+  isPostgresDatabaseUrl,
   isSqlServerDatabaseUrl,
+  translateSqlForPostgres,
   translateSqlForSqlServer,
   translatePrismaSqlForSqlServer,
 } from "../src/lib/sql-compat";
@@ -923,8 +925,46 @@ test("Azure SQL Compatibility & Storage Provider: translates SQLite syntax to T-
   assert.equal(getStorageProvider(), "azure");
   process.env.STORAGE_PROVIDER = "vercel-blob";
   assert.equal(getStorageProvider(), "vercel-blob");
+  process.env.STORAGE_PROVIDER = "supabase";
+  assert.equal(getStorageProvider(), "supabase");
   if (prevStorage === undefined) delete process.env.STORAGE_PROVIDER;
   else process.env.STORAGE_PROVIDER = prevStorage;
+});
+
+test("Supabase / PostgreSQL Compatibility: translates SQLite syntax to PostgreSQL safely", () => {
+  assert.equal(
+    isPostgresDatabaseUrl("postgresql://postgres.ref:pw@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres"),
+    true
+  );
+  assert.equal(isPostgresDatabaseUrl("postgres://user:pw@db.supabase.co:5432/postgres"), true);
+  assert.equal(isPostgresDatabaseUrl("file:./dev.db"), false);
+  assert.equal(isPostgresDatabaseUrl("sqlserver://srv.database.windows.net:1433"), false);
+
+  assert.deepEqual(translateSqlForPostgres("PRAGMA journal_mode = WAL;"), { action: "noop" });
+
+  const pragmaCols = translateSqlForPostgres('PRAGMA table_info("LiveMeetingPresence")');
+  assert.equal(pragmaCols.action, "exec");
+  if (pragmaCols.action === "exec") {
+    assert.match(pragmaCols.sql, /information_schema\.columns/);
+    assert.match(pragmaCols.sql, /'TEXT'/);
+  }
+
+  const alterStmt = translateSqlForPostgres('ALTER TABLE "TeamMember" ADD COLUMN "bio" TEXT');
+  assert.deepEqual(alterStmt, {
+    action: "exec",
+    sql: 'ALTER TABLE "TeamMember" ADD COLUMN IF NOT EXISTS "bio" TEXT',
+  });
+
+  const dml = translateSqlForPostgres(
+    'SELECT "id", "recipientRole" FROM "PortalNotification" WHERE "recipientRole" = ? AND "recipientId" = ? ORDER BY "createdAt" DESC LIMIT ?'
+  );
+  assert.equal(dml.action, "exec");
+  if (dml.action === "exec") {
+    assert.equal(
+      dml.sql,
+      'SELECT "id", "recipientRole" FROM "PortalNotification" WHERE "recipientRole" = $1 AND "recipientId" = $2 ORDER BY "createdAt" DESC LIMIT $3'
+    );
+  }
 });
 
 

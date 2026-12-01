@@ -21,6 +21,13 @@ const nextConfig: NextConfig = {
   images: {
     unoptimized: true,
   },
+  webpack(config) {
+    if (config.output) {
+      // Prevent false ChunkLoadError timeouts during cold Webpack dev compilation on Windows
+      config.output.chunkLoadTimeout = 120000;
+    }
+    return config;
+  },
   async rewrites() {
     const backendUrl = (process.env.BACKEND_API_URL || "").trim().replace(/\/+$/, "");
     if (!backendUrl) {

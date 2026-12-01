@@ -4,13 +4,26 @@ import path from "node:path";
 import { resolveUploadStorageDir } from "@/lib/security";
 
 export type StorageBucket = "uploads" | "cvs" | "interviews" | "custom-cvs" | "signed-pdfs";
-export type StorageProvider = "local" | "azure" | "vercel-blob";
+export type StorageProvider = "local" | "azure" | "vercel-blob" | "supabase";
 
 export function getStorageProvider(): StorageProvider {
   const raw = (process.env.STORAGE_PROVIDER || "local").trim().toLowerCase();
   if (raw === "azure" || raw === "azure-blob") return "azure";
   if (raw === "vercel" || raw === "vercel-blob") return "vercel-blob";
+  if (raw === "supabase" || raw === "supabase-storage") return "supabase";
   return "local";
+}
+
+function getSupabaseStorageConfig() {
+  const url = (process.env.SUPABASE_URL || "").trim().replace(/\/+$/, "");
+  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+  const bucket = (process.env.SUPABASE_STORAGE_BUCKET || "viacodos-storage").trim();
+  if (!url || !key) {
+    throw new Error(
+      "SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required when STORAGE_PROVIDER=supabase."
+    );
+  }
+  return { url, key, bucket };
 }
 
 function sanitizeRelativeKey(relKey: string): string {
@@ -197,6 +210,30 @@ export async function storeFileBytes(
     return { localPath: path.join(resolveLocalBucketDir(bucket), safeKey), key: blobPath, remoteUrl: payload.url };
   }
 
+  if (provider === "supabase") {
+    const cfg = getSupabaseStorageConfig();
+    const objectPath = `${bucket}/${safeKey}`;
+    const res = await fetch(`${cfg.url}/storage/v1/object/${encodeURIComponent(cfg.bucket)}/${objectPath}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${cfg.key}`,
+        apikey: cfg.key,
+        "Content-Type": contentType || "application/octet-stream",
+        "x-upsert": "true",
+      },
+      body: new Uint8Array(buffer),
+    });
+    if (!res.ok) {
+      const msg = await res.text().catch(() => res.statusText);
+      throw new Error(`Supabase Storage upload failed (${res.status}): ${msg.slice(0, 200)}`);
+    }
+    return {
+      localPath: path.join(resolveLocalBucketDir(bucket), safeKey),
+      key: objectPath,
+      remoteUrl: `${cfg.url}/storage/v1/object/authenticated/${encodeURIComponent(cfg.bucket)}/${objectPath}`,
+    };
+  }
+
   // Default: "local" (Azure Files mount at /app/storage or local dev ./storage)
   const bucketDir = path.resolve(resolveLocalBucketDir(bucket));
   const absPath = path.resolve(bucketDir, safeKey);
@@ -233,6 +270,21 @@ export async function readFileBytes(bucket: StorageBucket, relKey: string): Prom
       if (res.ok) {
         return Buffer.from(await res.arrayBuffer());
       }
+    }
+  }
+
+  if (provider === "supabase") {
+    const cfg = getSupabaseStorageConfig();
+    const objectPath = `${bucket}/${safeKey}`;
+    const res = await fetch(`${cfg.url}/storage/v1/object/${encodeURIComponent(cfg.bucket)}/${objectPath}`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${cfg.key}`,
+        apikey: cfg.key,
+      },
+    });
+    if (res.ok) {
+      return Buffer.from(await res.arrayBuffer());
     }
   }
 

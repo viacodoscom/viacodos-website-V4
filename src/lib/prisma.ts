@@ -1,7 +1,9 @@
 import { Prisma, PrismaClient } from "@prisma/client";
 import {
+  isPostgresDatabaseUrl,
   isSqlServerDatabaseUrl,
   translatePrismaSqlForSqlServer,
+  translateSqlForPostgres,
   translateSqlForSqlServer,
 } from "@/lib/sql-compat";
 
@@ -15,41 +17,64 @@ function createConfiguredPrismaClient(): PrismaClient {
     log: process.env.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
   });
 
-  if (!isSqlServerDatabaseUrl()) {
-    return baseClient;
+  if (isSqlServerDatabaseUrl()) {
+    return baseClient.$extends({
+      query: {
+        $queryRaw({ args, query }) {
+          return query(translatePrismaSqlForSqlServer(args as unknown as Prisma.Sql) as unknown as typeof args);
+        },
+        $executeRaw({ args, query }) {
+          return query(translatePrismaSqlForSqlServer(args as unknown as Prisma.Sql) as unknown as typeof args);
+        },
+        $queryRawUnsafe({ args, query }) {
+          const [rawSql, ...params] = args as unknown as [string, ...unknown[]];
+          const translated = translateSqlForSqlServer(String(rawSql || ""));
+          if (translated.action === "noop") {
+            return Promise.resolve([]);
+          }
+          return query([translated.sql, ...params] as unknown as typeof args);
+        },
+        $executeRawUnsafe({ args, query }) {
+          const [rawSql, ...params] = args as unknown as [string, ...unknown[]];
+          const translated = translateSqlForSqlServer(String(rawSql || ""));
+          if (translated.action === "noop") {
+            return Promise.resolve(0);
+          }
+          return query([translated.sql, ...params] as unknown as typeof args);
+        },
+      },
+    }) as unknown as PrismaClient;
   }
 
-  return baseClient.$extends({
-    query: {
-      $queryRaw({ args, query }) {
-        return query(translatePrismaSqlForSqlServer(args as unknown as Prisma.Sql) as unknown as typeof args);
+  if (isPostgresDatabaseUrl()) {
+    return baseClient.$extends({
+      query: {
+        $queryRawUnsafe({ args, query }) {
+          const [rawSql, ...params] = args as unknown as [string, ...unknown[]];
+          const translated = translateSqlForPostgres(String(rawSql || ""));
+          if (translated.action === "noop") {
+            return Promise.resolve([]);
+          }
+          return query([translated.sql, ...params] as unknown as typeof args);
+        },
+        $executeRawUnsafe({ args, query }) {
+          const [rawSql, ...params] = args as unknown as [string, ...unknown[]];
+          const translated = translateSqlForPostgres(String(rawSql || ""));
+          if (translated.action === "noop") {
+            return Promise.resolve(0);
+          }
+          return query([translated.sql, ...params] as unknown as typeof args);
+        },
       },
-      $executeRaw({ args, query }) {
-        return query(translatePrismaSqlForSqlServer(args as unknown as Prisma.Sql) as unknown as typeof args);
-      },
-      $queryRawUnsafe({ args, query }) {
-        const [rawSql, ...params] = args as unknown as [string, ...unknown[]];
-        const translated = translateSqlForSqlServer(String(rawSql || ""));
-        if (translated.action === "noop") {
-          return Promise.resolve([]);
-        }
-        return query([translated.sql, ...params] as unknown as typeof args);
-      },
-      $executeRawUnsafe({ args, query }) {
-        const [rawSql, ...params] = args as unknown as [string, ...unknown[]];
-        const translated = translateSqlForSqlServer(String(rawSql || ""));
-        if (translated.action === "noop") {
-          return Promise.resolve(0);
-        }
-        return query([translated.sql, ...params] as unknown as typeof args);
-      },
-    },
-  }) as unknown as PrismaClient;
+    }) as unknown as PrismaClient;
+  }
+
+  return baseClient;
 }
 
 export const prisma: PrismaClient = globalForPrisma.prisma ?? createConfiguredPrismaClient();
 
-if (!isSqlServerDatabaseUrl() && !globalForPrisma.__vcSqliteWalReady) {
+if (!isSqlServerDatabaseUrl() && !isPostgresDatabaseUrl() && !globalForPrisma.__vcSqliteWalReady) {
   globalForPrisma.__vcSqliteWalReady = true;
   void prisma
     .$queryRawUnsafe(`PRAGMA journal_mode = WAL;`)

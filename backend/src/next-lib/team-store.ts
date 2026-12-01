@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { prisma } from "./prisma";
 import { normalizeImagePosition, sanitizeTeamImageUrl } from "./sanitize";
+import { isPostgresDatabaseUrl } from "./sql-compat";
 
 export interface TeamMemberRecord {
   id: string;
@@ -79,8 +80,9 @@ function mapTeamRow(row: Record<string, unknown>): TeamMemberRecord {
 /** Lists team members ordered by display position (`sortOrder`, then `createdAt`). */
 export async function listTeamMembers(options?: { onlyVisible?: boolean }): Promise<TeamMemberRecord[]> {
   await ensureTeamMemberSchema();
+  const visibleExpr = isPostgresDatabaseUrl() ? `"isVisible" = true` : `"isVisible" = 1`;
   const sql = options?.onlyVisible
-    ? `SELECT "id", "name", "role", "imageUrl", "imagePosition", "bio", "sortOrder", "isVisible", "createdAt", "updatedAt" FROM "TeamMember" WHERE "isVisible" = 1 ORDER BY "sortOrder" ASC, "createdAt" ASC`
+    ? `SELECT "id", "name", "role", "imageUrl", "imagePosition", "bio", "sortOrder", "isVisible", "createdAt", "updatedAt" FROM "TeamMember" WHERE ${visibleExpr} ORDER BY "sortOrder" ASC, "createdAt" ASC`
     : `SELECT "id", "name", "role", "imageUrl", "imagePosition", "bio", "sortOrder", "isVisible", "createdAt", "updatedAt" FROM "TeamMember" ORDER BY "sortOrder" ASC, "createdAt" ASC`;
   const rows = (await prisma.$queryRawUnsafe(sql)) as Array<Record<string, unknown>>;
   return rows.map(mapTeamRow);
@@ -105,7 +107,12 @@ export async function saveTeamMember(input: {
   const imageUrl = sanitizeTeamImageUrl(input.imageUrl);
   const imagePosition = normalizeImagePosition(input.imagePosition);
   const sortOrder = Number.isFinite(Number(input.sortOrder)) ? Number(input.sortOrder) : 0;
-  const isVisibleInt = Boolean(input.isVisible ?? true) ? 1 : 0;
+  const visibleBool = Boolean(input.isVisible ?? true);
+  const isVisibleDbValue: boolean | number = isPostgresDatabaseUrl()
+    ? visibleBool
+    : visibleBool
+      ? 1
+      : 0;
 
   if (input.id) {
     const id = String(input.id);
@@ -117,7 +124,7 @@ export async function saveTeamMember(input: {
       imagePosition,
       bio,
       sortOrder,
-      isVisibleInt,
+      isVisibleDbValue,
       nowIso,
       id
     );
@@ -139,7 +146,7 @@ export async function saveTeamMember(input: {
     imagePosition,
     bio,
     sortOrder,
-    isVisibleInt,
+    isVisibleDbValue,
     nowIso,
     nowIso
   );

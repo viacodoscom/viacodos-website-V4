@@ -9,8 +9,12 @@
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
     "prisma:generate": "prisma generate",
+    "prisma:generate:supabase": "prisma generate --schema=prisma/schema.postgres.prisma",
+    "db:supabase:generate": "prisma generate --schema=prisma/schema.postgres.prisma",
     "prisma:validate": "prisma validate",
     "db:push": "prisma db push",
+    "db:push:supabase": "prisma db push --schema=prisma/schema.postgres.prisma --skip-generate",
+    "db:supabase:push": "prisma db push --schema=prisma/schema.postgres.prisma --skip-generate",
     "db:seed": "tsx prisma/seed.ts"
   },
   "dependencies": {

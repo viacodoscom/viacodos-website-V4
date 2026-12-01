@@ -7,7 +7,15 @@ export function isSqlServerDatabaseUrl(url = process.env.DATABASE_URL): boolean 
     .startsWith("sqlserver://");
 }
 
-function replaceQuestionPlaceholders(sql: string): string {
+export function isPostgresDatabaseUrl(url = process.env.DATABASE_URL): boolean {
+  const lower = String(url || "").trim().toLowerCase();
+  return lower.startsWith("postgresql://") || lower.startsWith("postgres://");
+}
+
+function replaceQuestionPlaceholders(
+  sql: string,
+  formatPlaceholder: (paramIndex: number) => string = (idx) => `@P${idx}`
+): string {
   let out = "";
   let inSingle = false;
   let inDouble = false;
@@ -35,7 +43,7 @@ function replaceQuestionPlaceholders(sql: string): string {
     }
 
     if (!inSingle && !inDouble && ch === "?") {
-      out += `@P${paramIndex}`;
+      out += formatPlaceholder(paramIndex);
       paramIndex += 1;
       continue;
     }
@@ -177,5 +185,56 @@ export function translatePrismaSqlForSqlServer(sqlObj: Prisma.Sql): Prisma.Sql {
   strings[lastIdx] = strings[lastIdx].slice(0, match.index);
   strings[0] = injectTopIntoSelect(strings[0], limitNum);
   return Prisma.sql(strings, ...sqlObj.values);
+}
+
+/**
+ * Translates SQLite-flavored runtime DDL/DML (`PRAGMA`, `?` placeholders, `DATETIME`)
+ * into PostgreSQL / Supabase compatible SQL.
+ */
+export function translateSqlForPostgres(
+  rawSql: string
+): { action: "noop" } | { action: "exec"; sql: string } {
+  const trimmed = rawSql.trim();
+
+  const pragmaTableMatch = trimmed.match(
+    /^PRAGMA\s+table_info\(\s*["']?([A-Za-z0-9_]+)["']?\s*\)\s*;?$/i
+  );
+  if (pragmaTableMatch) {
+    const tableName = pragmaTableMatch[1];
+    return {
+      action: "exec",
+      sql: `SELECT column_name AS "name", CASE WHEN data_type IN ('text','character varying','character') THEN 'TEXT' ELSE UPPER(data_type) END AS "type" FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = '${tableName}'`,
+    };
+  }
+
+  if (/^PRAGMA\b/i.test(trimmed)) {
+    return { action: "noop" };
+  }
+
+  // Ensure repeated ADD COLUMN migrations on Postgres use IF NOT EXISTS safely
+  const alterMatch = trimmed.match(
+    /^ALTER\s+TABLE\s+"([^"]+)"\s+ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?"([^"]+)"\s+(.+?)\s*;?$/i
+  );
+  if (alterMatch) {
+    const mappedRest = alterMatch[3].replace(/\bDATETIME\b/gi, "TEXT");
+    return {
+      action: "exec",
+      sql: `ALTER TABLE "${alterMatch[1]}" ADD COLUMN IF NOT EXISTS "${alterMatch[2]}" ${mappedRest}`,
+    };
+  }
+
+  // Normalize SQLite DATETIME columns inside CREATE TABLE IF NOT EXISTS to TEXT
+  if (/^CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\b/i.test(trimmed)) {
+    return {
+      action: "exec",
+      sql: trimmed.replace(/\bDATETIME\b/gi, "TEXT"),
+    };
+  }
+
+  // General DML queries: convert ? placeholders -> $1, $2, ...
+  return {
+    action: "exec",
+    sql: replaceQuestionPlaceholders(trimmed, (idx) => `$${idx}`),
+  };
 }
 
