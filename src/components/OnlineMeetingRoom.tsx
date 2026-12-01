@@ -146,18 +146,35 @@ function decodeBase64AudioDataUrl(dataUrl: string): ArrayBuffer | null {
 export function OnlineMeetingRoom({
   roomCode,
   portalContext = "portal",
+  initialRole,
+  initialSelfName,
+  initialTitle,
+  initialMeta,
 }: {
   roomCode: string;
   portalContext?: "management" | "portal";
+  initialRole?: "manager" | "client" | "engineer";
+  initialSelfName?: string;
+  initialTitle?: string;
+  initialMeta?: {
+    isThreeWay: boolean;
+    meetingStatus: string;
+    pipelineStage: string | null;
+    profileCode: string | null;
+  };
 }) {
-  const [title, setTitle] = useState("Via Codos Online Meeting Room");
-  const [selfInfo, setSelfInfo] = useState<{ role: string; name: string } | null>(null);
+  const [title, setTitle] = useState(initialTitle || "Via Codos Online Meeting Room");
+  const [selfInfo, setSelfInfo] = useState<{ role: string; name: string } | null>(
+    initialRole ? { role: initialRole, name: initialSelfName || "Participant" } : null
+  );
   const [meetingMeta, setMeetingMeta] = useState<{
     isThreeWay: boolean;
     meetingStatus: string;
     pipelineStage: string | null;
     profileCode: string | null;
-  } | null>(null);
+  } | null>(initialMeta ?? null);
+  const [authSyncIssue, setAuthSyncIssue] = useState<string | null>(null);
+  const [authRetryNonce, setAuthRetryNonce] = useState(0);
   const [completingMeeting, setCompletingMeeting] = useState(false);
   const [peers, setPeers] = useState<PeerMedia[]>([]);
   const [chatMessages, setChatMessages] = useState<RoomChatMessage[]>([]);
@@ -187,6 +204,9 @@ export function OnlineMeetingRoom({
   const audioPlayChainRef = useRef<Promise<void>>(Promise.resolve());
   const lastAudioIdRef = useRef<number>(0);
   const isLeavingRef = useRef<boolean>(false);
+  const hadLiveSuccessRef = useRef<boolean>(false);
+  const consecutive401Ref = useRef<number>(0);
+  const authBlockedRef = useRef<boolean>(false);
 
   // End-to-End Encryption (ECDH P-256 + HKDF-SHA256 + AES-256-GCM) state
   const e2eeIdentityRef = useRef<E2eeKeyPairRecord | null>(null);
@@ -225,11 +245,23 @@ export function OnlineMeetingRoom({
       ? `/api/meeting/${roomCode}/live?context=management`
       : `/api/meeting/${roomCode}/live?context=portal`;
 
+  const getLoginPathForRole = useCallback(() => {
+    const effectiveRole = selfInfo?.role || initialRole;
+    if (portalContext === "management" || effectiveRole === "manager") {
+      return "/admin/login";
+    }
+    if (effectiveRole === "engineer") {
+      return "/engineer/login";
+    }
+    return "/portal/login";
+  }, [initialRole, portalContext, selfInfo?.role]);
+
   const postRoom = useCallback(
     async (payload: Record<string, unknown>) => {
       try {
         return await fetch(liveApiBase, {
           method: "POST",
+          credentials: "include",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         });
@@ -329,18 +361,36 @@ export function OnlineMeetingRoom({
   // Poll peers, incoming E2EE keys, encrypted voice chunks, and encrypted text chat
   useEffect(() => {
     let cancelled = false;
+    authBlockedRef.current = false;
+    consecutive401Ref.current = 0;
+
     const poll = async () => {
-      if (cancelled || isLeavingRef.current) return;
+      if (cancelled || isLeavingRef.current || authBlockedRef.current) return;
       try {
         const { identity, mediaKey } = await ensureRoomCryptoReady();
         const sep = liveApiBase.includes("?") ? "&" : "?";
         const res = await fetch(
           `${liveApiBase}${sep}sinceAudio=${lastAudioIdRef.current}`,
-          { cache: "no-store" }
+          { cache: "no-store", credentials: "include" }
         );
         if (cancelled || isLeavingRef.current) return;
         if (res.status === 401) {
-          window.location.assign(portalContext === "management" ? "/admin/login" : "/portal/login");
+          consecutive401Ref.current += 1;
+          // Retry once on transient proxy/auth race before acting
+          if (consecutive401Ref.current < 2) {
+            return;
+          }
+          // If the room had previously polled successfully (or SSR did not pre-authorize), redirect cleanly by role
+          if (!initialRole || hadLiveSuccessRef.current) {
+            window.location.assign(getLoginPathForRole());
+            return;
+          }
+          // SSR just authorized the participant, but the backend API rejected the session cookie (e.g. AUTH_SECRET mismatch or proxy cookie drop).
+          // Hold the room open with a clear banner instead of silently bouncing back to the login page.
+          authBlockedRef.current = true;
+          setAuthSyncIssue(
+            `Live room API (${liveApiBase.split("?")[0]}) returned 401 Unauthorized after server authentication. Check that your frontend and backend (BACKEND_API_URL) share the exact same AUTH_SECRET, or sign in again.`
+          );
           return;
         }
         if (res.status === 403) {
@@ -349,6 +399,9 @@ export function OnlineMeetingRoom({
           return;
         }
         if (!res.ok || cancelled) return;
+        consecutive401Ref.current = 0;
+        hadLiveSuccessRef.current = true;
+        setAuthSyncIssue(null);
         const data = await res.json();
         if (cancelled || isLeavingRef.current) return;
 
@@ -525,7 +578,16 @@ export function OnlineMeetingRoom({
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [ensureRoomCryptoReady, liveApiBase, playAudioChunk, portalContext, postRoom, roomCode]);
+  }, [
+    authRetryNonce,
+    ensureRoomCryptoReady,
+    getLoginPathForRole,
+    initialRole,
+    liveApiBase,
+    playAudioChunk,
+    postRoom,
+    roomCode,
+  ]);
 
   // Capture, encrypt locally with AES-256-GCM, & sync camera / screen frames periodically
   useEffect(() => {
@@ -925,6 +987,33 @@ export function OnlineMeetingRoom({
           </button>
         </div>
       </div>
+
+      {authSyncIssue && (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 px-5 py-4 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950 shadow-sm">
+          <div className="space-y-1 max-w-3xl">
+            <p className="font-bold text-sm">Session Synchronization Notice</p>
+            <p className="text-amber-900 leading-relaxed">{authSyncIssue}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthSyncIssue(null);
+                setAuthRetryNonce((n) => n + 1);
+              }}
+              className="rounded-full bg-[#0A192F] px-4 py-2 font-bold text-white hover:bg-[#1D4ED8] transition cursor-pointer"
+            >
+              Retry Connection
+            </button>
+            <a
+              href={getLoginPathForRole()}
+              className="rounded-full border border-amber-400 bg-white px-4 py-2 font-bold text-amber-950 hover:bg-amber-100 transition"
+            >
+              Sign In Again →
+            </a>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left: Live Multi-Party Stage (Video + Screen Share + Voice) */}

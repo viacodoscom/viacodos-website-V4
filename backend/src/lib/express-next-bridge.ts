@@ -13,7 +13,9 @@ export function expressToNextHandler(handler: NextRouteHandler) {
     try {
       const protoHeader = (req.headers["x-forwarded-proto"] as string) || req.protocol || "https";
       const proto = protoHeader.split(",")[0].trim() || "https";
-      const host = (req.headers["x-forwarded-host"] as string) || req.get("host") || "localhost:4000";
+      const rawHost =
+        (req.headers["x-forwarded-host"] as string) || req.get("host") || "localhost:4000";
+      const host = rawHost.split(",")[0].trim() || "localhost:4000";
       const fullUrl = `${proto}://${host}${req.originalUrl}`;
 
       const headers = new Headers();

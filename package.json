@@ -21,6 +21,7 @@
     "db:azure:generate": "prisma generate --schema=prisma/schema.azure.prisma",
     "db:azure:push": "prisma db push --schema=prisma/schema.azure.prisma",
     "db:seed": "tsx prisma/seed.ts",
+    "db:seed:400": "tsx scripts/import-400-talent.ts",
     "db:studio": "prisma studio"
   },
   "dependencies": {

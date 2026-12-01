@@ -5,10 +5,11 @@
   "description": "Standalone Express + Prisma (Azure SQL) Backend API for Via Codos Enterprise Platform",
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "build": "tsc",
+    "build": "node scripts/prisma-generate-auto.mjs && tsc",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
     "prisma:generate": "prisma generate",
+    "db:auto:generate": "node scripts/prisma-generate-auto.mjs",
     "prisma:generate:supabase": "prisma generate --schema=prisma/schema.postgres.prisma",
     "db:supabase:generate": "prisma generate --schema=prisma/schema.postgres.prisma",
     "prisma:validate": "prisma validate",

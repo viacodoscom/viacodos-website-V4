@@ -152,7 +152,7 @@ export function EngineerLoginForm() {
               href="/company/careers#candidate-application-form"
               className="text-emerald-700 font-semibold hover:underline"
             >
-              Join Via Codos &amp; Sign Contract →
+              Join Via Codos →
             </Link>
             <Link href="/portal/login" className="text-[#1D4ED8] font-semibold hover:underline">
               Client Portal →

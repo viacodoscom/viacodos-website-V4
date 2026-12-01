@@ -90,7 +90,22 @@ export default async function AdminManagementMeetingRoomPage({
             </Link>
           </div>
         ) : (
-          <OnlineMeetingRoom roomCode={code} portalContext="management" />
+          <OnlineMeetingRoom
+            roomCode={code}
+            portalContext="management"
+            initialRole={
+              authResult.status === "AUTHORIZED" ? authResult.participant.role : "manager"
+            }
+            initialSelfName={
+              authResult.status === "AUTHORIZED" ? authResult.participant.name : undefined
+            }
+            initialTitle={
+              authResult.status === "AUTHORIZED" ? authResult.participant.title : undefined
+            }
+            initialMeta={
+              authResult.status === "AUTHORIZED" ? authResult.participant.meta : undefined
+            }
+          />
         )}
       </main>
     </div>

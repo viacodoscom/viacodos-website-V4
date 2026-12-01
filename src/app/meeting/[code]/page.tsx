@@ -110,7 +110,21 @@ export default async function OnlineMeetingRoomPage({
     <PublicShell>
       <section className="py-8 bg-[#F8FAFC] min-h-[82vh]">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <OnlineMeetingRoom roomCode={code} />
+          <OnlineMeetingRoom
+            roomCode={code}
+            initialRole={
+              authResult.status === "AUTHORIZED" ? authResult.participant.role : undefined
+            }
+            initialSelfName={
+              authResult.status === "AUTHORIZED" ? authResult.participant.name : undefined
+            }
+            initialTitle={
+              authResult.status === "AUTHORIZED" ? authResult.participant.title : undefined
+            }
+            initialMeta={
+              authResult.status === "AUTHORIZED" ? authResult.participant.meta : undefined
+            }
+          />
         </div>
       </section>
     </PublicShell>

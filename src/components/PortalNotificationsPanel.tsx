@@ -61,8 +61,20 @@ export function PortalNotificationsPanel({
     try {
       const res = await fetch(`/api/notifications?scope=${scope}&limit=40`, {
         cache: "no-store",
+        credentials: "include",
       });
       if (res.status === 401) {
+        const pathname = window.location.pathname;
+        // Never wipe session cookies or force-reload inside active live meeting / interview rooms
+        if (
+          pathname.startsWith("/meeting/") ||
+          pathname.startsWith("/admin/meeting/") ||
+          pathname.startsWith("/interview/")
+        ) {
+          setNotifications([]);
+          setUnreadCount(0);
+          return;
+        }
         // Session expired (30-day timeout) — automatically clear cookie and log out
         const logoutUrl =
           scope === "admin"
@@ -77,11 +89,10 @@ export function PortalNotificationsPanel({
               ? "/engineer/login"
               : "/portal/login";
         try {
-          await fetch(logoutUrl, { method: "POST" });
+          await fetch(logoutUrl, { method: "POST", credentials: "include" });
         } catch {
           // Ignore cleanup errors
         }
-        const pathname = window.location.pathname;
         if (
           (scope === "admin" && pathname.startsWith("/admin") && !pathname.startsWith("/admin/login")) ||
           (scope === "client" && pathname.startsWith("/portal") && !pathname.startsWith("/portal/login")) ||
@@ -138,6 +149,7 @@ export function PortalNotificationsPanel({
     try {
       const res = await fetch(`/api/notifications?scope=${scope}`, {
         method: "PATCH",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ scope, notificationId }),
       });
@@ -160,6 +172,7 @@ export function PortalNotificationsPanel({
     try {
       const res = await fetch(`/api/notifications?scope=${scope}`, {
         method: "PATCH",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ scope, markAllRead: true }),
       });

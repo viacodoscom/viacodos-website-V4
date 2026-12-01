@@ -89,6 +89,7 @@ export function AdminDashboardClient({
     VALID_TABS.includes(normalizedInitial) ? normalizedInitial : "OVERVIEW"
   );
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const [contentData, setContentData] = useState<any>({
@@ -146,20 +147,40 @@ export function AdminDashboardClient({
 
   const loadAll = async () => {
     setLoading(true);
+    setLoadError(null);
+    const errors: string[] = [];
+    const fetchEndpoint = async (url: string, fallback: Record<string, unknown>) => {
+      try {
+        const res = await fetch(url, { cache: "no-store" });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const detail = data?.error || data?.database || res.statusText || `HTTP ${res.status}`;
+          errors.push(`${url} (${res.status}: ${detail})`);
+          return fallback;
+        }
+        return data;
+      } catch {
+        errors.push(`${url} (network error)`);
+        return fallback;
+      }
+    };
     try {
       const [c, l, t, p, eng, ca, au, mf, mgmt] = await Promise.all([
-        fetch("/api/admin/content").then((r) => r.json()),
-        fetch("/api/admin/legal").then((r) => r.json()),
-        fetch("/api/admin/talent").then((r) => r.json()),
-        fetch("/api/admin/pipeline").then((r) => r.json()),
-        fetch("/api/admin/engineers").then((r) => r.json()),
-        fetch("/api/admin/careers").then((r) => r.json()),
-        fetch("/api/admin/audit").then((r) => r.json()),
-        fetch("/api/admin/auth/mfa").then((r) => r.json()),
-        fetch("/api/management", { cache: "no-store" })
-          .then((r) => (r.ok ? r.json() : { meetings: [] }))
-          .catch(() => ({ meetings: [] })),
+        fetchEndpoint("/api/admin/content", { pages: [], categories: [], menus: [], settings: [], services: [], industries: [], caseStudies: [], insights: [], saasProducts: [], media: [], teamMembers: [] }),
+        fetchEndpoint("/api/admin/legal", { types: [], documents: [], signatureRequests: [] }),
+        fetchEndpoint("/api/admin/talent", { profiles: [], domains: [], metrics: {} }),
+        fetchEndpoint("/api/admin/pipeline", { clients: [], requests: [], inquiries: [], billingPlans: [], projectUnits: [] }),
+        fetchEndpoint("/api/admin/engineers", { engineers: [] }),
+        fetchEndpoint("/api/admin/careers", { domains: [], postings: [], applications: [], sampleProfiles: [] }),
+        fetchEndpoint("/api/admin/audit", { auditLogs: [], emails: [] }),
+        fetchEndpoint("/api/admin/auth/mfa", { mfaEnabled: false }),
+        fetchEndpoint("/api/management", { meetings: [] }),
       ]);
+      if (errors.length > 0) {
+        setLoadError(
+          `Backend API connection issue: ${errors.slice(0, 3).join(" · ")}${errors.length > 3 ? ` (+${errors.length - 3} more)` : ""}`
+        );
+      }
       setContentData(c);
       setLegalData(l);
       setTalentData(t);
@@ -248,6 +269,21 @@ export function AdminDashboardClient({
       {toast && (
         <div className="fixed bottom-5 right-5 z-50 rounded-xl bg-[#0A192F] text-white px-5 py-3 text-xs font-semibold shadow-2xl border border-sky-400/30">
           ✓ {toast}
+        </div>
+      )}
+
+      {loadError && (
+        <div className="mx-auto max-w-7xl w-full px-4 sm:px-6 lg:px-8 pt-4">
+          <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800 font-medium flex flex-wrap items-center justify-between gap-2">
+            <span>{loadError}</span>
+            <button
+              type="button"
+              onClick={() => void loadAll()}
+              className="rounded-full bg-red-700 px-3 py-1 text-[11px] font-bold text-white hover:bg-red-800"
+            >
+              Retry
+            </button>
+          </div>
         </div>
       )}
 
