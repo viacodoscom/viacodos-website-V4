@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { drawViaCodosPdfHeader } from "@/lib/pdf-branding";
+import { storeFileBytes } from "@/lib/storage";
 
 function sanitizePdfText(text: string): string {
   return String(text || "")
@@ -322,15 +323,13 @@ export async function generateMonthlyPayslipPdf(
   }
 
   const pdfBytes = await pdfDoc.save();
-  const dir = path.join(process.cwd(), "storage", "payslips");
-  await fs.mkdir(dir, { recursive: true });
-  const filename = `payslip-${input.orderRef}.pdf`;
-  const absolutePath = path.join(dir, filename);
-  await fs.writeFile(absolutePath, pdfBytes);
+  const safeRef = input.orderRef.replace(/[^a-zA-Z0-9_-]+/g, "-");
+  const filename = `payslip-${safeRef}.pdf`;
+  const stored = await storeFileBytes("payslips", filename, Buffer.from(pdfBytes), "application/pdf");
 
   return {
     relativePath: `storage/payslips/${filename}`,
-    absolutePath,
+    absolutePath: stored.localPath,
   };
 }
 

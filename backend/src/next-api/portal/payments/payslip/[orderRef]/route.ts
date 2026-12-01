@@ -5,6 +5,7 @@ import { prisma } from "../../../../../next-lib/prisma";
 import { getAdminSession, getClientSession } from "../../../../../next-lib/auth";
 import { getPaymentTransactionByOrderRef } from "../../../../../next-lib/payment-store";
 import { generateMonthlyPayslipPdf } from "../../../../../next-lib/payslip-pdf";
+import { readFileBytes } from "../../../../../next-lib/storage";
 
 export async function GET(
   _req: NextRequest,
@@ -28,9 +29,17 @@ export async function GET(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  let absPath = tx.payslipPath ? path.join(process.cwd(), tx.payslipPath) : "";
+  const absPath = tx.payslipPath ? path.join(process.cwd(), tx.payslipPath) : "";
+  const storedKey = tx.payslipPath ? path.basename(tx.payslipPath) : "";
   let fileBuffer: Buffer | null = null;
-  if (absPath) {
+  if (storedKey) {
+    try {
+      fileBuffer = await readFileBytes("payslips", storedKey);
+    } catch {
+      fileBuffer = null;
+    }
+  }
+  if (!fileBuffer && absPath) {
     try {
       fileBuffer = await fs.readFile(absPath);
     } catch {
@@ -60,8 +69,11 @@ export async function GET(
       currency: tx.currency,
       paidAtIso: tx.paidAt || tx.createdAt,
     });
-    absPath = generated.absolutePath;
-    fileBuffer = await fs.readFile(absPath);
+    try {
+      fileBuffer = await readFileBytes("payslips", path.basename(generated.relativePath));
+    } catch {
+      fileBuffer = await fs.readFile(generated.absolutePath);
+    }
   }
 
   return new NextResponse(new Uint8Array(fileBuffer), {

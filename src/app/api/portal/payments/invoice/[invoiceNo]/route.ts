@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { getAdminSession, getClientSession } from "@/lib/auth";
 import { generateMonthlyInvoicePdf } from "@/lib/invoice-pdf";
 import { getInvoiceByNo } from "@/lib/payment-store";
+import { readFileBytes } from "@/lib/storage";
 
 export async function GET(
   _req: NextRequest,
@@ -29,8 +30,16 @@ export async function GET(
   }
 
   let absPath = inv.pdfPath ? path.join(process.cwd(), inv.pdfPath) : "";
+  const storedKey = inv.pdfPath ? path.basename(inv.pdfPath) : "";
   let fileBuffer: Buffer | null = null;
-  if (absPath) {
+  if (storedKey) {
+    try {
+      fileBuffer = await readFileBytes("invoices", storedKey);
+    } catch {
+      fileBuffer = null;
+    }
+  }
+  if (!fileBuffer && absPath) {
     try {
       fileBuffer = await fs.readFile(absPath);
     } catch {
@@ -59,8 +68,11 @@ export async function GET(
       status: inv.status === "PAID" ? "PAID" : "OPEN",
       paidOrderRef: inv.paidOrderRef,
     });
-    absPath = generated.absolutePath;
-    fileBuffer = await fs.readFile(absPath);
+    try {
+      fileBuffer = await readFileBytes("invoices", path.basename(generated.relativePath));
+    } catch {
+      fileBuffer = await fs.readFile(generated.absolutePath);
+    }
   }
 
   return new NextResponse(new Uint8Array(fileBuffer), {

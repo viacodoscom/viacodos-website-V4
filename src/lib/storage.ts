@@ -78,7 +78,14 @@ async function readFileFromDb(bucket: StorageBucket, safeKey: string): Promise<B
   return Buffer.from(rows[0].dataBase64, "base64");
 }
 
-export type StorageBucket = "uploads" | "cvs" | "interviews" | "custom-cvs" | "signed-pdfs";
+export type StorageBucket =
+  | "uploads"
+  | "cvs"
+  | "interviews"
+  | "custom-cvs"
+  | "signed-pdfs"
+  | "invoices"
+  | "payslips";
 export type StorageProvider = "local" | "azure" | "vercel-blob" | "supabase";
 
 export function getStorageProvider(): StorageProvider {
@@ -111,11 +118,11 @@ function sanitizeRelativeKey(relKey: string): string {
 }
 
 function resolveLocalBucketDir(bucket: StorageBucket): string {
-  if (bucket === "signed-pdfs") {
+  if (bucket === "signed-pdfs" || bucket === "invoices" || bucket === "payslips") {
     const baseDir = process.env.UPLOAD_STORAGE_DIR
       ? path.resolve(process.env.UPLOAD_STORAGE_DIR)
       : path.resolve(process.cwd(), "storage");
-    return path.join(baseDir, "signed-pdfs");
+    return path.join(baseDir, bucket);
   }
   return resolveUploadStorageDir(bucket);
 }
