@@ -203,6 +203,7 @@ export function OnlineMeetingRoom({
   const audioPlayChainRef = useRef<Promise<void>>(Promise.resolve());
   const lastAudioIdRef = useRef<number>(0);
   const isLeavingRef = useRef<boolean>(false);
+  const hadLiveSuccessRef = useRef<boolean>(false);
   const consecutive401Ref = useRef<number>(0);
 
   // End-to-End Encryption (ECDH P-256 + HKDF-SHA256 + AES-256-GCM) state
@@ -380,7 +381,11 @@ export function OnlineMeetingRoom({
           if (consecutive401Ref.current < 2) {
             return;
           }
-          window.location.assign(getLoginPathForRole());
+          if (!initialRole || hadLiveSuccessRef.current) {
+            window.location.assign(getLoginPathForRole());
+            return;
+          }
+          setMediaNotice("Unable to establish live room session. Please refresh or sign in again.");
           return;
         }
         if (res.status === 403) {
@@ -390,6 +395,7 @@ export function OnlineMeetingRoom({
         }
         if (!res.ok || cancelled) return;
         consecutive401Ref.current = 0;
+        hadLiveSuccessRef.current = true;
         const data = await res.json();
         if (cancelled || isLeavingRef.current) return;
 
@@ -566,6 +572,7 @@ export function OnlineMeetingRoom({
   }, [
     ensureRoomCryptoReady,
     getLoginPathForRole,
+    initialRole,
     liveApiBase,
     playAudioChunk,
     postRoom,
