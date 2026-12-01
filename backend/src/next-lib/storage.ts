@@ -1,7 +1,82 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { resolveUploadStorageDir } from "./security";
+import { prisma } from "./prisma";
+
+const MAX_DB_MIRROR_BYTES = 15 * 1024 * 1024;
+
+async function ensureStoredFileSchema(): Promise<void> {
+  const g = globalThis as unknown as { __vcStoredFileSchemaReady?: Promise<void> };
+  if (!g.__vcStoredFileSchemaReady) {
+    g.__vcStoredFileSchemaReady = prisma
+      .$executeRawUnsafe(
+        `
+        CREATE TABLE IF NOT EXISTS "StoredFileObject" (
+          "id" TEXT NOT NULL PRIMARY KEY,
+          "bucket" TEXT NOT NULL,
+          "objectKey" TEXT NOT NULL,
+          "contentType" TEXT NOT NULL,
+          "dataBase64" TEXT NOT NULL,
+          "createdAt" TEXT NOT NULL
+        )
+      `
+      )
+      .then(() => undefined)
+      .catch((err) => {
+        g.__vcStoredFileSchemaReady = undefined;
+        throw err;
+      });
+  }
+  await g.__vcStoredFileSchemaReady;
+}
+
+async function saveFileToDb(
+  bucket: StorageBucket,
+  safeKey: string,
+  buffer: Buffer,
+  contentType: string
+): Promise<void> {
+  if (buffer.length > MAX_DB_MIRROR_BYTES) return;
+  await ensureStoredFileSchema();
+  const id = `${bucket}/${safeKey}`;
+  const dataBase64 = buffer.toString("base64");
+  const createdAtIso = new Date().toISOString();
+  const updated = await prisma.$executeRaw`
+    UPDATE "StoredFileObject"
+    SET "contentType" = ${contentType || "application/octet-stream"},
+        "dataBase64" = ${dataBase64},
+        "createdAt" = ${createdAtIso}
+    WHERE "id" = ${id}
+  `;
+  if (Number(updated) === 0) {
+    try {
+      await prisma.$executeRaw`
+        INSERT INTO "StoredFileObject" ("id", "bucket", "objectKey", "contentType", "dataBase64", "createdAt")
+        VALUES (${id}, ${bucket}, ${safeKey}, ${contentType || "application/octet-stream"}, ${dataBase64}, ${createdAtIso})
+      `;
+    } catch {
+      await prisma.$executeRaw`
+        UPDATE "StoredFileObject"
+        SET "contentType" = ${contentType || "application/octet-stream"},
+            "dataBase64" = ${dataBase64},
+            "createdAt" = ${createdAtIso}
+        WHERE "id" = ${id}
+      `;
+    }
+  }
+}
+
+async function readFileFromDb(bucket: StorageBucket, safeKey: string): Promise<Buffer | null> {
+  await ensureStoredFileSchema();
+  const id = `${bucket}/${safeKey}`;
+  const rows = await prisma.$queryRaw<Array<{ dataBase64: string }>>`
+    SELECT "dataBase64" FROM "StoredFileObject" WHERE "id" = ${id} LIMIT 1
+  `;
+  if (!rows[0]?.dataBase64) return null;
+  return Buffer.from(rows[0].dataBase64, "base64");
+}
 
 export type StorageBucket = "uploads" | "cvs" | "interviews" | "custom-cvs" | "signed-pdfs";
 export type StorageProvider = "local" | "azure" | "vercel-blob" | "supabase";
@@ -234,19 +309,43 @@ export async function storeFileBytes(
     };
   }
 
-  // Default: "local" (Azure Files mount at /app/storage or local dev ./storage)
+  // Default: "local" (Azure Files / local dev ./storage, with /tmp + DB persistence fallback on read-only serverless hosts like Vercel)
   const bucketDir = path.resolve(resolveLocalBucketDir(bucket));
   const absPath = path.resolve(bucketDir, safeKey);
   if (!absPath.startsWith(bucketDir + path.sep)) {
     throw new Error("Invalid storage target path.");
   }
-  await fs.mkdir(path.dirname(absPath), { recursive: true });
-  await fs.writeFile(absPath, buffer, { mode: 0o640 });
-  return { localPath: absPath, key: `${bucket}/${safeKey}` };
+
+  let writtenLocalPath = absPath;
+  let localDiskFailed = false;
+  try {
+    await fs.mkdir(path.dirname(absPath), { recursive: true });
+    await fs.writeFile(absPath, buffer, { mode: 0o640 });
+  } catch {
+    localDiskFailed = true;
+    const tmpDir = path.resolve(path.join(os.tmpdir(), "viacodos-storage", bucket));
+    const tmpPath = path.resolve(tmpDir, safeKey);
+    if (!tmpPath.startsWith(tmpDir + path.sep)) {
+      throw new Error("Invalid temporary storage path.");
+    }
+    try {
+      await fs.mkdir(path.dirname(tmpPath), { recursive: true });
+      await fs.writeFile(tmpPath, buffer, { mode: 0o640 });
+      writtenLocalPath = tmpPath;
+    } catch {
+      writtenLocalPath = absPath;
+    }
+  }
+
+  if (localDiskFailed || process.env.VERCEL === "1") {
+    await saveFileToDb(bucket, safeKey, buffer, contentType);
+  }
+
+  return { localPath: writtenLocalPath, key: `${bucket}/${safeKey}` };
 }
 
 /**
- * Reads file bytes from configured STORAGE_PROVIDER (falling back to local storage if configured externally).
+ * Reads file bytes from configured STORAGE_PROVIDER (falling back to local/tmp/DB storage if needed).
  */
 export async function readFileBytes(bucket: StorageBucket, relKey: string): Promise<Buffer> {
   const safeKey = sanitizeRelativeKey(relKey);
@@ -293,6 +392,21 @@ export async function readFileBytes(bucket: StorageBucket, relKey: string): Prom
   if (!absPath.startsWith(bucketDir + path.sep)) {
     throw new Error("Invalid storage target path.");
   }
-  return fs.readFile(absPath);
+  try {
+    return await fs.readFile(absPath);
+  } catch {
+    const tmpDir = path.resolve(path.join(os.tmpdir(), "viacodos-storage", bucket));
+    const tmpPath = path.resolve(tmpDir, safeKey);
+    if (tmpPath.startsWith(tmpDir + path.sep)) {
+      try {
+        return await fs.readFile(tmpPath);
+      } catch {
+        // Fall through to DB backup lookup
+      }
+    }
+    const dbBuf = await readFileFromDb(bucket, safeKey);
+    if (dbBuf) return dbBuf;
+    throw new Error(`Stored file not found: ${bucket}/${safeKey}`);
+  }
 }
 
