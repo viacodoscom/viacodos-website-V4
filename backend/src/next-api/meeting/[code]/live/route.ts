@@ -226,6 +226,16 @@ export async function POST(
     }
 
     if (action === "COMPLETE_MEETING") {
+      if (auth.role === "engineer") {
+        return NextResponse.json(
+          {
+            error:
+              "Only the hiring client (or Via Codos Management) can mark this live meeting as Done.",
+          },
+          { status: 403 }
+        );
+      }
+
       if (auth.meta.isThreeWay && auth.role !== "manager") {
         return NextResponse.json(
           {

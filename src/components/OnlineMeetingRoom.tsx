@@ -848,6 +848,7 @@ export function OnlineMeetingRoom({
   };
 
   const handleCompleteMeeting = async () => {
+    if (portalContext === "engineer" || selfInfo?.role === "engineer") return;
     setCompletingMeeting(true);
     try {
       const res = await postRoom({ action: "COMPLETE_MEETING" });
@@ -947,9 +948,8 @@ export function OnlineMeetingRoom({
                 </span>
               )
             ) : (
-              (selfInfo?.role === "client" ||
-                selfInfo?.role === "manager" ||
-                selfInfo?.role === "engineer") && (
+              portalContext !== "engineer" &&
+              (selfInfo?.role === "client" || selfInfo?.role === "manager") && (
                 <button
                   type="button"
                   disabled={completingMeeting}
