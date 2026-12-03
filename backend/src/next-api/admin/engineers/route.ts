@@ -41,12 +41,9 @@ export async function GET() {
   }
 
   await ensureEngineerStore();
-  const [accounts, talents, requests, taskRows, regContracts, applications, billingPlans] =
+  const [accounts, requests, taskRows, regContracts, billingPlans] =
     await Promise.all([
       listEngineerPortalAccounts(),
-      prisma.talentProfile.findMany({
-        orderBy: [{ placementStatus: "desc" }, { profileCode: "asc" }],
-      }),
       prisma.profileRequest.findMany({
         where: { stage: { notIn: ["REJECTED", "RELEASED"] } },
         include: {
@@ -91,11 +88,45 @@ export async function GET() {
         where: { createdBy: { startsWith: "careers-registration:" } },
         select: { createdBy: true, status: true, token: true, signedAt: true },
       }),
-      prisma.jobApplication.findMany({
-        orderBy: { createdAt: "desc" },
-      }),
       listAllBillingPlansForAdmin(),
     ]);
+
+  const neededTalentIds = Array.from(
+    new Set([...accounts.map((a) => a.talentId), ...requests.map((r) => r.talentId)].filter(Boolean))
+  );
+  const talents = await prisma.talentProfile.findMany({
+    where:
+      neededTalentIds.length > 0
+        ? { OR: [{ visibilityFlag: "REAL" }, { id: { in: neededTalentIds } }] }
+        : { visibilityFlag: "REAL" },
+    orderBy: [{ placementStatus: "desc" }, { profileCode: "asc" }],
+  });
+
+  const appIdsNeeded = Array.from(
+    new Set(
+      [
+        ...accounts.map((a) => a.applicationId),
+        ...talents.map((t) => t.internalCandidateId),
+      ].filter((x): x is string => Boolean(x))
+    )
+  );
+  const talentIdsForApp = talents.map((t) => t.id);
+  const accEmailsLower = Array.from(
+    new Set(accounts.map((a) => a.email.toLowerCase()).filter(Boolean))
+  );
+  const appOrClauses: Array<Record<string, unknown>> = [];
+  if (appIdsNeeded.length > 0) appOrClauses.push({ id: { in: appIdsNeeded } });
+  if (talentIdsForApp.length > 0) appOrClauses.push({ convertedProfileId: { in: talentIdsForApp } });
+  for (const email of accEmailsLower) {
+    appOrClauses.push({ applicantEmail: { equals: email, mode: "insensitive" } });
+  }
+  const applications =
+    appOrClauses.length > 0
+      ? await prisma.jobApplication.findMany({
+          where: { OR: appOrClauses },
+          orderBy: { createdAt: "desc" },
+        })
+      : [];
 
   const accountByTalentId = new Map(accounts.map((a) => [a.talentId, a]));
   const contractByAppId = new Map(

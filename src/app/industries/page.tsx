@@ -2,6 +2,7 @@ import React from "react";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { prisma } from "@/lib/prisma";
+import { getOrSetTtlCache } from "@/lib/ttl-cache";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
 import { DynamicIcon } from "@/components/IconResolver";
@@ -17,10 +18,12 @@ export const metadata = buildPageMetadata({
 export const dynamic = "force-dynamic";
 
 export default async function IndustriesPage() {
-  const industries = await prisma.industry.findMany({
-    where: { status: "PUBLISHED" },
-    orderBy: { sortOrder: "asc" },
-  });
+  const industries = await getOrSetTtlCache("public:industries_list", 120_000, () =>
+    prisma.industry.findMany({
+      where: { status: "PUBLISHED" },
+      orderBy: { sortOrder: "asc" },
+    })
+  );
 
   return (
     <PublicShell>

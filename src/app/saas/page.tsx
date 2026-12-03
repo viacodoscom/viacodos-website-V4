@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowRight, Terminal, ExternalLink } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { safeJsonParse } from "@/lib/sanitize";
+import { getOrSetTtlCache } from "@/lib/ttl-cache";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
 import { buildPageMetadata } from "@/lib/seo";
@@ -17,10 +18,12 @@ export const metadata = buildPageMetadata({
 export const dynamic = "force-dynamic";
 
 export default async function SaasIndexPage() {
-  const products = await prisma.saasProduct.findMany({
-    where: { status: "PUBLISHED" },
-    orderBy: { sortOrder: "asc" },
-  });
+  const products = await getOrSetTtlCache("public:saas_products", 120_000, () =>
+    prisma.saasProduct.findMany({
+      where: { status: "PUBLISHED" },
+      orderBy: { sortOrder: "asc" },
+    })
+  );
 
   return (
     <PublicShell>

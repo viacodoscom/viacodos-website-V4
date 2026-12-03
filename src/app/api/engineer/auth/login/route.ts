@@ -13,7 +13,10 @@ import {
   getClientIp,
   recordLoginFailure,
 } from "@/lib/security";
-import { findEngineerAccountByIdentifier } from "@/lib/engineer-store";
+import {
+  findEngineerAccountByIdentifier,
+  isEngineerAccountUnlocked,
+} from "@/lib/engineer-store";
 
 export async function POST(req: NextRequest) {
   try {
@@ -53,6 +56,20 @@ export async function POST(req: NextRequest) {
     ) {
       recordLoginFailure(lockKey);
       return NextResponse.json({ error: "Invalid engineer credentials." }, { status: 401 });
+    }
+
+    const unlocked = await isEngineerAccountUnlocked(account);
+    if (!unlocked) {
+      clearLoginFailures(lockKey);
+      return NextResponse.json(
+        {
+          error:
+            "Your engineer account is awaiting Admin approval. Engineers must first apply through the Careers page and receive Via Codos approval before signing in.",
+          accountStatus: account.status,
+          awaitingApproval: true,
+        },
+        { status: 403 }
+      );
     }
 
     const talent = await prisma.talentProfile.findUnique({ where: { id: account.talentId } });

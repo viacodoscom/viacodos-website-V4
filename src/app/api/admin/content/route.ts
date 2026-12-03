@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getAdminSession, hasAdminRole } from "@/lib/auth";
 import { recordAuditLog, saveContentVersion } from "@/lib/audit";
 import { slugify } from "@/lib/sanitize";
+import { invalidateTtlCacheByPrefix } from "@/lib/ttl-cache";
 import {
   deleteTeamMemberById,
   listTeamMembers,
@@ -71,6 +72,8 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const { entity, action, payload } = body;
+    invalidateTtlCacheByPrefix("public:");
+    invalidateTtlCacheByPrefix("chrome_");
 
     // 1. CATEGORIES
     if (entity === "Category") {

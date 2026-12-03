@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { safeJsonParse } from "@/lib/sanitize";
+import { getOrSetTtlCache } from "@/lib/ttl-cache";
 import { PublicShell } from "@/components/SiteChrome";
 import { ParallaxLogoHero } from "@/components/ParallaxLogoHero";
 import { DynamicIcon } from "@/components/IconResolver";
@@ -32,8 +33,26 @@ export const metadata = buildPageMetadata({
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  const [heroSetting, teamSectionSetting, services, industries, caseStudies, saasProducts, talentCounts, teamMembers] =
-    await Promise.all([
+  const {
+    heroSetting,
+    teamSectionSetting,
+    services,
+    industries,
+    caseStudies,
+    saasProducts,
+    talentCounts,
+    teamMembers,
+  } = await getOrSetTtlCache("public:home", 120_000, async () => {
+    const [
+      heroSetting,
+      teamSectionSetting,
+      services,
+      industries,
+      caseStudies,
+      saasProducts,
+      talentCounts,
+      teamMembers,
+    ] = await Promise.all([
       prisma.siteSetting.findUnique({ where: { key: "hero" } }),
       prisma.siteSetting.findUnique({ where: { key: "team_section" } }),
       prisma.service.findMany({
@@ -63,6 +82,17 @@ export default async function HomePage() {
       }),
       listTeamMembers({ onlyVisible: true }),
     ]);
+    return {
+      heroSetting,
+      teamSectionSetting,
+      services,
+      industries,
+      caseStudies,
+      saasProducts,
+      talentCounts,
+      teamMembers,
+    };
+  });
 
   const teamSectionConfig = safeJsonParse<{
     eyebrow?: string;

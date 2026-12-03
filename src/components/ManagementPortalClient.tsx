@@ -27,6 +27,7 @@ import {
   getExternalMeetingPlatformLabel,
   localSlotToUtcIso,
 } from "@/lib/timezone";
+import { getLiveMeetingPlatformLabel } from "@/lib/interview-policy";
 
 interface ClientOrgItem {
   id: string;
@@ -64,6 +65,9 @@ interface UnifiedMeetingItem {
   roomCode: string;
   roomUrl: string;
   externalMeetingUrl?: string | null;
+  meetingPlatform?: string | null;
+  externalMeetingId?: string | null;
+  externalMeetingPassword?: string | null;
   title: string;
   clientId: string | null;
   talentId: string | null;
@@ -103,10 +107,12 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
   const [newMeetingTitle, setNewMeetingTitle] = useState("");
   const [newMeetingSlot, setNewMeetingSlot] = useState("");
   const [newMeetingTimezone, setNewMeetingTimezone] = useState("UTC");
-  const [meetingPlatformMode, setMeetingPlatformMode] = useState<"via_codos" | "external">(
-    "via_codos"
-  );
+  const [meetingPlatform, setMeetingPlatform] = useState<
+    "ZOOM" | "TEAMS" | "GOOGLE_CLASSROOM" | "THIRD_PARTY"
+  >("ZOOM");
   const [externalMeetingUrl, setExternalMeetingUrl] = useState("");
+  const [externalMeetingId, setExternalMeetingId] = useState("");
+  const [externalMeetingPassword, setExternalMeetingPassword] = useState("");
   const [meetingListFilter, setMeetingListFilter] = useState<"ALL" | "EXTERNAL" | "INTERNAL">(
     "ALL"
   );
@@ -145,7 +151,7 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
 
   useEffect(() => {
     void loadWorkspace();
-    const timer = setInterval(() => void loadWorkspace(), 5000);
+    const timer = setInterval(() => void loadWorkspace(), 30000);
     return () => clearInterval(timer);
   }, [loadWorkspace]);
 
@@ -280,14 +286,12 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
       setNotice("Please select at least one client (or employer) to involve in this meeting.");
       return;
     }
-    if (meetingPlatformMode === "external") {
-      const trimmedUrl = externalMeetingUrl.trim();
-      if (!/^https?:\/\/\S+$/i.test(trimmedUrl)) {
-        setNotice(
-          "Please enter a valid third-party meeting link starting with https:// or http:// (e.g. Zoom, Google Meet, or Microsoft Teams)."
-        );
-        return;
-      }
+    const trimmedUrl = externalMeetingUrl.trim();
+    if (!/^https?:\/\/\S+$/i.test(trimmedUrl)) {
+      setNotice(
+        "Please enter a valid third-party meeting link starting with https:// or http:// (Zoom, Microsoft Teams, Google Classroom, or external platform)."
+      );
+      return;
     }
     setCreatingMeeting(true);
     try {
@@ -310,39 +314,33 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
             `Via Codos Management Sync — ${meetingSummaryCounterparty}`,
           scheduledSlot: utcIso,
           timezone: newMeetingTimezone || "UTC",
-          externalMeetingUrl:
-            meetingPlatformMode === "external" ? externalMeetingUrl.trim() : undefined,
+          meetingPlatform,
+          externalMeetingUrl: trimmedUrl,
+          externalMeetingId: externalMeetingId.trim() || undefined,
+          externalMeetingPassword: externalMeetingPassword.trim() || undefined,
         }),
       });
       const data = await res.json();
       if (res.ok && data.roomUrl) {
         const createdUrl = String(data.roomUrl);
-        const isExternal = /^https?:\/\//i.test(createdUrl);
         setNewMeetingTitle("");
         setExternalMeetingUrl("");
+        setExternalMeetingId("");
+        setExternalMeetingPassword("");
         if (instantJoin) {
-          if (isExternal) {
-            window.open(createdUrl, "_blank", "noopener,noreferrer");
-            setNotice(
-              `Third-party meeting scheduled & opened (${newMeetingTimezone}): ${createdUrl} — shared with: ${meetingSummaryCounterparty}`
-            );
-            await loadWorkspace();
-            return;
-          }
-          const adminRoomHref = createdUrl.startsWith("/meeting/")
-            ? `/admin${createdUrl}`
-            : createdUrl;
-          window.location.assign(adminRoomHref);
+          window.open(createdUrl, "_blank", "noopener,noreferrer");
+          setNotice(
+            `Meeting scheduled & opened (${newMeetingTimezone}): ${createdUrl} — shared with: ${meetingSummaryCounterparty}`
+          );
+          await loadWorkspace();
           return;
         }
         setNotice(
-          isExternal
-            ? `Third-party meeting ready (${createdUrl}) in ${newMeetingTimezone} — shared with: ${meetingSummaryCounterparty}`
-            : `Private meeting room ready (${createdUrl}) in ${newMeetingTimezone} — access restricted to: ${meetingSummaryCounterparty}`
+          `Meeting scheduled (${createdUrl}) in ${newMeetingTimezone} — shared with: ${meetingSummaryCounterparty}`
         );
         await loadWorkspace();
       } else {
-        setNotice(data.error || "Unable to create online meeting room.");
+        setNotice(data.error || "Unable to schedule meeting.");
       }
     } finally {
       setCreatingMeeting(false);
@@ -667,10 +665,12 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
               return (
                 <div className="space-y-3 max-h-[390px] overflow-y-auto pr-1">
                   {filteredMeetings.map((m) => {
-                    const externalLabel = getExternalMeetingPlatformLabel(
-                      m.externalMeetingUrl || m.roomUrl
-                    );
-                    const isExternal = Boolean(externalLabel);
+                    const urlTarget = m.externalMeetingUrl || m.roomUrl;
+                    const externalLabel =
+                      m.meetingPlatform && m.meetingPlatform !== "VIACODOS"
+                        ? getLiveMeetingPlatformLabel(m.meetingPlatform, urlTarget)
+                        : getExternalMeetingPlatformLabel(urlTarget);
+                    const isExternal = Boolean(externalLabel) || /^https?:\/\//i.test(String(urlTarget || ""));
                     return (
                       <div
                         key={m.id}
@@ -697,12 +697,14 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
                               }`}
                             >
                               {isExternal
-                                ? externalLabel
+                                ? externalLabel || "Third-Party"
                                 : m.source === "THREE_WAY_PIPELINE"
                                   ? "3-Way Call"
-                                  : m.targetRole === "ENGINEER"
-                                    ? "Employer Sync"
-                                    : "Client Sync"}
+                                  : m.source === "STEP3_LIVE_INTERVIEW"
+                                    ? "Step 3 Live Meeting"
+                                    : m.targetRole === "ENGINEER"
+                                      ? "Employer Sync"
+                                      : "Client Sync"}
                             </span>
                             <span className="text-slate-600 font-medium">
                               Participants: <strong>{m.counterpartyLabel}</strong>
@@ -716,7 +718,23 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
                           <div className="font-bold text-[#0A0F1A] text-sm">{m.title}</div>
                           {isExternal && (
                             <div className="text-[11px] font-mono text-[#1D4ED8] break-all">
-                              {m.roomUrl}
+                              Link: {m.roomUrl}
+                            </div>
+                          )}
+                          {(m.externalMeetingId || m.externalMeetingPassword) && (
+                            <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-700 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5">
+                              {m.externalMeetingId && (
+                                <span>
+                                  <strong>Meeting ID:</strong>{" "}
+                                  <code className="font-mono">{m.externalMeetingId}</code>
+                                </span>
+                              )}
+                              {m.externalMeetingPassword && (
+                                <span>
+                                  <strong>Password:</strong>{" "}
+                                  <code className="font-mono">{m.externalMeetingPassword}</code>
+                                </span>
+                              )}
                             </div>
                           )}
                           <MeetingTimeWithAllTimezones
@@ -733,7 +751,7 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
                               rel={isExternal ? "noopener noreferrer" : undefined}
                               className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
                             >
-                              {isExternal ? `Join ${externalLabel}` : "Join Meeting Room"}
+                              {isExternal ? `Join ${externalLabel || "Meeting"}` : "Join Meeting Room"}
                               <ExternalLink className="h-3.5 w-3.5" />
                             </a>
                             {m.source === "THREE_WAY_PIPELINE" &&
@@ -841,31 +859,31 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
               </p>
             </div>
 
-            <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-slate-50 p-1 gap-1 text-[11px] font-semibold">
-              <button
-                type="button"
-                onClick={() => setMeetingPlatformMode("via_codos")}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
-                  meetingPlatformMode === "via_codos"
-                    ? "bg-[#0A192F] text-white shadow-2xs"
-                    : "text-slate-600 hover:text-[#0A0F1A]"
-                }`}
-              >
-                <Video className="h-3.5 w-3.5" />
-                Via Codos Meeting Room
-              </button>
-              <button
-                type="button"
-                onClick={() => setMeetingPlatformMode("external")}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
-                  meetingPlatformMode === "external"
-                    ? "bg-[#1D4ED8] text-white shadow-2xs"
-                    : "text-slate-600 hover:text-[#0A0F1A]"
-                }`}
-              >
-                <Link2 className="h-3.5 w-3.5" />
-                Third-Party Platform (Zoom / Meet / Teams)
-              </button>
+            <div className="space-y-2">
+              <label className="block text-[11px] font-semibold text-slate-700">
+                Select Meeting Platform *
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                {[
+                  { value: "ZOOM" as const, label: "Zoom Meeting" },
+                  { value: "TEAMS" as const, label: "Microsoft Teams" },
+                  { value: "GOOGLE_CLASSROOM" as const, label: "Google Classroom" },
+                  { value: "THIRD_PARTY" as const, label: "Third-Party Link" },
+                ].map((plat) => (
+                  <button
+                    key={plat.value}
+                    type="button"
+                    onClick={() => setMeetingPlatform(plat.value)}
+                    className={`rounded-xl border px-2.5 py-2 text-[11px] font-semibold transition ${
+                      meetingPlatform === plat.value
+                        ? "border-[#1D4ED8] bg-[#1D4ED8] text-white shadow-2xs"
+                        : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    {plat.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div>
@@ -881,21 +899,46 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
               />
             </div>
 
-            {meetingPlatformMode === "external" && (
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                Meeting Link (URL) *
+              </label>
+              <input
+                required
+                type="url"
+                value={externalMeetingUrl}
+                onChange={(e) => setExternalMeetingUrl(e.target.value)}
+                placeholder="https://zoom.us/j/... or https://teams.microsoft.com/..."
+                className="w-full rounded-xl border border-[#1D4ED8]/50 bg-sky-50/30 px-3 py-2 text-xs focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Third-Party Meeting Platform Link
+                  Meeting ID
                 </label>
                 <input
-                  required
-                  type="url"
-                  value={externalMeetingUrl}
-                  onChange={(e) => setExternalMeetingUrl(e.target.value)}
-                  placeholder="https://meet.google.com/xxx-xxxx-xxx or https://zoom.us/j/..."
-                  className="w-full rounded-xl border border-[#1D4ED8]/50 bg-sky-50/30 px-3 py-2 text-xs focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
+                  type="text"
+                  value={externalMeetingId}
+                  onChange={(e) => setExternalMeetingId(e.target.value)}
+                  placeholder="e.g. 845 1920 3311"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"
                 />
               </div>
-            )}
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Password / Passcode
+                </label>
+                <input
+                  type="text"
+                  value={externalMeetingPassword}
+                  onChange={(e) => setExternalMeetingPassword(e.target.value)}
+                  placeholder="e.g. Vc2026!"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"
+                />
+              </div>
+            </div>
 
             <TimezoneSlotPicker
               slot={newMeetingSlot}
@@ -906,30 +949,21 @@ export function ManagementPortalClient({ embedded = false }: { embedded?: boolea
 
             <div className="flex flex-wrap gap-2.5">
               <button
+                type="submit"
+                disabled={creatingMeeting || !meetingReady}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F] disabled:opacity-50"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {creatingMeeting ? "Scheduling..." : "Schedule Meeting"}
+              </button>
+              <button
                 type="button"
                 disabled={creatingMeeting || !meetingReady}
                 onClick={(e) => void handleCreateMeetingRoom(e, true)}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F] disabled:opacity-50"
-              >
-                {meetingPlatformMode === "external" ? (
-                  <>
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    Save &amp; Open Third-Party Link →
-                  </>
-                ) : (
-                  <>
-                    <Video className="h-3.5 w-3.5" />
-                    Start Instant Online Meeting →
-                  </>
-                )}
-              </button>
-              <button
-                type="submit"
-                disabled={creatingMeeting || !meetingReady}
                 className="inline-flex items-center gap-1.5 rounded-full border border-[#0A192F] px-4 py-2 text-xs font-semibold text-[#0A192F] hover:bg-[#0A192F] hover:text-white disabled:opacity-50"
               >
-                <Plus className="h-3.5 w-3.5" />
-                {meetingPlatformMode === "external" ? "Schedule Third-Party Meeting" : "Schedule Room"}
+                <ExternalLink className="h-3.5 w-3.5" />
+                Save &amp; Open Meeting Link →
               </button>
             </div>
           </form>

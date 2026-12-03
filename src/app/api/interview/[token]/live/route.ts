@@ -8,18 +8,16 @@ import {
 import { safeJsonParse } from "@/lib/sanitize";
 import { getInterviewMetaById } from "@/lib/google-drive";
 import {
-  areInterviewQuestionsStarted,
   canEngineerAttendInterview,
-  getOrCreateLiveRoom,
   getRoomClientId,
   getRoomTalentId,
-  markInterviewQuestionsStarted,
-  pushLiveAudioChunk,
-  pushLiveSignal,
-  readLiveSnapshot,
+  markInterviewQuestionsStartedDb,
+  pushLiveAudioChunkDb,
+  pushLiveSignalDb,
+  readLiveSnapshotDb,
   setRoomClientId,
-  touchClientPresence,
-  touchEngineerPresence,
+  touchClientPresenceDb,
+  touchEngineerPresenceDb,
   type LiveSignal,
 } from "@/lib/live-interview";
 
@@ -65,20 +63,22 @@ export async function GET(
       return NextResponse.json({ error: "Client authorization required." }, { status: 401 });
     }
     const coHost = searchParams.get("coHost") === "1";
-    touchClientPresence(token, coHost);
+    await touchClientPresenceDb(token, coHost);
   } else {
     const auth = await authorizeAssignedEngineer(session.pipelineRequest.talentId);
     if (!auth.ok) {
       return NextResponse.json({ error: "Assigned engineer authorization required." }, { status: 401 });
     }
-    touchEngineerPresence(token);
+    await touchEngineerPresenceDb(token);
   }
 
-  const snapshot = readLiveSnapshot(token, viewer, since, sinceAudio);
-  const meta = await getInterviewMetaById(session.id);
+  const [{ questionsStarted: dbStarted, snapshot }, meta] = await Promise.all([
+    readLiveSnapshotDb(token, viewer, since, sinceAudio),
+    getInterviewMetaById(session.id),
+  ]);
   const allQuestions = safeJsonParse<string[]>(session.questionsJson, []);
   const questionsStarted =
-    areInterviewQuestionsStarted(token) ||
+    dbStarted ||
     session.status === "IN_PROGRESS" ||
     session.status === "COMPLETED";
   return NextResponse.json({
@@ -129,15 +129,15 @@ export async function POST(
         if (!auth.ok) {
           return NextResponse.json({ error: "Client authorization required." }, { status: 403 });
         }
-        touchClientPresence(token);
+        await touchClientPresenceDb(token);
       } else {
         const auth = await authorizeAssignedEngineer(talentId);
         if (!auth.ok) {
           return NextResponse.json({ error: "Assigned engineer authorization required." }, { status: 403 });
         }
-        touchEngineerPresence(token);
+        await touchEngineerPresenceDb(token);
       }
-      pushLiveAudioChunk(token, role, String(body.audioDataUrl || ""));
+      await pushLiveAudioChunkDb(token, role, String(body.audioDataUrl || ""));
       return NextResponse.json({ ok: true });
     }
 
@@ -159,7 +159,7 @@ export async function POST(
       if (!auth.ok) {
         return NextResponse.json({ error: "Client authorization required." }, { status: 403 });
       }
-      touchClientPresence(
+      await touchClientPresenceDb(
         token,
         typeof body.coHostActive === "boolean" ? body.coHostActive : undefined,
         {
@@ -179,7 +179,7 @@ export async function POST(
       }
 
       if (action === "START_QUESTIONS") {
-        markInterviewQuestionsStarted(token);
+        await markInterviewQuestionsStartedDb(token);
         if (session.status === "SCHEDULED") {
           await prisma.aiInterviewSession.update({
             where: { id: session.id },
@@ -213,7 +213,7 @@ export async function POST(
           session.transcriptJson,
           []
         );
-        const liveRoom = getOrCreateLiveRoom(token);
+        const { snapshot: dbRoom } = await readLiveSnapshotDb(token, "client");
         const nowIso = new Date().toISOString();
 
         const entries: InterviewTranscriptEntry[] = questions.map((q, idx) => {
@@ -225,10 +225,10 @@ export async function POST(
               timestamp: saved.timestamp || nowIso,
             };
           }
-          if (idx === liveRoom.activeQuestionIndex && liveRoom.liveDraftAnswer?.trim()) {
+          if (idx === dbRoom.activeQuestionIndex && dbRoom.liveDraftAnswer?.trim()) {
             return {
               question: q,
-              answer: liveRoom.liveDraftAnswer.trim(),
+              answer: dbRoom.liveDraftAnswer.trim(),
               timestamp: nowIso,
             };
           }
@@ -262,12 +262,12 @@ export async function POST(
         if (!["offer", "answer", "ice", "renegotiate"].includes(kind)) {
           return NextResponse.json({ error: "Invalid signal kind." }, { status: 400 });
         }
-        const signal = pushLiveSignal(token, "client", kind, body.payload);
+        const signal = await pushLiveSignalDb(token, "client", kind, body.payload);
         return NextResponse.json({ ok: true, signal });
       }
 
       if (action === "AUDIO_CHUNK") {
-        pushLiveAudioChunk(token, "client", String(body.audioDataUrl || ""));
+        await pushLiveAudioChunkDb(token, "client", String(body.audioDataUrl || ""));
         return NextResponse.json({ ok: true });
       }
 
@@ -283,7 +283,7 @@ export async function POST(
       );
     }
     if (action === "ENGINEER_START") {
-      touchEngineerPresence(token, {
+      await touchEngineerPresenceDb(token, {
         activeQuestionIndex: typeof body.activeQuestionIndex === "number" ? body.activeQuestionIndex : 0,
         liveDraftAnswer: typeof body.liveDraftAnswer === "string" ? body.liveDraftAnswer : "",
         isVideoActive: typeof body.isVideoActive === "boolean" ? body.isVideoActive : undefined,
@@ -307,14 +307,14 @@ export async function POST(
           { status: 400 }
         );
       }
-      markInterviewQuestionsStarted(token);
+      await markInterviewQuestionsStartedDb(token);
       if (session.status === "SCHEDULED") {
         await prisma.aiInterviewSession.update({
           where: { id: session.id },
           data: { status: "IN_PROGRESS" },
         });
       }
-      touchEngineerPresence(token, {
+      await touchEngineerPresenceDb(token, {
         activeQuestionIndex: 0,
         liveDraftAnswer: "",
         isVideoActive: true,
@@ -371,7 +371,7 @@ export async function POST(
     }
 
     if (action === "SYNC_STATE") {
-      touchEngineerPresence(token, {
+      await touchEngineerPresenceDb(token, {
         activeQuestionIndex: typeof body.activeQuestionIndex === "number" ? body.activeQuestionIndex : undefined,
         liveDraftAnswer: typeof body.liveDraftAnswer === "string" ? body.liveDraftAnswer : undefined,
         liveFrameDataUrl: typeof body.liveFrameDataUrl === "string" ? body.liveFrameDataUrl : null,
@@ -392,12 +392,12 @@ export async function POST(
       if (!["offer", "answer", "ice", "renegotiate"].includes(kind)) {
         return NextResponse.json({ error: "Invalid signal kind." }, { status: 400 });
       }
-      const signal = pushLiveSignal(token, "candidate", kind, body.payload);
+      const signal = await pushLiveSignalDb(token, "candidate", kind, body.payload);
       return NextResponse.json({ ok: true, signal });
     }
 
     if (action === "AUDIO_CHUNK") {
-      pushLiveAudioChunk(token, "candidate", String(body.audioDataUrl || ""));
+      await pushLiveAudioChunkDb(token, "candidate", String(body.audioDataUrl || ""));
       return NextResponse.json({ ok: true });
     }
 

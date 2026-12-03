@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "../../../shims/next-server";
 import { prisma } from "../../../next-lib/prisma";
 import { getAdminSession, hasAdminRole } from "../../../next-lib/auth";
 import { recordAuditLog } from "../../../next-lib/audit";
+import { invalidateTtlCacheByPrefix } from "../../../next-lib/ttl-cache";
 
 export async function GET() {
   const session = await getAdminSession();
@@ -91,6 +92,7 @@ export async function POST(req: NextRequest) {
       summary: `${body.id ? "Updated" : "Created"} talent profile ${saved.profileCode} (${saved.visibilityFlag})`,
     });
 
+    invalidateTtlCacheByPrefix("public:");
     return NextResponse.json({ profile: saved });
   } catch (err) {
     console.error("Admin talent error:", err);

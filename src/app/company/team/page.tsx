@@ -1,5 +1,6 @@
 import React from "react";
 import { prisma } from "@/lib/prisma";
+import { getOrSetTtlCache } from "@/lib/ttl-cache";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
 import { TeamMemberCard } from "@/components/TeamMemberCard";
@@ -16,10 +17,12 @@ export const metadata = buildPageMetadata({
 export const dynamic = "force-dynamic";
 
 export default async function TeamPage() {
-  const [team, teamSectionSetting] = await Promise.all([
-    listTeamMembers({ onlyVisible: true }),
-    prisma.siteSetting.findUnique({ where: { key: "team_section" } }),
-  ]);
+  const [team, teamSectionSetting] = await getOrSetTtlCache("public:team_page", 120_000, () =>
+    Promise.all([
+      listTeamMembers({ onlyVisible: true }),
+      prisma.siteSetting.findUnique({ where: { key: "team_section" } }),
+    ])
+  );
 
   let sectionCfg: { eyebrow?: string; heading?: string; subtitle?: string } = {};
   try {

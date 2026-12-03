@@ -3,6 +3,7 @@ import { prisma } from "../../../next-lib/prisma";
 import { getAdminSession, hasAdminRole } from "../../../next-lib/auth";
 import { recordAuditLog, saveContentVersion } from "../../../next-lib/audit";
 import { slugify } from "../../../next-lib/sanitize";
+import { invalidateTtlCacheByPrefix } from "../../../next-lib/ttl-cache";
 import {
   deleteTeamMemberById,
   listTeamMembers,
@@ -71,6 +72,8 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const { entity, action, payload } = body;
+    invalidateTtlCacheByPrefix("public:");
+    invalidateTtlCacheByPrefix("chrome_");
 
     // 1. CATEGORIES
     if (entity === "Category") {

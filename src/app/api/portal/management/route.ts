@@ -6,7 +6,12 @@ import { createPortalNotifications, lookupAdminNotifyEmail } from "@/lib/notific
 import { recordAuditLog } from "@/lib/audit";
 import { validateOptionalHttpUrl } from "@/lib/sanitize";
 import {
-  formatInstantInTimezone,
+  getLiveMeetingPlatformLabel,
+  normalizeLiveMeetingPlatform,
+} from "@/lib/interview-policy";
+import { listSharedRecordingsForClient } from "@/lib/recordings-store";
+import {
+  formatMeetingScheduleSummary,
   isValidIanaTimezone,
   localSlotToUtcIso,
 } from "@/lib/timezone";
@@ -24,7 +29,7 @@ export async function GET() {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const [pipelineMeetings, portalRooms, messages] = await Promise.all([
+  const [pipelineMeetings, portalRooms, messages, sharedRecordings] = await Promise.all([
     prisma.managementMeeting.findMany({
       where: { pipelineRequest: { clientId: session.clientId } },
       include: {
@@ -36,6 +41,7 @@ export async function GET() {
     }),
     listManagementPortalRooms(session.clientId),
     listManagerMessagesForClient(session.clientId),
+    listSharedRecordingsForClient(session.clientId),
   ]);
 
   const meetings = [
@@ -44,7 +50,10 @@ export async function GET() {
       source: "CLIENT_MANAGEMENT_SYNC",
       roomCode: r.roomCode,
       roomUrl: r.externalMeetingUrl || `/meeting/${r.roomCode}`,
+      meetingPlatform: r.meetingPlatform || null,
       externalMeetingUrl: r.externalMeetingUrl || null,
+      externalMeetingId: r.externalMeetingId || null,
+      externalMeetingPassword: r.externalMeetingPassword || null,
       title: r.title,
       profileCode: r.profileCode,
       scheduledSlot: r.scheduledSlot,
@@ -58,7 +67,10 @@ export async function GET() {
         source: "THREE_WAY_PIPELINE",
         roomCode: roomUrl.startsWith("http") ? `ext-${m.id.slice(-8)}` : roomUrl.replace(/^\/meeting\//, ""),
         roomUrl,
+        meetingPlatform: null,
         externalMeetingUrl: roomUrl.startsWith("http") ? roomUrl : null,
+        externalMeetingId: null,
+        externalMeetingPassword: null,
         title: `3-Way Management Call — ${m.pipelineRequest.talent.profileCode}`,
         profileCode: m.pipelineRequest.talent.profileCode,
         scheduledSlot: m.scheduledSlot.toISOString(),
@@ -68,7 +80,7 @@ export async function GET() {
     }),
   ];
 
-  return NextResponse.json({ messages, meetings });
+  return NextResponse.json({ messages, meetings, sharedRecordings });
 }
 
 export async function POST(req: NextRequest) {
@@ -142,6 +154,28 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: extCheck.error }, { status: 400 });
       }
       const externalMeetingUrl = extCheck.normalized || null;
+      if (!externalMeetingUrl) {
+        return NextResponse.json(
+          { error: "Third-party meeting link (Zoom, Teams, Google Classroom, or URL) is required." },
+          { status: 400 }
+        );
+      }
+
+      const meetingPlatform = body.meetingPlatform
+        ? normalizeLiveMeetingPlatform(String(body.meetingPlatform))
+        : "THIRD_PARTY";
+      const platformLabel = getLiveMeetingPlatformLabel(meetingPlatform);
+      const externalMeetingId = String(body.externalMeetingId || "").trim().slice(0, 120) || null;
+      const externalMeetingPassword =
+        String(body.externalMeetingPassword || "").trim().slice(0, 120) || null;
+      const detailsBlock = [
+        `Platform: ${platformLabel}`,
+        `Meeting Link: ${externalMeetingUrl}`,
+        externalMeetingId ? `Meeting ID: ${externalMeetingId}` : null,
+        externalMeetingPassword ? `Password / Passcode: ${externalMeetingPassword}` : null,
+      ]
+        .filter(Boolean)
+        .join("\n");
 
       const room = await createManagementPortalRoom({
         title,
@@ -149,37 +183,47 @@ export async function POST(req: NextRequest) {
         clientId: session.clientId,
         scheduledSlot,
         timezone,
+        meetingPlatform,
         externalMeetingUrl,
+        externalMeetingId,
+        externalMeetingPassword,
         createdBy: session.email,
       });
 
-      const resolvedUrl = room.externalMeetingUrl || `/meeting/${room.roomCode}`;
-      const localFormatted = formatInstantInTimezone(scheduledSlot, timezone);
-      const utcFormatted = formatInstantInTimezone(scheduledSlot, "UTC");
+      const resolvedUrl = room.externalMeetingUrl || externalMeetingUrl;
+      const times = formatMeetingScheduleSummary(scheduledSlot, timezone);
 
-      await dispatchEmail({
-        toEmail: await lookupAdminNotifyEmail(),
-        subject: `Client Requested Management Meeting: ${title}`,
-        bodyText: `${senderName} scheduled a meeting${externalMeetingUrl ? " on an external third-party platform" : ""}.\n\nTopic: ${title}\nJoin Link: ${resolvedUrl}\nScheduled Time (${timezone}): ${localFormatted}\nUTC Time: ${utcFormatted}`,
-        relatedEntity: `ManagementPortalRoom:${room.id}`,
-      });
+      await Promise.all([
+        dispatchEmail({
+          toEmail: await lookupAdminNotifyEmail(),
+          subject: `Client Requested Management Meeting (${platformLabel}): ${title} (${times.lkTimeLabel})`,
+          bodyText: `${senderName} scheduled a meeting with Via Codos Management.\n\nTopic: ${title}\n${detailsBlock}\nVia Codos (Sri Lanka / LK Time): ${times.lkTimeLabel}\nClient Time (${times.clientTimezone}): ${times.clientTimeLabel}\nUTC Time: ${times.utcTimeLabel}`,
+          relatedEntity: `ManagementPortalRoom:${room.id}`,
+        }),
+        dispatchEmail({
+          toEmail: session.email,
+          subject: `Management Meeting Scheduled (${platformLabel}): ${title} (${times.clientTimeLabel})`,
+          bodyText: `Dear ${session.name},\n\nYour meeting with Via Codos Management is scheduled.\n\nTopic: ${title}\n${detailsBlock}\nClient Time (${times.clientTimezone}): ${times.clientTimeLabel}\nVia Codos (LK Time): ${times.lkTimeLabel}`,
+          relatedEntity: `ManagementPortalRoom:${room.id}`,
+        }),
+      ]);
 
       await createPortalNotifications([
         {
           recipientRole: "ADMIN",
           recipientId: "ALL_ADMINS",
           category: "MEETING",
-          title: `Client Meeting Booked: ${title}`,
-          message: `${session.companyName} scheduled "${title}" for ${localFormatted} (${timezone}).`,
-          linkUrl: externalMeetingUrl ? null : `/meeting/${room.roomCode}`,
+          title: `Client Meeting Booked (${platformLabel}): ${title}`,
+          message: `${session.companyName} scheduled "${title}" (${externalMeetingId ? `ID: ${externalMeetingId}` : platformLabel}) — ${times.lkTimeLabel} (Client: ${times.clientTimeLabel}).`,
+          linkUrl: resolvedUrl,
         },
         {
           recipientRole: "CLIENT",
           recipientId: session.clientId,
           category: "MEETING",
-          title: `Management Sync Scheduled: ${title}`,
-          message: `Confirmed for ${localFormatted} (${timezone}).`,
-          linkUrl: externalMeetingUrl ? null : `/meeting/${room.roomCode}`,
+          title: `Management Sync Scheduled (${platformLabel}): ${title}`,
+          message: `Confirmed for ${times.clientTimeLabel}. Link: ${resolvedUrl}`,
+          linkUrl: resolvedUrl,
         },
       ]);
 
@@ -190,7 +234,7 @@ export async function POST(req: NextRequest) {
         entityType: "ManagementPortalRoom",
         entityId: room.id,
         entityLabel: room.roomCode,
-        summary: `${session.companyName} created ${externalMeetingUrl ? "third-party" : "online"} meeting "${title}" (${timezone}) with Via Codos Management.`,
+        summary: `${session.companyName} created ${platformLabel} meeting "${title}" (${timezone}) with Via Codos Management.`,
       });
 
       return NextResponse.json({ room, roomUrl: resolvedUrl });

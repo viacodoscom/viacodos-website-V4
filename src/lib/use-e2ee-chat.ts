@@ -70,10 +70,20 @@ export function useE2eePortalChannel(viewerRole: "manager" | "client" | "enginee
   }, [viewerRole]);
 
   useEffect(() => {
-    void syncKeys();
-    const timer = setInterval(() => void syncKeys(), 12000);
+    let lastSyncAt = 0;
+    const triggerSync = () => {
+      const now = Date.now();
+      if (now - lastSyncAt < 30000) return;
+      lastSyncAt = now;
+      void syncKeys();
+    };
+    triggerSync();
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      triggerSync();
+    }, 60000);
     const onVis = () => {
-      if (!document.hidden) void syncKeys();
+      if (!document.hidden) triggerSync();
     };
     document.addEventListener("visibilitychange", onVis);
     return () => {

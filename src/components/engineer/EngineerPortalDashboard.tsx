@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -22,8 +23,21 @@ import {
   UserCheck,
   Video,
 } from "lucide-react";
-import { PortalManagementConnectPanel } from "@/components/PortalManagementConnectPanel";
-import { canEngineerAttendInterview } from "@/lib/live-interview";
+
+const PortalManagementConnectPanel = dynamic(
+  () =>
+    import("@/components/PortalManagementConnectPanel").then(
+      (m) => m.PortalManagementConnectPanel
+    ),
+  {
+    loading: () => (
+      <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-xs text-slate-500">
+        Loading Management Connect...
+      </div>
+    ),
+  }
+);
+import { canEngineerAttendInterview, getLiveMeetingPlatformLabel } from "@/lib/interview-policy";
 import { MeetingTimeWithAllTimezones } from "@/components/TimezoneSchedulingTools";
 import { getExternalMeetingPlatformLabel } from "@/lib/timezone";
 import { useE2eePortalChannel } from "@/lib/use-e2ee-chat";
@@ -51,6 +65,10 @@ interface InterviewItem {
   interviewMode?: "AI" | "LIVE";
   meetingCode?: string | null;
   meetingUrl?: string | null;
+  meetingPlatform?: string | null;
+  externalMeetingUrl?: string | null;
+  externalMeetingId?: string | null;
+  externalMeetingPassword?: string | null;
   meetingAgenda?: string | null;
   scheduledSlot: string;
   timezone: string;
@@ -136,7 +154,15 @@ export function EngineerPortalDashboard() {
     Record<string, DecryptedTextResult>
   >({});
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<PortalTab>("tasks");
+  const [activeTab, setActiveTab] = useState<PortalTab>(() => {
+    if (typeof window !== "undefined") {
+      const qs = new URLSearchParams(window.location.search).get("tab");
+      if (qs === "tasks" || qs === "interviews" || qs === "messages" || qs === "meetings" || qs === "management") {
+        return qs;
+      }
+    }
+    return "tasks";
+  });
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
 
   // Tasks state
@@ -194,7 +220,7 @@ export function EngineerPortalDashboard() {
 
   useEffect(() => {
     void loadWorkspace();
-    const timer = setInterval(() => void loadWorkspace(), 6500);
+    const timer = setInterval(() => void loadWorkspace(), 30000);
     return () => clearInterval(timer);
   }, [loadWorkspace]);
 
@@ -353,9 +379,7 @@ export function EngineerPortalDashboard() {
       ["REQUESTED", "APPROVED"].includes(eng.stage) &&
       !eng.interviews.some((iv) => iv.status === "SCHEDULED" || iv.status === "IN_PROGRESS")
   );
-  const allMeetings = data.engagements.flatMap((eng) =>
-    eng.meetings.map((m) => ({ ...m, engagement: eng }))
-  );
+  const allMeetings: Array<EngagementItem["meetings"][number] & { engagement: EngagementItem }> = [];
   const upcomingInterviews = allInterviews.filter((iv) =>
     canEngineerAttendInterview({ status: iv.status, interviewMode: iv.interviewMode || "AI" })
   );
@@ -513,56 +537,113 @@ export function EngineerPortalDashboard() {
               </span>
             </div>
             <div className="space-y-2.5">
-              {upcomingInterviews.map((iv) => (
-                <div
-                  key={iv.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50/50 px-4 py-3 text-xs"
-                >
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-full bg-[#0A192F] px-2.5 py-0.5 text-[10px] font-bold uppercase text-sky-200">
-                        {iv.interviewMode === "LIVE"
-                          ? "LIVE MEETING (VIA CODOS)"
-                          : "AI INTERVIEW (1-MIN VOICE & VIDEO)"}
-                      </span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                          iv.status === "IN_PROGRESS"
-                            ? "bg-rose-100 text-rose-700"
-                            : "bg-sky-100 text-[#1D4ED8]"
-                        }`}
-                      >
-                        {iv.status === "IN_PROGRESS" ? "LIVE NOW" : iv.status}
-                      </span>
-                      <strong className="text-[#0A0F1A]">
-                        {iv.engagement.client.companyName}
-                      </strong>
-                    </div>
-                    <MeetingTimeWithAllTimezones
-                      scheduledSlot={iv.scheduledSlot}
-                      timezone={iv.timezone}
-                    />
-                    {iv.meetingAgenda && (
-                      <div className="text-[11px] text-slate-600">
-                        <strong>Agenda:</strong> {iv.meetingAgenda}
+              {upcomingInterviews.map((iv) => {
+                const isExternalLive = Boolean(
+                  iv.interviewMode === "LIVE" && iv.externalMeetingUrl
+                );
+                const platformLabel = isExternalLive
+                  ? getLiveMeetingPlatformLabel(iv.meetingPlatform, iv.externalMeetingUrl)
+                  : null;
+                return (
+                  <div
+                    key={iv.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50/50 px-4 py-3.5 text-sm"
+                  >
+                    <div className="space-y-1.5 flex-1 min-w-[240px]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-full bg-[#0A192F] px-2.5 py-0.5 text-[11px] font-bold uppercase text-sky-200">
+                          {iv.interviewMode === "LIVE"
+                            ? platformLabel
+                              ? platformLabel.toUpperCase()
+                              : "LIVE MEETING ROOM"
+                            : "AI INTERVIEW (1-MIN VOICE & VIDEO)"}
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-bold uppercase ${
+                            iv.status === "IN_PROGRESS"
+                              ? "bg-rose-100 text-rose-700"
+                              : "bg-sky-100 text-[#1D4ED8]"
+                          }`}
+                        >
+                          {iv.status === "IN_PROGRESS" ? "LIVE NOW" : iv.status}
+                        </span>
+                        <strong className="text-[#0A0F1A]">
+                          {iv.engagement.client.companyName}
+                        </strong>
                       </div>
+                      <MeetingTimeWithAllTimezones
+                        scheduledSlot={iv.scheduledSlot}
+                        timezone={iv.timezone}
+                      />
+                      {isExternalLive && iv.externalMeetingUrl && (
+                        <div className="rounded-lg border border-sky-200 bg-white/90 px-3.5 py-2.5 text-xs text-slate-700 space-y-1">
+                          <div>
+                            <strong>Platform:</strong> {platformLabel}
+                          </div>
+                          <div className="break-all">
+                            <strong>Meeting Link:</strong>{" "}
+                            <a
+                              href={iv.externalMeetingUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[#1D4ED8] font-semibold underline"
+                            >
+                              {iv.externalMeetingUrl}
+                            </a>
+                          </div>
+                          {iv.externalMeetingId && (
+                            <div>
+                              <strong>Meeting ID:</strong>{" "}
+                              <code className="font-mono bg-slate-50 border border-slate-200 px-1.5 py-0.5 rounded">
+                                {iv.externalMeetingId}
+                              </code>
+                            </div>
+                          )}
+                          {iv.externalMeetingPassword && (
+                            <div>
+                              <strong>Password / Passcode:</strong>{" "}
+                              <code className="font-mono bg-slate-50 border border-slate-200 px-1.5 py-0.5 rounded">
+                                {iv.externalMeetingPassword}
+                              </code>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      {iv.meetingAgenda && (
+                        <div className="text-xs text-slate-600">
+                          <strong>Agenda:</strong> {iv.meetingAgenda}
+                        </div>
+                      )}
+                    </div>
+                    {isExternalLive && iv.externalMeetingUrl ? (
+                      <a
+                        href={iv.externalMeetingUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#0A192F] transition shrink-0"
+                      >
+                        <Video className="h-4 w-4" />
+                        Join {platformLabel}
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    ) : (
+                      <a
+                        href={
+                          iv.interviewMode === "LIVE" && iv.meetingUrl
+                            ? iv.meetingUrl.replace(/^\/meeting\//, "/engineer/meeting/")
+                            : `/interview/${iv.token}`
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#0A192F] transition shrink-0"
+                      >
+                        <Video className="h-4 w-4" />
+                        {iv.interviewMode === "LIVE"
+                          ? "Open Meeting Room →"
+                          : "Attend AI Interview Room →"}
+                      </a>
                     )}
                   </div>
-                  <a
-                    href={
-                      iv.interviewMode === "LIVE" && iv.meetingUrl
-                        ? iv.meetingUrl.replace(/^\/meeting\//, "/engineer/meeting/")
-                        : `/interview/${iv.token}`
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition shrink-0"
-                  >
-                    <Video className="h-3.5 w-3.5" />
-                    {iv.interviewMode === "LIVE"
-                      ? "Join Via Codos Live Meeting →"
-                      : "Attend AI Interview Room →"}
-                  </a>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
@@ -845,10 +926,10 @@ export function EngineerPortalDashboard() {
                     className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4"
                   >
                     <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-4">
-                      <div className="space-y-1">
+                      <div className="space-y-1.5">
                         <div className="flex flex-wrap items-center gap-2">
                           <span
-                            className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                            className={`rounded-full px-3 py-1 text-xs font-bold uppercase ${
                               iv.status === "COMPLETED"
                                 ? "bg-emerald-100 text-emerald-800"
                                 : iv.status === "IN_PROGRESS"
@@ -858,16 +939,21 @@ export function EngineerPortalDashboard() {
                           >
                             {iv.status}
                           </span>
-                          <span className="rounded-full bg-[#0A192F] px-2.5 py-0.5 text-[10px] font-bold uppercase text-sky-200">
+                          <span className="rounded-full bg-[#0A192F] px-3 py-1 text-xs font-bold uppercase text-sky-200">
                             {iv.interviewMode === "LIVE"
-                              ? "LIVE INTERVIEW (VIA CODOS MEETING)"
+                              ? iv.externalMeetingUrl
+                                ? getLiveMeetingPlatformLabel(
+                                    iv.meetingPlatform,
+                                    iv.externalMeetingUrl
+                                  ).toUpperCase()
+                                : "LIVE INTERVIEW MEETING"
                               : "AI INTERVIEW (1-MIN VOICE & VIDEO)"}
                           </span>
-                          <span className="text-xs font-bold text-[#0A192F]">
+                          <span className="text-base font-bold text-[#0A192F]">
                             {iv.engagement.client.companyName}
                           </span>
                           {iv.status === "COMPLETED" && (
-                            <span className="text-xs text-slate-500">
+                            <span className="text-sm text-slate-500">
                               · {iv.questions.length} Question(s)
                             </span>
                           )}
@@ -883,42 +969,93 @@ export function EngineerPortalDashboard() {
                           status: iv.status,
                           interviewMode: iv.interviewMode || "AI",
                         }) ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-800">
-                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-5 py-2.5 text-sm font-bold text-emerald-800">
+                            <CheckCircle2 className="h-4 w-4" />
                             {iv.status === "COMPLETED"
                               ? "Interview Done — Re-Attendance Locked"
                               : "Already Attended — Single Attempt Used"}
                           </span>
+                        ) : iv.interviewMode === "LIVE" && iv.externalMeetingUrl ? (
+                          <a
+                            href={iv.externalMeetingUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-2 rounded-full bg-[#1D4ED8] px-6 py-2.5 text-sm font-bold text-white hover:bg-[#0A192F] transition"
+                          >
+                            <Video className="h-4 w-4" />
+                            Join{" "}
+                            {getLiveMeetingPlatformLabel(
+                              iv.meetingPlatform,
+                              iv.externalMeetingUrl
+                            )}
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </a>
                         ) : iv.interviewMode === "LIVE" && iv.meetingUrl ? (
                           <a
                             href={iv.meetingUrl.replace(/^\/meeting\//, "/engineer/meeting/")}
-                            className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
+                            className="inline-flex items-center gap-2 rounded-full bg-[#1D4ED8] px-6 py-2.5 text-sm font-bold text-white hover:bg-[#0A192F] transition"
                           >
-                            <Video className="h-3.5 w-3.5" />
-                            Join Via Codos Live Meeting
-                            <ExternalLink className="h-3 w-3" />
+                            <Video className="h-4 w-4" />
+                            Open Meeting Room
+                            <ExternalLink className="h-3.5 w-3.5" />
                           </a>
                         ) : (
                           <a
                             href={`/interview/${iv.token}`}
-                            className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
+                            className="inline-flex items-center gap-2 rounded-full bg-[#1D4ED8] px-6 py-2.5 text-sm font-bold text-white hover:bg-[#0A192F] transition"
                           >
-                            <Video className="h-3.5 w-3.5" />
+                            <Video className="h-4 w-4" />
                             Attend AI Interview Room
-                            <ExternalLink className="h-3 w-3" />
+                            <ExternalLink className="h-3.5 w-3.5" />
                           </a>
                         )}
                       </div>
                     </div>
 
                     {iv.aiSummary && (
-                      <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3.5 text-xs text-emerald-900 flex flex-wrap items-center justify-between gap-2">
+                      <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-sm text-emerald-900 flex flex-wrap items-center justify-between gap-2">
                         <span>{iv.aiSummary.replace(/\s*\(Score:\s*\d+\/100\)/gi, "")}</span>
                       </div>
                     )}
 
+                    {iv.interviewMode === "LIVE" && iv.externalMeetingUrl && (
+                      <div className="rounded-xl border border-sky-200 bg-sky-50/70 px-5 py-4 text-sm text-slate-700 space-y-2">
+                        <div>
+                          <strong>Platform:</strong>{" "}
+                          {getLiveMeetingPlatformLabel(iv.meetingPlatform, iv.externalMeetingUrl)}
+                        </div>
+                        <div className="break-all">
+                          <strong>Meeting Link:</strong>{" "}
+                          <a
+                            href={iv.externalMeetingUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[#1D4ED8] font-semibold underline"
+                          >
+                            {iv.externalMeetingUrl}
+                          </a>
+                        </div>
+                        {iv.externalMeetingId && (
+                          <div>
+                            <strong>Meeting ID:</strong>{" "}
+                            <code className="font-mono text-sm bg-white border border-slate-200 px-2 py-0.5 rounded">
+                              {iv.externalMeetingId}
+                            </code>
+                          </div>
+                        )}
+                        {iv.externalMeetingPassword && (
+                          <div>
+                            <strong>Password / Passcode:</strong>{" "}
+                            <code className="font-mono text-sm bg-white border border-slate-200 px-2 py-0.5 rounded">
+                              {iv.externalMeetingPassword}
+                            </code>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     {iv.status !== "COMPLETED" && (
-                      <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] px-4 py-3 text-xs text-slate-600 space-y-1">
+                      <div className="rounded-xl border border-slate-200 bg-[#F8FAFC] px-5 py-3.5 text-sm text-slate-600 space-y-1.5">
                         {iv.meetingAgenda && (
                           <div>
                             <strong>Agenda:</strong> {iv.meetingAgenda}
@@ -926,7 +1063,12 @@ export function EngineerPortalDashboard() {
                         )}
                         <div>
                           {iv.interviewMode === "LIVE"
-                            ? "This is a Live Interview conducted in real time inside Via Codos Meeting. Click Join Via Codos Live Meeting at the scheduled time (or when live)."
+                            ? iv.externalMeetingUrl
+                              ? `This is a Scheduled Live Client Interview via ${getLiveMeetingPlatformLabel(
+                                  iv.meetingPlatform,
+                                  iv.externalMeetingUrl
+                                )}. Use the Meeting Link, ID, and Password above at the scheduled time.`
+                              : "This is a Live Interview conducted in real time. Click Open Meeting Room at the scheduled time (or when live)."
                             : "Turn ON both your Camera and Voice (Microphone) before clicking Start Interview. Each question gives 1 minute to answer using voice while your video is recorded."}
                         </div>
                       </div>
@@ -1098,12 +1240,12 @@ export function EngineerPortalDashboard() {
                       key={iv.id}
                       className="rounded-2xl border border-sky-200 bg-white p-5 shadow-sm space-y-2.5"
                     >
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-bold text-[#0A192F]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-base font-bold text-[#0A192F]">
                           {iv.engagement.client.companyName}
                         </span>
                         <span
-                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                          className={`rounded-full px-3 py-1 text-xs font-bold ${
                             iv.status === "COMPLETED"
                               ? "bg-emerald-100 text-emerald-800"
                               : iv.status === "IN_PROGRESS"
@@ -1118,78 +1260,76 @@ export function EngineerPortalDashboard() {
                         scheduledSlot={iv.scheduledSlot}
                         timezone={iv.timezone}
                       />
+                      {iv.externalMeetingUrl && (
+                        <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-4 text-sm text-slate-700 space-y-1.5">
+                          <div>
+                            <strong>Platform:</strong>{" "}
+                            {getLiveMeetingPlatformLabel(iv.meetingPlatform, iv.externalMeetingUrl)}
+                          </div>
+                          <div className="break-all">
+                            <strong>Link:</strong>{" "}
+                            <a
+                              href={iv.externalMeetingUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[#1D4ED8] font-semibold underline"
+                            >
+                              {iv.externalMeetingUrl}
+                            </a>
+                          </div>
+                          {iv.externalMeetingId && (
+                            <div>
+                              <strong>Meeting ID:</strong>{" "}
+                              <code className="font-mono text-sm bg-white border border-slate-200 px-2 py-0.5 rounded">
+                                {iv.externalMeetingId}
+                              </code>
+                            </div>
+                          )}
+                          {iv.externalMeetingPassword && (
+                            <div>
+                              <strong>Password:</strong>{" "}
+                              <code className="font-mono text-sm bg-white border border-slate-200 px-2 py-0.5 rounded">
+                                {iv.externalMeetingPassword}
+                              </code>
+                            </div>
+                          )}
+                        </div>
+                      )}
                       {iv.meetingAgenda && (
-                        <div className="rounded-lg bg-[#F8FAFC] border border-slate-200 p-2.5 text-xs text-slate-600">
+                        <div className="rounded-lg bg-[#F8FAFC] border border-slate-200 p-3.5 text-sm text-slate-600">
                           <strong>Agenda:</strong> {iv.meetingAgenda}
                         </div>
                       )}
-                      {iv.meetingUrl && (
+                      {iv.externalMeetingUrl ? (
+                        <a
+                          href={iv.externalMeetingUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-2 rounded-full bg-[#1D4ED8] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#0A192F] transition"
+                        >
+                          <Video className="h-4 w-4" />
+                          Join{" "}
+                          {getLiveMeetingPlatformLabel(iv.meetingPlatform, iv.externalMeetingUrl)}
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                      ) : iv.meetingUrl ? (
                         <a
                           href={iv.meetingUrl.replace(/^\/meeting\//, "/engineer/meeting/")}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
+                          className="inline-flex items-center gap-2 rounded-full bg-[#1D4ED8] px-5 py-2.5 text-sm font-bold text-white hover:bg-[#0A192F] transition"
                         >
-                          <Video className="h-3.5 w-3.5" />
-                          Join Via Codos Live Meeting →
+                          <Video className="h-4 w-4" />
+                          Open Meeting Room →
                         </a>
-                      )}
+                      ) : null}
                     </div>
                   ))}
                 </div>
               </div>
             )}
 
-            <h2 className="font-heading text-lg font-bold text-[#0A0F1A]">
-              3-Way Management Meetings ({allMeetings.length})
-            </h2>
-            {allMeetings.length === 0 ? (
+            {liveInterviewMeetings.length === 0 && (
               <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-                No 3-way management calls scheduled yet.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {allMeetings.map((m) => (
-                  <div
-                    key={m.id}
-                    className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-2"
-                  >
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-bold text-[#0A192F]">{m.engagement.client.companyName}</span>
-                      <span className="rounded-full bg-sky-100 px-2.5 py-0.5 text-[10px] font-bold text-[#1D4ED8]">
-                        {m.status}
-                      </span>
-                    </div>
-                    <MeetingTimeWithAllTimezones
-                      scheduledSlot={m.scheduledSlot}
-                      timezone={m.timezone}
-                    />
-                    {m.meetingLink && (() => {
-                      const externalLabel = getExternalMeetingPlatformLabel(m.meetingLink);
-                      const isExternal = Boolean(externalLabel);
-                      const match = m.meetingLink.match(/(3way-[a-z0-9-]+|mgmt-[a-z0-9-]+)$/i);
-                      const roomHref = isExternal
-                        ? m.meetingLink
-                        : match
-                          ? `/engineer/meeting/${match[1]}`
-                          : m.meetingLink.replace(/^\/meeting\//, "/engineer/meeting/");
-                      return (
-                        <a
-                          href={roomHref}
-                          target={isExternal ? "_blank" : undefined}
-                          rel={isExternal ? "noopener noreferrer" : undefined}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
-                        >
-                          <Video className="h-3.5 w-3.5" />
-                          {isExternal ? `Open ${externalLabel} →` : "Join Online Meeting Room →"}
-                        </a>
-                      );
-                    })()}
-                    {m.notes && (
-                      <div className="rounded-lg bg-[#F8FAFC] border border-slate-200 p-2.5 text-xs text-slate-600">
-                        {m.notes}
-                      </div>
-                    )}
-                  </div>
-                ))}
+                No scheduled client live interviews yet. Scheduled Step 3 client interviews will appear here with platform join links and credentials.
               </div>
             )}
           </div>

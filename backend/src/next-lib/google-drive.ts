@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import { prisma } from "./prisma";
 import { decryptSensitive, encryptSensitive } from "./security";
 
+export const DEFAULT_GOOGLE_DRIVE_FOLDER_ID = "1KSDPTaCRlOeZKSV6OnN8x12mSGRIuJMW";
+
 export type GoogleDriveUploadStatus =
   | "NOT_STARTED"
   | "UPLOADED"
@@ -21,6 +23,19 @@ export interface InterviewMetaRow {
   driveUploadStatus: GoogleDriveUploadStatus;
   driveUploadError: string | null;
   recordedAt: string | null;
+  updatedAt: string;
+  meetingPlatform?: string | null;
+  externalMeetingUrl?: string | null;
+  externalMeetingId?: string | null;
+  externalMeetingPassword?: string | null;
+}
+
+export interface ExternalInterviewMeetingRow {
+  interviewId: string;
+  platform: string;
+  meetingUrl: string;
+  meetingCodeId: string | null;
+  passcode: string | null;
   updatedAt: string;
 }
 
@@ -43,8 +58,10 @@ export interface StoredDriveCredentials {
   oauthRefreshToken?: string;
 }
 
+const DRIVE_SCHEMA_VERSION = 2;
 const globalForDrive = globalThis as unknown as {
   __vcDriveSchemaReady?: Promise<void>;
+  __vcDriveSchemaVer?: number;
 };
 
 async function initDriveAndInterviewTables(): Promise<void> {
@@ -76,12 +93,28 @@ async function initDriveAndInterviewTables(): Promise<void> {
       "updatedAt" TEXT NOT NULL
     )
   `);
+
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "InterviewExternalMeeting" (
+      "interviewId" TEXT NOT NULL PRIMARY KEY,
+      "platform" TEXT NOT NULL DEFAULT 'VIACODOS',
+      "meetingUrl" TEXT NOT NULL,
+      "meetingCodeId" TEXT,
+      "passcode" TEXT,
+      "updatedAt" TEXT NOT NULL
+    )
+  `);
 }
 
 export async function ensureInterviewMetaSchema(): Promise<void> {
-  if (!globalForDrive.__vcDriveSchemaReady) {
+  if (
+    !globalForDrive.__vcDriveSchemaReady ||
+    globalForDrive.__vcDriveSchemaVer !== DRIVE_SCHEMA_VERSION
+  ) {
+    globalForDrive.__vcDriveSchemaVer = DRIVE_SCHEMA_VERSION;
     globalForDrive.__vcDriveSchemaReady = initDriveAndInterviewTables().catch((err) => {
       globalForDrive.__vcDriveSchemaReady = undefined;
+      globalForDrive.__vcDriveSchemaVer = undefined;
       throw err;
     });
   }
@@ -246,14 +279,77 @@ export async function upsertInterviewMeta(input: {
   return row;
 }
 
+export async function upsertExternalInterviewMeeting(input: {
+  interviewId: string;
+  platform: string;
+  meetingUrl: string;
+  meetingCodeId?: string | null;
+  passcode?: string | null;
+}): Promise<ExternalInterviewMeetingRow> {
+  await ensureInterviewMetaSchema();
+  const now = new Date().toISOString();
+  const existing = await prisma.$queryRaw<ExternalInterviewMeetingRow[]>`
+    SELECT * FROM "InterviewExternalMeeting" WHERE "interviewId" = ${input.interviewId} LIMIT 1
+  `;
+  const row: ExternalInterviewMeetingRow = {
+    interviewId: input.interviewId,
+    platform: input.platform,
+    meetingUrl: input.meetingUrl,
+    meetingCodeId: input.meetingCodeId ?? null,
+    passcode: input.passcode ?? null,
+    updatedAt: now,
+  };
+  if (existing[0]) {
+    await prisma.$executeRaw`
+      UPDATE "InterviewExternalMeeting"
+      SET "platform" = ${row.platform},
+          "meetingUrl" = ${row.meetingUrl},
+          "meetingCodeId" = ${row.meetingCodeId},
+          "passcode" = ${row.passcode},
+          "updatedAt" = ${row.updatedAt}
+      WHERE "interviewId" = ${row.interviewId}
+    `;
+  } else {
+    await prisma.$executeRaw`
+      INSERT INTO "InterviewExternalMeeting" (
+        "interviewId", "platform", "meetingUrl", "meetingCodeId", "passcode", "updatedAt"
+      ) VALUES (
+        ${row.interviewId}, ${row.platform}, ${row.meetingUrl}, ${row.meetingCodeId}, ${row.passcode}, ${row.updatedAt}
+      )
+    `;
+  }
+  return row;
+}
+
+export async function deleteExternalInterviewMeeting(interviewId: string): Promise<void> {
+  await ensureInterviewMetaSchema();
+  await prisma.$executeRaw`
+    DELETE FROM "InterviewExternalMeeting" WHERE "interviewId" = ${interviewId}
+  `;
+}
+
 export async function getInterviewMetaById(
   interviewId: string
 ): Promise<InterviewMetaRow | null> {
   await ensureInterviewMetaSchema();
-  const rows = await prisma.$queryRaw<InterviewMetaRow[]>`
-    SELECT * FROM "InterviewMetadata" WHERE "interviewId" = ${interviewId} LIMIT 1
-  `;
-  return rows[0] ?? null;
+  const [rows, extRows] = await Promise.all([
+    prisma.$queryRaw<InterviewMetaRow[]>`
+      SELECT * FROM "InterviewMetadata" WHERE "interviewId" = ${interviewId} LIMIT 1
+    `,
+    prisma.$queryRaw<ExternalInterviewMeetingRow[]>`
+      SELECT * FROM "InterviewExternalMeeting" WHERE "interviewId" = ${interviewId} LIMIT 1
+    `,
+  ]);
+  const base = rows[0] ?? null;
+  if (!base) return null;
+  const ext = extRows[0] ?? null;
+  return {
+    ...base,
+    meetingPlatform: ext?.platform ?? null,
+    externalMeetingUrl: ext?.meetingUrl ?? null,
+    externalMeetingId: ext?.meetingCodeId ?? null,
+    externalMeetingPassword: ext?.passcode ?? null,
+  };
 }
 
 export async function getInterviewMetaByToken(
@@ -281,14 +377,29 @@ export async function listInterviewMetaMap(
 ): Promise<Map<string, InterviewMetaRow>> {
   await ensureInterviewMetaSchema();
   if (interviewIds.length === 0) return new Map();
-  const rows = await prisma.$queryRaw<InterviewMetaRow[]>`
-    SELECT * FROM "InterviewMetadata"
-  `;
+  const [rows, extRows] = await Promise.all([
+    prisma.$queryRaw<InterviewMetaRow[]>`
+      SELECT * FROM "InterviewMetadata"
+    `,
+    prisma.$queryRaw<ExternalInterviewMeetingRow[]>`
+      SELECT * FROM "InterviewExternalMeeting"
+    `,
+  ]);
+  const extMap = new Map<string, ExternalInterviewMeetingRow>(
+    extRows.map((e) => [e.interviewId, e])
+  );
   const idSet = new Set(interviewIds);
   const map = new Map<string, InterviewMetaRow>();
   for (const r of rows) {
     if (idSet.has(r.interviewId)) {
-      map.set(r.interviewId, r);
+      const ext = extMap.get(r.interviewId);
+      map.set(r.interviewId, {
+        ...r,
+        meetingPlatform: ext?.platform ?? null,
+        externalMeetingUrl: ext?.meetingUrl ?? null,
+        externalMeetingId: ext?.meetingCodeId ?? null,
+        externalMeetingPassword: ext?.passcode ?? null,
+      });
     }
   }
   return map;
@@ -366,7 +477,7 @@ export async function getEffectiveGoogleDriveConfig(): Promise<{
     }
   }
 
-  const folderId = dbRow?.folderId || envFolderId || null;
+  const folderId = dbRow?.folderId || envFolderId || DEFAULT_GOOGLE_DRIVE_FOLDER_ID;
   const folderUrl =
     dbRow?.folderUrl ||
     process.env.GOOGLE_DRIVE_FOLDER_URL?.trim() ||
@@ -554,7 +665,7 @@ export async function uploadRecordingToGoogleDrive(input: {
   error?: string;
 }> {
   const cfg = await getEffectiveGoogleDriveConfig();
-  const folderId = input.targetFolderId?.trim() || cfg.folderId;
+  const folderId = input.targetFolderId?.trim() || cfg.folderId || DEFAULT_GOOGLE_DRIVE_FOLDER_ID;
 
   if (!folderId) {
     return {
@@ -579,47 +690,69 @@ export async function uploadRecordingToGoogleDrive(input: {
 
   try {
     const accessToken = await fetchGoogleAccessToken(cfg.credentials);
-    const boundary = `viacodos_${crypto.randomBytes(12).toString("hex")}`;
     const metadataJson = JSON.stringify({
       name: input.fileName,
       parents: [folderId],
       mimeType: input.mimeType,
     });
 
-    const preamble = Buffer.from(
-      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadataJson}\r\n--${boundary}\r\nContent-Type: ${input.mimeType}\r\n\r\n`,
-      "utf8"
-    );
-    const closing = Buffer.from(`\r\n--${boundary}--\r\n`, "utf8");
-    const multipartBody = Buffer.concat([preamble, input.buffer, closing]);
-
-    const uploadRes = await fetch(
-      "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,webViewLink",
+    // Use Drive v3 Resumable Upload so larger video recordings (> 5 MB) upload reliably without multipart size limits
+    const initRes = await fetch(
+      "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,webViewLink",
       {
         method: "POST",
         headers: {
           Authorization: `Bearer ${accessToken}`,
-          "Content-Type": `multipart/related; boundary=${boundary}`,
-          "Content-Length": String(multipartBody.length),
+          "Content-Type": "application/json; charset=UTF-8",
+          "X-Upload-Content-Type": input.mimeType,
+          "X-Upload-Content-Length": String(input.buffer.length),
         },
-        body: multipartBody,
+        body: metadataJson,
       }
     );
 
-    const uploadJson = (await uploadRes.json()) as {
+    const uploadSessionUrl = initRes.headers.get("location");
+    if (!initRes.ok || !uploadSessionUrl) {
+      const errBody = await initRes.text().catch(() => "");
+      let parsedMsg = `Google Drive HTTP ${initRes.status}`;
+      try {
+        const j = JSON.parse(errBody) as { error?: { message?: string } };
+        if (j?.error?.message) parsedMsg = j.error.message;
+      } catch {
+        // Keep HTTP fallback message
+      }
+      return {
+        ok: false,
+        status: "FAILED",
+        fileName: input.fileName,
+        folderId,
+        error: parsedMsg,
+      };
+    }
+
+    const putRes = await fetch(uploadSessionUrl, {
+      method: "PUT",
+      headers: {
+        "Content-Type": input.mimeType,
+        "Content-Length": String(input.buffer.length),
+      },
+      body: new Uint8Array(input.buffer),
+    });
+
+    const uploadJson = (await putRes.json().catch(() => ({}))) as {
       id?: string;
       name?: string;
       webViewLink?: string;
       error?: { message?: string };
     };
 
-    if (!uploadRes.ok || !uploadJson.id) {
+    if (!putRes.ok || !uploadJson.id) {
       return {
         ok: false,
         status: "FAILED",
         fileName: input.fileName,
         folderId,
-        error: uploadJson.error?.message || `Google Drive HTTP ${uploadRes.status}`,
+        error: uploadJson.error?.message || `Google Drive HTTP ${putRes.status}`,
       };
     }
 
@@ -639,6 +772,104 @@ export async function uploadRecordingToGoogleDrive(input: {
       fileName: input.fileName,
       folderId,
       error: err instanceof Error ? err.message : "Google Drive upload failed.",
+    };
+  }
+}
+
+export interface GoogleDriveFolderFileItem {
+  fileId: string;
+  name: string;
+  webViewLink: string;
+  mimeType: string | null;
+  sizeBytes: number | null;
+  createdTime: string | null;
+}
+
+export async function listGoogleDriveFolderFiles(limit = 50): Promise<{
+  configured: boolean;
+  folderId: string | null;
+  folderUrl: string | null;
+  files: GoogleDriveFolderFileItem[];
+  error?: string;
+}> {
+  const cfg = await getEffectiveGoogleDriveConfig();
+  if (!cfg.folderId) {
+    return {
+      configured: false,
+      folderId: null,
+      folderUrl: null,
+      files: [],
+      error: "Google Drive folder ID is not configured.",
+    };
+  }
+
+  if (!cfg.credentials) {
+    return {
+      configured: false,
+      folderId: cfg.folderId,
+      folderUrl: cfg.folderUrl,
+      files: [],
+    };
+  }
+
+  try {
+    const token = await fetchGoogleAccessToken(cfg.credentials);
+    const query = encodeURIComponent(`'${cfg.folderId}' in parents and trashed = false`);
+    const fields = encodeURIComponent(
+      "files(id,name,webViewLink,mimeType,size,createdTime)"
+    );
+    const safeLimit = Math.max(1, Math.min(100, limit));
+    const url = `https://www.googleapis.com/drive/v3/files?q=${query}&supportsAllDrives=true&includeItemsFromAllDrives=true&orderBy=createdTime%20desc&pageSize=${safeLimit}&fields=${fields}`;
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      files?: Array<{
+        id?: string;
+        name?: string;
+        webViewLink?: string;
+        mimeType?: string;
+        size?: string;
+        createdTime?: string;
+      }>;
+      error?: { message?: string };
+    };
+    if (!res.ok) {
+      return {
+        configured: true,
+        folderId: cfg.folderId,
+        folderUrl: cfg.folderUrl,
+        files: [],
+        error: json.error?.message || `Google Drive HTTP ${res.status}`,
+      };
+    }
+
+    const files: GoogleDriveFolderFileItem[] = (json.files || [])
+      .filter((f) => Boolean(f.id && f.name))
+      .map((f) => ({
+        fileId: String(f.id),
+        name: String(f.name),
+        webViewLink:
+          f.webViewLink || `https://drive.google.com/file/d/${String(f.id)}/view`,
+        mimeType: f.mimeType || null,
+        sizeBytes: f.size ? Number(f.size) || null : null,
+        createdTime: f.createdTime || null,
+      }));
+
+    return {
+      configured: true,
+      folderId: cfg.folderId,
+      folderUrl: cfg.folderUrl,
+      files,
+    };
+  } catch (err) {
+    return {
+      configured: true,
+      folderId: cfg.folderId,
+      folderUrl: cfg.folderUrl,
+      files: [],
+      error: err instanceof Error ? err.message : "Failed to list Google Drive files.",
     };
   }
 }

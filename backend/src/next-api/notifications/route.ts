@@ -62,12 +62,34 @@ export async function GET(req: Request) {
       );
     }
 
+    const limitParam = Number(searchParams.get("limit") || "40");
+    if (scope === "admin") {
+      const session = await getAdminSession();
+      if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      const [admin, result] = await Promise.all([
+        prisma.adminUser.findUnique({ where: { id: session.userId }, select: { id: true, isActive: true } }),
+        listNotificationsForActor({ role: "ADMIN" }, limitParam),
+      ]);
+      if (!admin?.isActive) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return NextResponse.json(result);
+    }
+
+    if (scope === "client") {
+      const session = await getClientSession();
+      if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      const [client, result] = await Promise.all([
+        prisma.clientUser.findUnique({ where: { id: session.clientId }, select: { id: true } }),
+        listNotificationsForActor({ role: "CLIENT", clientId: session.clientId }, limitParam),
+      ]);
+      if (!client) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      return NextResponse.json(result);
+    }
+
     const actor = await resolveActorForScope(scope);
     if (!actor) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const limitParam = Number(searchParams.get("limit") || "40");
     const result = await listNotificationsForActor(actor, limitParam);
     return NextResponse.json(result);
   } catch (error) {

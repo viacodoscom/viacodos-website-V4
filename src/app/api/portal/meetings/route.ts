@@ -1,10 +1,19 @@
-import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getClientSession } from "@/lib/auth";
 import { dispatchEmail } from "@/lib/email";
 import { createPortalNotifications, lookupAdminNotifyEmail } from "@/lib/notifications";
-import { formatInstantInTimezone, getExternalMeetingPlatformLabel, isValidIanaTimezone, localSlotToUtcIso } from "@/lib/timezone";
+import { validateOptionalHttpUrl } from "@/lib/sanitize";
+import { upsertManagementMeetingMeta } from "@/lib/management-store";
+import {
+  getLiveMeetingPlatformLabel,
+  normalizeLiveMeetingPlatform,
+} from "@/lib/interview-policy";
+import {
+  formatMeetingScheduleSummary,
+  isValidIanaTimezone,
+  localSlotToUtcIso,
+} from "@/lib/timezone";
 
 export async function POST(req: NextRequest) {
   const session = await getClientSession();
@@ -12,30 +21,38 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const { pipelineRequestId, scheduledSlot, timezone, notes, externalMeetingUrl } = await req.json();
+  const {
+    pipelineRequestId,
+    scheduledSlot,
+    timezone,
+    notes,
+    meetingPlatform: rawPlatform,
+    externalMeetingUrl,
+    externalMeetingId,
+    externalMeetingPassword,
+  } = await req.json();
+
   if (!pipelineRequestId || !scheduledSlot) {
     return NextResponse.json({ error: "Pipeline request and time slot are required." }, { status: 400 });
   }
 
-  let validatedExternalUrl: string | null = null;
-  if (externalMeetingUrl && String(externalMeetingUrl).trim()) {
-    const rawExt = String(externalMeetingUrl).trim();
-    try {
-      const parsed = new URL(rawExt);
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-        return NextResponse.json(
-          { error: "Third-party meeting link must start with https:// or http://." },
-          { status: 400 }
-        );
-      }
-      validatedExternalUrl = rawExt;
-    } catch {
-      return NextResponse.json(
-        { error: "Enter a valid third-party meeting link (Zoom, Google Meet, Microsoft Teams, etc.)." },
-        { status: 400 }
-      );
-    }
+  const extCheck = validateOptionalHttpUrl(externalMeetingUrl, "Meeting link");
+  if (!extCheck.valid || !extCheck.normalized) {
+    return NextResponse.json(
+      {
+        error:
+          extCheck.error ||
+          "Please enter a valid meeting link starting with https:// or http:// (Zoom, Microsoft Teams, Google Classroom, or external platform).",
+      },
+      { status: 400 }
+    );
   }
+  const validatedExternalUrl = extCheck.normalized;
+  const meetingPlatform = rawPlatform
+    ? normalizeLiveMeetingPlatform(String(rawPlatform))
+    : "THIRD_PARTY";
+  const cleanMeetingId = String(externalMeetingId || "").trim().slice(0, 120) || null;
+  const cleanPassword = String(externalMeetingPassword || "").trim().slice(0, 120) || null;
 
   const pipe = await prisma.profileRequest.findUnique({
     where: { id: String(pipelineRequestId) },
@@ -49,7 +66,7 @@ export async function POST(req: NextRequest) {
     ["MEETING", "CONTRACT", "PAYMENT", "HIRED"].includes(pipe.stage);
   if (!interviewCompleted) {
     return NextResponse.json(
-      { error: "Steps are sequential: complete Step 3 (Live / AI Interview) before booking a 3-Way Management Call." },
+      { error: "Steps are sequential: complete Step 3 (Live / AI Interview) before booking Step 4 Management Meeting." },
       { status: 400 }
     );
   }
@@ -61,7 +78,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "Step 4 (Meet via Codos Management) is already Done (Completed). You cannot schedule a new 3-way meeting.",
+          "Step 4 (Meet via Codos Management) is already Done (Completed). You cannot schedule a new meeting.",
       },
       { status: 403 }
     );
@@ -69,24 +86,28 @@ export async function POST(req: NextRequest) {
 
   const safeTz = isValidIanaTimezone(String(timezone || "")) ? String(timezone).trim() : "UTC";
   const slotIso = localSlotToUtcIso(String(scheduledSlot), safeTz);
-  const meetingRoomCode = crypto.randomBytes(4).toString("hex");
-  const meetingLinkValue = validatedExternalUrl || `/meeting/3way-${meetingRoomCode}`;
-  const externalPlatform = getExternalMeetingPlatformLabel(validatedExternalUrl);
 
   const meeting = await prisma.managementMeeting.create({
     data: {
       pipelineRequestId: pipe.id,
       scheduledSlot: new Date(slotIso),
       timezone: safeTz,
-      meetingLink: meetingLinkValue,
+      meetingLink: validatedExternalUrl,
       attendeesJson: JSON.stringify([
         `${session.name} (Client - ${session.companyName})`,
         "Via Codos Delivery Management Lead",
-        `Candidate ${pipe.talent.profileCode}`,
       ]),
       notes: notes ? String(notes) : "",
       status: "SCHEDULED",
     },
+  });
+
+  await upsertManagementMeetingMeta({
+    meetingId: meeting.id,
+    meetingPlatform,
+    externalMeetingUrl: validatedExternalUrl,
+    externalMeetingId: cleanMeetingId,
+    externalMeetingPassword: cleanPassword,
   });
 
   if (["APPROVED", "INTERVIEW"].includes(pipe.stage)) {
@@ -96,57 +117,62 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  let engineerEmail: string | null = null;
-  try {
-    const accRows = await prisma.$queryRaw<Array<{ email: string }>>`
-      SELECT "email" FROM "EngineerAccount" WHERE "talentId" = ${pipe.talentId} LIMIT 1
-    `;
-    engineerEmail = accRows[0]?.email ?? null;
-  } catch {
-    // Ignore if table not initialized
-  }
-
   const adminEmail = await lookupAdminNotifyEmail();
-  await dispatchEmail({
-    toEmail: adminEmail,
-    ccEmail: [session.email, engineerEmail].filter(Boolean).join(", "),
-    subject: `3-Way Management Meeting Confirmed [${pipe.talent.profileCode}]${externalPlatform ? ` (${externalPlatform})` : ""}`,
-    bodyText: `Three-way meeting via Via Codos Management booked for ${formatInstantInTimezone(slotIso, safeTz)} (${safeTz} · UTC: ${formatInstantInTimezone(slotIso, "UTC")}).\nPlatform: ${externalPlatform || "Via Codos Built-In 3-Way Room"}\nMeeting Link: ${meeting.meetingLink}\nNotes: ${notes || "None"}\n\nNote: Management must click Done Meeting after the session finishes so the client can proceed to Step 5.`,
-    relatedEntity: `ManagementMeeting:${meeting.id}`,
-  });
+  const times = formatMeetingScheduleSummary(slotIso, safeTz);
+  const platformLabel = getLiveMeetingPlatformLabel(meetingPlatform, validatedExternalUrl);
+  const detailsLines = [
+    `Platform: ${platformLabel}`,
+    `Meeting Link: ${validatedExternalUrl}`,
+    cleanMeetingId ? `Meeting ID: ${cleanMeetingId}` : null,
+    cleanPassword ? `Password / Passcode: ${cleanPassword}` : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
 
-  const formattedSlot = `${formatInstantInTimezone(slotIso, safeTz)} (${safeTz})`;
+  // Step 4 Management meetings are strictly visible to Admin Panel & Client ONLY (not Engineer)
+  await Promise.all([
+    dispatchEmail({
+      toEmail: adminEmail,
+      subject: `Step 4 Management Meeting Confirmed [${pipe.talent.profileCode}] (${platformLabel} · ${times.lkTimeLabel})`,
+      bodyText: `Step 4 meeting with Via Codos Management booked by ${session.companyName} for candidate ${pipe.talent.profileCode}.\n\nVia Codos (Sri Lanka / LK Time): ${times.lkTimeLabel}\nClient Time Zone: ${times.clientTimeLabel}\nUTC: ${times.utcTimeLabel}\n${detailsLines}\nNotes: ${notes || "None"}\n\nNote: This Step 4 meeting is visible in Admin Panel only. Management must click Done Meeting after the session finishes so the client can proceed to Step 5.`,
+      relatedEntity: `ManagementMeeting:${meeting.id}`,
+    }),
+    dispatchEmail({
+      toEmail: session.email,
+      subject: `Meeting Confirmed: Step 4 Management Call [${pipe.talent.profileCode}] (${times.clientTimeLabel})`,
+      bodyText: `Dear ${session.name},\n\nYour Step 4 Management Meeting with Via Codos is scheduled.\n\nYour Scheduled Time (${times.clientTimezone}): ${times.clientTimeLabel}\nVia Codos Management (LK Time): ${times.lkTimeLabel}\n${detailsLines}\nNotes: ${notes || "None"}`,
+      relatedEntity: `ManagementMeeting:${meeting.id}`,
+    }),
+  ]);
+
   await createPortalNotifications([
     {
       recipientRole: "ADMIN",
       recipientId: "ALL_ADMINS",
       category: "MEETING",
-      title: `3-Way Management Meeting Booked (${pipe.talent.profileCode})`,
-      message: `${session.companyName} booked a 3-way call with ${pipe.talent.profileCode} for ${formattedSlot}.`,
-      linkUrl: validatedExternalUrl ? null : meeting.meetingLink,
+      title: `Step 4 Management Meeting Booked (${pipe.talent.profileCode})`,
+      message: `${session.companyName} shared ${platformLabel}${cleanMeetingId ? ` (ID: ${cleanMeetingId})` : ""} for ${pipe.talent.profileCode} on ${times.lkTimeLabel} (Client: ${times.clientTimeLabel}).`,
+      linkUrl: validatedExternalUrl,
     },
     {
       recipientRole: "CLIENT",
       recipientId: session.clientId,
       category: "MEETING",
-      title: `3-Way Call Scheduled (${pipe.talent.profileCode})`,
-      message: `Your Step 4 call with Management and ${pipe.talent.profileCode} is scheduled for ${formattedSlot}.`,
-      linkUrl: validatedExternalUrl ? null : meeting.meetingLink,
-    },
-    {
-      recipientRole: "ENGINEER",
-      recipientId: pipe.talentId,
-      category: "MEETING",
-      title: `3-Way Alignment Call Scheduled`,
-      message: `Via Codos Management and ${session.companyName} scheduled a 3-way call for ${formattedSlot}.`,
-      linkUrl:
-        validatedExternalUrl || !meeting.meetingLink
-          ? null
-          : meeting.meetingLink.replace(/^\/meeting\//, "/engineer/meeting/"),
+      title: `Step 4 Management Meeting Scheduled (${pipe.talent.profileCode})`,
+      message: `Your Step 4 call (${platformLabel}) with Via Codos Management is scheduled for ${times.clientTimeLabel}.`,
+      linkUrl: validatedExternalUrl,
     },
   ]);
 
-  return NextResponse.json({ meeting });
+  return NextResponse.json({
+    meeting: {
+      ...meeting,
+      meetingPlatform,
+      externalMeetingUrl: validatedExternalUrl,
+      externalMeetingId: cleanMeetingId,
+      externalMeetingPassword: cleanPassword,
+    },
+  });
 }
 
 export async function PATCH(req: NextRequest) {

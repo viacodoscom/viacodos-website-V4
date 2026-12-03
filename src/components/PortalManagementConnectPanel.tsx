@@ -22,6 +22,22 @@ import {
   getExternalMeetingPlatformLabel,
   localSlotToUtcIso,
 } from "@/lib/timezone";
+import {
+  getLiveMeetingPlatformLabel,
+  LIVE_MEETING_PLATFORMS,
+  type LiveMeetingPlatform,
+} from "@/lib/interview-policy";
+
+interface SharedRecordingItem {
+  id: string;
+  title: string;
+  recordingUrl: string;
+  driveFileUrl?: string | null;
+  platformLabel?: string | null;
+  profileCode?: string | null;
+  notes?: string | null;
+  sharedAt: string;
+}
 
 interface ManagementMsgItem {
   id: string;
@@ -36,7 +52,10 @@ interface ManagementMeetingItem {
   source: string;
   roomCode: string;
   roomUrl: string;
+  meetingPlatform?: string | null;
   externalMeetingUrl?: string | null;
+  externalMeetingId?: string | null;
+  externalMeetingPassword?: string | null;
   title: string;
   profileCode: string | null;
   scheduledSlot: string;
@@ -58,16 +77,17 @@ export function PortalManagementConnectPanel({
   const [messages, setMessages] = useState<ManagementMsgItem[]>([]);
   const [decryptedMap, setDecryptedMap] = useState<Record<string, DecryptedTextResult>>({});
   const [meetings, setMeetings] = useState<ManagementMeetingItem[]>([]);
+  const [sharedRecordings, setSharedRecordings] = useState<SharedRecordingItem[]>([]);
   const [draftMsg, setDraftMsg] = useState("");
   const [sendingMsg, setSendingMsg] = useState(false);
 
   const [newMeetingTitle, setNewMeetingTitle] = useState("");
   const [newMeetingSlot, setNewMeetingSlot] = useState("");
   const [newMeetingTimezone, setNewMeetingTimezone] = useState("UTC");
-  const [meetingPlatformMode, setMeetingPlatformMode] = useState<"via_codos" | "external">(
-    "via_codos"
-  );
+  const [meetingPlatform, setMeetingPlatform] = useState<LiveMeetingPlatform>("ZOOM");
   const [externalMeetingUrl, setExternalMeetingUrl] = useState("");
+  const [externalMeetingId, setExternalMeetingId] = useState("");
+  const [externalMeetingPassword, setExternalMeetingPassword] = useState("");
   const [creatingMeeting, setCreatingMeeting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -79,6 +99,9 @@ export function PortalManagementConnectPanel({
       const data = await res.json();
       setMessages(data.messages || []);
       setMeetings(data.meetings || []);
+      if (Array.isArray(data.sharedRecordings)) {
+        setSharedRecordings(data.sharedRecordings);
+      }
     } finally {
       setLoading(false);
     }
@@ -86,7 +109,7 @@ export function PortalManagementConnectPanel({
 
   useEffect(() => {
     void loadData();
-    const timer = setInterval(() => void loadData(), 5000);
+    const timer = setInterval(() => void loadData(), 30000);
     return () => clearInterval(timer);
   }, [loadData]);
 
@@ -134,14 +157,12 @@ export function PortalManagementConnectPanel({
 
   const handleCreateMeetingRoom = async (e: React.FormEvent, instantJoin = false) => {
     e.preventDefault();
-    if (meetingPlatformMode === "external") {
-      const trimmedUrl = externalMeetingUrl.trim();
-      if (!/^https?:\/\/\S+$/i.test(trimmedUrl)) {
-        setNotice(
-          "Please enter a valid third-party meeting link starting with https:// or http:// (e.g. Zoom, Google Meet, or Microsoft Teams)."
-        );
-        return;
-      }
+    const trimmedUrl = externalMeetingUrl.trim();
+    if (!/^https?:\/\/\S+$/i.test(trimmedUrl)) {
+      setNotice(
+        "Please enter a valid meeting link starting with https:// or http:// (Zoom, Microsoft Teams, Google Classroom, or external platform)."
+      );
+      return;
     }
 
     setCreatingMeeting(true);
@@ -155,31 +176,26 @@ export function PortalManagementConnectPanel({
           title: newMeetingTitle.trim() || "Via Codos Management Sync",
           scheduledSlot: utcIso,
           timezone: newMeetingTimezone || "UTC",
-          externalMeetingUrl:
-            meetingPlatformMode === "external" ? externalMeetingUrl.trim() : undefined,
+          meetingPlatform,
+          externalMeetingUrl: trimmedUrl,
+          externalMeetingId: externalMeetingId.trim() || undefined,
+          externalMeetingPassword: externalMeetingPassword.trim() || undefined,
         }),
       });
       const data = await res.json();
       if (res.ok && data.roomUrl) {
         const createdUrl = String(data.roomUrl);
-        const isExternal = /^https?:\/\//i.test(createdUrl);
         setNewMeetingTitle("");
         setExternalMeetingUrl("");
+        setExternalMeetingId("");
+        setExternalMeetingPassword("");
         if (instantJoin) {
-          if (isExternal) {
-            window.open(createdUrl, "_blank", "noopener,noreferrer");
-            setNotice(`Third-party meeting scheduled & opened: ${createdUrl}`);
-            await loadData();
-            return;
-          }
-          window.location.assign(createdUrl);
+          window.open(createdUrl, "_blank", "noopener,noreferrer");
+          setNotice(`Meeting scheduled & opened: ${createdUrl}`);
+          await loadData();
           return;
         }
-        setNotice(
-          isExternal
-            ? `Third-party meeting link saved (${newMeetingTimezone}): ${createdUrl}`
-            : `Online meeting room ready (${newMeetingTimezone}): ${createdUrl}`
-        );
+        setNotice(`Meeting scheduled (${newMeetingTimezone}): ${createdUrl}`);
         await loadData();
       } else {
         setNotice(data.error || "Unable to schedule meeting.");
@@ -317,41 +333,33 @@ export function PortalManagementConnectPanel({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-bold text-[#0A0F1A]">
                 <Video className="h-4 w-4 text-[#1D4ED8]" />
-                Online Meeting Room Launcher
+                Schedule Management Meeting
               </div>
               <span className="rounded-full bg-sky-50 px-2.5 py-0.5 text-[10px] font-bold text-[#1D4ED8]">
-                {meetingPlatformMode === "external"
-                  ? "Third-Party Platform Link"
-                  : "Video · Voice · Screen · Chat"}
+                Zoom · Teams · Google Classroom · Third-Party
               </span>
             </div>
 
-            {/* Meeting Platform Switch: Via Codos Built-In Room vs Third-Party Platform Link */}
-            <div className="inline-flex flex-wrap rounded-xl border border-slate-200 bg-slate-50 p-1 gap-1 text-[11px] font-semibold">
-              <button
-                type="button"
-                onClick={() => setMeetingPlatformMode("via_codos")}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
-                  meetingPlatformMode === "via_codos"
-                    ? "bg-[#0A192F] text-white shadow-2xs"
-                    : "text-slate-600 hover:text-[#0A0F1A]"
-                }`}
-              >
-                <Video className="h-3.5 w-3.5" />
-                Via Codos Meeting Room
-              </button>
-              <button
-                type="button"
-                onClick={() => setMeetingPlatformMode("external")}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
-                  meetingPlatformMode === "external"
-                    ? "bg-[#1D4ED8] text-white shadow-2xs"
-                    : "text-slate-600 hover:text-[#0A0F1A]"
-                }`}
-              >
-                <Link2 className="h-3.5 w-3.5" />
-                Third-Party Platform (Zoom / Meet / Teams)
-              </button>
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                Select Meeting Platform *
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                {LIVE_MEETING_PLATFORMS.map((plat) => (
+                  <button
+                    key={plat.id}
+                    type="button"
+                    onClick={() => setMeetingPlatform(plat.id)}
+                    className={`rounded-xl border px-2.5 py-2 text-[11px] font-semibold transition ${
+                      meetingPlatform === plat.id
+                        ? "border-[#1D4ED8] bg-[#1D4ED8] text-white shadow-2xs"
+                        : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    {plat.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div>
@@ -367,24 +375,46 @@ export function PortalManagementConnectPanel({
               />
             </div>
 
-            {meetingPlatformMode === "external" && (
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                Meeting Link (URL) *
+              </label>
+              <input
+                required
+                type="url"
+                value={externalMeetingUrl}
+                onChange={(e) => setExternalMeetingUrl(e.target.value)}
+                placeholder="https://zoom.us/j/... or https://teams.microsoft.com/..."
+                className="w-full rounded-xl border border-[#1D4ED8]/50 bg-sky-50/30 px-3 py-2 text-xs focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  Third-Party Meeting Platform Link
+                  Meeting ID
                 </label>
                 <input
-                  required
-                  type="url"
-                  value={externalMeetingUrl}
-                  onChange={(e) => setExternalMeetingUrl(e.target.value)}
-                  placeholder="https://meet.google.com/xxx-xxxx-xxx or https://zoom.us/j/..."
-                  className="w-full rounded-xl border border-[#1D4ED8]/50 bg-sky-50/30 px-3 py-2 text-xs focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
+                  type="text"
+                  value={externalMeetingId}
+                  onChange={(e) => setExternalMeetingId(e.target.value)}
+                  placeholder="e.g. 845 1920 3311"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"
                 />
-                <p className="text-[10px] text-slate-500 mt-1">
-                  Provide your Zoom, Google Meet, Microsoft Teams, or Webex URL. Participants will see it converted across all world timezones.
-                </p>
               </div>
-            )}
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Password / Passcode
+                </label>
+                <input
+                  type="text"
+                  value={externalMeetingPassword}
+                  onChange={(e) => setExternalMeetingPassword(e.target.value)}
+                  placeholder="e.g. Vc2026!"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"
+                />
+              </div>
+            </div>
 
             <TimezoneSlotPicker
               slot={newMeetingSlot}
@@ -395,30 +425,21 @@ export function PortalManagementConnectPanel({
 
             <div className="flex flex-wrap gap-2.5">
               <button
+                type="submit"
+                disabled={creatingMeeting}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F] disabled:opacity-50"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {creatingMeeting ? "Scheduling..." : "Schedule Meeting"}
+              </button>
+              <button
                 type="button"
                 disabled={creatingMeeting}
                 onClick={(e) => void handleCreateMeetingRoom(e, true)}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F] disabled:opacity-50"
-              >
-                {meetingPlatformMode === "external" ? (
-                  <>
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    Save &amp; Open Third-Party Link →
-                  </>
-                ) : (
-                  <>
-                    <Video className="h-3.5 w-3.5" />
-                    Start Instant Online Meeting →
-                  </>
-                )}
-              </button>
-              <button
-                type="submit"
-                disabled={creatingMeeting}
                 className="inline-flex items-center gap-1.5 rounded-full border border-[#0A192F] px-4 py-2 text-xs font-semibold text-[#0A192F] hover:bg-[#0A192F] hover:text-white disabled:opacity-50"
               >
-                <Plus className="h-3.5 w-3.5" />
-                {meetingPlatformMode === "external" ? "Schedule Third-Party Meeting" : "Schedule Room"}
+                <ExternalLink className="h-3.5 w-3.5" />
+                Save &amp; Open Link →
               </button>
             </div>
           </form>
@@ -426,20 +447,22 @@ export function PortalManagementConnectPanel({
           <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
             <div className="flex items-center gap-2 text-sm font-bold text-[#0A0F1A]">
               <Users className="h-4 w-4 text-[#1D4ED8]" />
-              Your Management Online Meeting Rooms ({meetings.length})
+              Your Scheduled Management Meetings ({meetings.length})
             </div>
 
             {meetings.length === 0 ? (
               <p className="text-xs text-slate-500 py-4">
-                No online meeting rooms yet. Click &quot;Start Instant Online Meeting&quot; or schedule a Via Codos / Third-Party meeting above.
+                No scheduled meetings yet. Add your Zoom, Teams, Google Classroom, or external meeting link, ID, and passcode above.
               </p>
             ) : (
               <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
                 {meetings.map((m) => {
-                  const externalLabel = getExternalMeetingPlatformLabel(
-                    m.externalMeetingUrl || m.roomUrl
+                  const externalLabel = m.meetingPlatform
+                    ? getLiveMeetingPlatformLabel(m.meetingPlatform)
+                    : getExternalMeetingPlatformLabel(m.externalMeetingUrl || m.roomUrl);
+                  const isExternal = Boolean(
+                    m.externalMeetingUrl || /^https?:\/\//i.test(m.roomUrl)
                   );
-                  const isExternal = Boolean(externalLabel);
                   return (
                     <div
                       key={m.id}
@@ -458,13 +481,46 @@ export function PortalManagementConnectPanel({
                             }`}
                           >
                             {isExternal
-                              ? externalLabel
+                              ? externalLabel || "External Meeting"
                               : m.source === "THREE_WAY_PIPELINE"
                                 ? "3-Way Call"
                                 : "Management Sync"}
                           </span>
                         </div>
                         <div className="font-bold text-[#0A0F1A] text-sm">{m.title}</div>
+                        {(m.externalMeetingUrl || m.externalMeetingId || m.externalMeetingPassword) && (
+                          <div className="rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-[11px] space-y-0.5 text-slate-700">
+                            {m.externalMeetingUrl && (
+                              <div className="truncate">
+                                <strong>Link:</strong>{" "}
+                                <a
+                                  href={m.externalMeetingUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[#1D4ED8] underline break-all"
+                                >
+                                  {m.externalMeetingUrl}
+                                </a>
+                              </div>
+                            )}
+                            {m.externalMeetingId && (
+                              <div>
+                                <strong>Meeting ID:</strong>{" "}
+                                <code className="font-mono bg-white px-1.5 py-0.5 rounded border border-slate-200">
+                                  {m.externalMeetingId}
+                                </code>
+                              </div>
+                            )}
+                            {m.externalMeetingPassword && (
+                              <div>
+                                <strong>Password:</strong>{" "}
+                                <code className="font-mono bg-white px-1.5 py-0.5 rounded border border-slate-200">
+                                  {m.externalMeetingPassword}
+                                </code>
+                              </div>
+                            )}
+                          </div>
+                        )}
                         <MeetingTimeWithAllTimezones
                           scheduledSlot={m.scheduledSlot}
                           timezone={m.timezone}
@@ -477,7 +533,7 @@ export function PortalManagementConnectPanel({
                         rel={isExternal ? "noopener noreferrer" : undefined}
                         className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
                       >
-                        {isExternal ? `Open ${externalLabel}` : "Join Meeting Room"}
+                        {isExternal ? `Open ${externalLabel || "Meeting"}` : "Join Meeting"}
                         <ExternalLink className="h-3.5 w-3.5" />
                       </a>
                     </div>
@@ -486,6 +542,57 @@ export function PortalManagementConnectPanel({
               </div>
             )}
           </div>
+
+          {viewerRole === "client" && sharedRecordings.length > 0 && (
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-5 shadow-sm space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-bold text-emerald-950">
+                  <Video className="h-4 w-4 text-emerald-700" />
+                  Shared Meeting &amp; Interview Recordings ({sharedRecordings.length})
+                </div>
+                <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800">
+                  Shared by Admin
+                </span>
+              </div>
+              <div className="space-y-2.5 max-h-[280px] overflow-y-auto pr-1">
+                {sharedRecordings.map((rec) => (
+                  <div
+                    key={rec.id}
+                    className="rounded-xl border border-emerald-200 bg-white p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="space-y-0.5 min-w-[200px] flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {rec.profileCode && (
+                          <span className="font-mono text-[10px] font-bold bg-[#0A192F] text-white px-2 py-0.5 rounded">
+                            {rec.profileCode}
+                          </span>
+                        )}
+                        {rec.platformLabel && (
+                          <span className="rounded-full bg-sky-100 text-[#1D4ED8] px-2 py-0.5 text-[10px] font-bold">
+                            {rec.platformLabel}
+                          </span>
+                        )}
+                        <span className="text-[10px] text-slate-500">
+                          Shared {new Date(rec.sharedAt).toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="font-bold text-[#0A0F1A]">{rec.title}</div>
+                      {rec.notes && <p className="text-[11px] text-slate-600">{rec.notes}</p>}
+                    </div>
+                    <a
+                      href={rec.driveFileUrl || rec.recordingUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 transition"
+                    >
+                      Watch / Open Recording
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

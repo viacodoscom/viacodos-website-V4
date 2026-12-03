@@ -66,6 +66,12 @@ import {
 import { getStorageProvider } from "../src/lib/storage";
 import { canEngineerAttendInterview } from "../src/lib/live-interview";
 import {
+  LIVE_MEETING_DONE_WAIT_MS,
+  canCompleteLiveMeeting,
+  getLiveMeetingPlatformLabel,
+  normalizeLiveMeetingPlatform,
+} from "../src/lib/interview-policy";
+import {
   generateSixDigitOtp,
   hashOtpSecret,
   normalizeResetRole,
@@ -965,6 +971,37 @@ test("Supabase / PostgreSQL Compatibility: translates SQLite syntax to PostgreSQ
       'SELECT "id", "recipientRole" FROM "PortalNotification" WHERE "recipientRole" = $1 AND "recipientId" = $2 ORDER BY "createdAt" DESC LIMIT $3'
     );
   }
+});
+
+test("Step 3 Live Meeting Policy: enforces start time + 30 min lock, real-time reschedule recomputation, and third-party labels", () => {
+  const startIso = "2026-12-03T10:00:00.000Z";
+  const startMs = new Date(startIso).getTime();
+
+  // At start time and 29m59s later, Done Meeting button must remain locked
+  assert.equal(canCompleteLiveMeeting(startIso, startMs).allowed, false);
+  const justBeforeUnlock = canCompleteLiveMeeting(startIso, startMs + LIVE_MEETING_DONE_WAIT_MS - 1000);
+  assert.equal(justBeforeUnlock.allowed, false);
+  assert.equal(justBeforeUnlock.remainingMs, 1000);
+
+  // At exact start + 30 minutes, Done Meeting unlocks
+  const unlocked = canCompleteLiveMeeting(startIso, startMs + LIVE_MEETING_DONE_WAIT_MS);
+  assert.equal(unlocked.allowed, true);
+  assert.equal(unlocked.remainingMs, 0);
+
+  // If client reschedules start time forward by 1 hour, Done Meeting re-locks immediately
+  const rescheduledStartIso = "2026-12-03T11:00:00.000Z";
+  const reLocked = canCompleteLiveMeeting(rescheduledStartIso, startMs + LIVE_MEETING_DONE_WAIT_MS);
+  assert.equal(reLocked.allowed, false);
+  assert.ok(reLocked.remainingMs >= 59 * 60_000);
+
+  assert.equal(normalizeLiveMeetingPlatform("ZOOM"), "ZOOM");
+  assert.equal(normalizeLiveMeetingPlatform("TEAMS"), "TEAMS");
+  assert.equal(normalizeLiveMeetingPlatform("GOOGLE_CLASSROOM"), "GOOGLE_CLASSROOM");
+  assert.equal(normalizeLiveMeetingPlatform("invalid"), "ZOOM");
+  assert.equal(getLiveMeetingPlatformLabel("ZOOM", "https://zoom.us/j/123"), "Zoom Meeting");
+  assert.equal(getLiveMeetingPlatformLabel("TEAMS", "https://teams.microsoft.com/l/meetup"), "Microsoft Teams");
+  assert.equal(getLiveMeetingPlatformLabel("GOOGLE_CLASSROOM", "https://classroom.google.com/c/1"), "Google Classroom");
+  assert.equal(getLiveMeetingPlatformLabel("THIRD_PARTY", "https://meet.google.com/abc-defg-hij"), "Google Meet");
 });
 
 

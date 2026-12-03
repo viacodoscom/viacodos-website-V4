@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -39,6 +40,14 @@ import {
   isValidIanaTimezone,
   localSlotToUtcIso,
 } from "@/lib/timezone";
+import {
+  LIVE_MEETING_PLATFORMS,
+  type LiveMeetingPlatform,
+  canCompleteLiveMeeting,
+  formatRemainingDuration,
+  getLiveMeetingPlatformLabel,
+  normalizeLiveMeetingPlatform,
+} from "@/lib/interview-policy";
 import { useE2eePortalChannel } from "@/lib/use-e2ee-chat";
 import type { DecryptedTextResult } from "@/lib/e2ee-client";
 
@@ -206,6 +215,10 @@ interface PipelineItem {
     interviewMode?: "AI" | "LIVE";
     meetingCode?: string | null;
     meetingUrl?: string | null;
+    meetingPlatform?: string | null;
+    externalMeetingUrl?: string | null;
+    externalMeetingId?: string | null;
+    externalMeetingPassword?: string | null;
     targetDriveFolderId?: string | null;
     driveFileUrl?: string | null;
     driveFileName?: string | null;
@@ -225,6 +238,10 @@ interface PipelineItem {
     scheduledSlot: string;
     timezone: string;
     meetingLink: string | null;
+    meetingPlatform?: string | null;
+    externalMeetingUrl?: string | null;
+    externalMeetingId?: string | null;
+    externalMeetingPassword?: string | null;
     notes: string | null;
     status: string;
   }>;
@@ -260,6 +277,61 @@ async function safeReadJson(res: Response): Promise<Record<string, any>> {
   }
 }
 
+function Step3LiveMeetingDoneControl({
+  scheduledSlot,
+  busy,
+  onComplete,
+}: {
+  scheduledSlot: string;
+  busy: boolean;
+  onComplete: () => void;
+}) {
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const gate = canCompleteLiveMeeting(scheduledSlot, nowMs);
+
+  useEffect(() => {
+    setNowMs(Date.now());
+  }, [scheduledSlot]);
+
+  useEffect(() => {
+    if (gate.allowed) return;
+    // Tick smoothly every 10s when far away, or 1s when <= 2 mins remain, without re-rendering parent portal
+    const intervalMs = gate.remainingMs <= 120_000 ? 1000 : 15_000;
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, intervalMs);
+    const exactUnlockTimer = window.setTimeout(() => {
+      setNowMs(Date.now());
+    }, Math.min(gate.remainingMs + 50, 2_147_483_647));
+    return () => {
+      window.clearInterval(timer);
+      window.clearTimeout(exactUnlockTimer);
+    };
+  }, [gate.allowed, gate.remainingMs]);
+
+  return gate.allowed ? (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={onComplete}
+      className="w-full inline-flex items-center justify-center gap-1.5 rounded-full bg-emerald-600 py-2 px-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 transition"
+    >
+      <CheckCircle2 className="h-3.5 w-3.5" />
+      {busy ? "Proceeding to Step 4..." : "Done Meeting — Proceed to Step 4"}
+    </button>
+  ) : (
+    <div className="rounded-lg border border-amber-200 bg-amber-50/80 px-2.5 py-2 text-[11px] text-amber-800 text-center space-y-0.5">
+      <div className="inline-flex items-center justify-center gap-1 font-semibold">
+        <Clock className="h-3 w-3 shrink-0" />
+        Done button appears in {formatRemainingDuration(gate.remainingMs)}
+      </div>
+      <div className="text-[10px] text-amber-700">
+        (30 mins after scheduled start time)
+      </div>
+    </div>
+  );
+}
+
 export function ClientPortalDashboard() {
   const router = useRouter();
   const [client, setClient] = useState<ClientInfo | null>(null);
@@ -270,24 +342,31 @@ export function ClientPortalDashboard() {
   const [interviewModalPipe, setInterviewModalPipe] = useState<PipelineItem | null>(null);
   const [editingInterviewId, setEditingInterviewId] = useState<string | null>(null);
   const [interviewModeChoice, setInterviewModeChoice] = useState<"LIVE" | "AI">("AI");
+  const [liveMeetingPlatform, setLiveMeetingPlatform] =
+    useState<LiveMeetingPlatform>("ZOOM");
+  const [externalMeetingUrl, setExternalMeetingUrl] = useState("");
+  const [externalMeetingId, setExternalMeetingId] = useState("");
+  const [externalMeetingPassword, setExternalMeetingPassword] = useState("");
   const [interviewSlot, setInterviewSlot] = useState("");
   const [interviewTz, setInterviewTz] = useState("UTC");
   const [liveInterviewNotes, setLiveInterviewNotes] = useState("");
   const [driveFolderInput, setDriveFolderInput] = useState("");
   const [questions, setQuestions] = useState<string[]>(DEFAULT_AI_QUESTIONS);
   const [newQuestion, setNewQuestion] = useState("");
-  const [startingLivePipeId, setStartingLivePipeId] = useState<string | null>(null);
+  const [completingInterviewId, setCompletingInterviewId] = useState<string | null>(null);
   const [submittingInterview, setSubmittingInterview] = useState(false);
   const [generatingContractPipeId, setGeneratingContractPipeId] = useState<string | null>(null);
   const [retryingDriveToken, setRetryingDriveToken] = useState<string | null>(null);
 
-  // Modal state for 3-way Management Meeting
+  // Modal state for Step 4 Management Meeting (Admin Panel & Client only)
   const [meetingModalPipe, setMeetingModalPipe] = useState<PipelineItem | null>(null);
   const [meetingSlot, setMeetingSlot] = useState("");
   const [meetingTz, setMeetingTz] = useState("UTC");
   const [meetingNotes, setMeetingNotes] = useState("");
-  const [meetingPlatformMode, setMeetingPlatformMode] = useState<"platform" | "external">("platform");
+  const [step4MeetingPlatform, setStep4MeetingPlatform] = useState<LiveMeetingPlatform>("ZOOM");
   const [meetingExternalUrl, setMeetingExternalUrl] = useState("");
+  const [meetingExternalId, setMeetingExternalId] = useState("");
+  const [meetingExternalPassword, setMeetingExternalPassword] = useState("");
   const [submittingMeeting, setSubmittingMeeting] = useState(false);
   const [editingNoteMap, setEditingNoteMap] = useState<Record<string, string>>({});
 
@@ -309,6 +388,10 @@ export function ClientPortalDashboard() {
     }>
   >([]);
   const [loadingBench, setLoadingBench] = useState(false);
+  const [loadingMoreBench, setLoadingMoreBench] = useState(false);
+  const [benchPage, setBenchPage] = useState(1);
+  const [benchHasMore, setBenchHasMore] = useState(false);
+  const [benchTotalCount, setBenchTotalCount] = useState(0);
   const [benchSearch, setBenchSearch] = useState("");
   const [selectedRequestTalentIds, setSelectedRequestTalentIds] = useState<string[]>([]);
   const [batchRequestNotes, setBatchRequestNotes] = useState("");
@@ -344,6 +427,18 @@ export function ClientPortalDashboard() {
   const [portalTab, setPortalTab] = useState<"staff" | "project" | "payments" | "management">("staff");
   const [projectUnits, setProjectUnits] = useState<ProjectTaskUnitItem[]>([]);
   const [billingPlans, setBillingPlans] = useState<BillingPlanItem[]>([]);
+  const [sharedRecordings, setSharedRecordings] = useState<
+    Array<{
+      id: string;
+      title: string;
+      recordingUrl: string;
+      driveFileUrl?: string | null;
+      platformLabel?: string | null;
+      profileCode?: string | null;
+      notes?: string | null;
+      sharedAt: string;
+    }>
+  >([]);
   const [unitForm, setUnitForm] = useState({
     projectName: "",
     title: "",
@@ -449,6 +544,7 @@ export function ClientPortalDashboard() {
         const data = await res.json();
         if (data.client) setClient(data.client);
         if (Array.isArray(data.requests)) setRequests(data.requests);
+        if (Array.isArray(data.sharedRecordings)) setSharedRecordings(data.sharedRecordings);
       }
       await loadPaymentInfo();
     } catch {
@@ -459,15 +555,20 @@ export function ClientPortalDashboard() {
   const loadData = async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/portal/requests");
-      if (res.status === 401) {
+      const [reqResult] = await Promise.all([
+        fetch("/api/portal/requests", { cache: "no-store" }),
+        loadCollaboration(),
+        loadProjectUnits(),
+        loadPaymentInfo(),
+      ]);
+      if (reqResult.status === 401) {
         router.push("/portal/login");
         return;
       }
-      const data = await res.json();
+      const data = await reqResult.json();
       setClient(data.client);
       setRequests(data.requests || []);
-      await Promise.all([loadCollaboration(), loadProjectUnits(), loadPaymentInfo()]);
+      setSharedRecordings(data.sharedRecordings || []);
     } finally {
       setLoading(false);
     }
@@ -760,8 +861,8 @@ export function ClientPortalDashboard() {
       void loadData();
     }
 
-    const timer = setInterval(() => void loadCollaboration(), 8000);
-    const pipelineTimer = setInterval(() => void refreshPipelineSilent(), 12000);
+    const timer = setInterval(() => void loadCollaboration(), 30000);
+    const pipelineTimer = setInterval(() => void refreshPipelineSilent(), 45000);
     return () => {
       clearInterval(timer);
       clearInterval(pipelineTimer);
@@ -897,26 +998,77 @@ export function ClientPortalDashboard() {
     }
   };
 
+  const [removingPipeId, setRemovingPipeId] = useState<string | null>(null);
+
+  const handleRemoveEngineer = async (pipe: PipelineItem) => {
+    const lateStage = ["CONTRACT", "PAYMENT", "HIRED"].includes(pipe.stage);
+    const promptMsg = lateStage
+      ? `Submit a removal request to Via Codos Management for ${pipe.talent.profileCode} (currently at Stage: ${pipe.stage})?\n\nOptional reason:`
+      : `Remove ${pipe.talent.profileCode} (${pipe.talent.roleTitle}) from your active pipeline?`;
+    const reason = window.prompt(promptMsg, "");
+    if (reason === null) return;
+    setRemovingPipeId(pipe.id);
+    try {
+      const res = await fetch("/api/portal/requests", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          pipelineRequestId: pipe.id,
+          reason: reason.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setActionMsg(
+          data.mode === "REMOVAL_REQUESTED"
+            ? `Removal request submitted for ${pipe.talent.profileCode}. Via Codos Management has been notified.`
+            : `${pipe.talent.profileCode} has been removed from your active pipeline.`
+        );
+        await loadData();
+      } else {
+        setActionMsg(data.error || "Unable to remove engineer.");
+      }
+    } finally {
+      setRemovingPipeId(null);
+    }
+  };
+
   const handleLogout = async () => {
     await fetch("/api/portal/auth/logout", { method: "POST" });
     router.push("/portal/login");
     router.refresh();
   };
 
+  const fetchBenchPage = async (pageNum: number, searchText: string, append: boolean) => {
+    if (append) setLoadingMoreBench(true);
+    else setLoadingBench(true);
+    try {
+      const params = new URLSearchParams({
+        page: String(pageNum),
+        limit: "24",
+      });
+      if (searchText.trim()) params.set("q", searchText.trim());
+      const res = await fetch(`/api/talent?${params.toString()}`, { cache: "no-store" });
+      if (res.ok) {
+        const data = await res.json();
+        const incoming = Array.isArray(data.profiles) ? data.profiles : [];
+        setBenchProfiles((prev) => (append ? [...prev, ...incoming] : incoming));
+        setBenchPage(pageNum);
+        setBenchHasMore(Boolean(data.hasMore));
+        setBenchTotalCount(Number(data.total ?? incoming.length));
+      }
+    } finally {
+      setLoadingBench(false);
+      setLoadingMoreBench(false);
+    }
+  };
+
   const openMultiRequestModal = async () => {
     setRequestEngineersModalOpen(true);
     setSelectedRequestTalentIds([]);
     setBatchRequestNotes("");
-    setLoadingBench(true);
-    try {
-      const res = await fetch("/api/talent", { cache: "no-store" });
-      if (res.ok) {
-        const data = await res.json();
-        setBenchProfiles(data.profiles || []);
-      }
-    } finally {
-      setLoadingBench(false);
-    }
+    setBenchSearch("");
+    await fetchBenchPage(1, "", false);
   };
 
   const toggleRequestTalent = (id: string) => {
@@ -965,10 +1117,14 @@ export function ClientPortalDashboard() {
     const defaultScheduled = new Date(Date.now() + 30 * 60_000);
     setEditingInterviewId(null);
     setInterviewModeChoice(mode);
+    setLiveMeetingPlatform("ZOOM");
+    setExternalMeetingUrl("");
+    setExternalMeetingId("");
+    setExternalMeetingPassword("");
     setInterviewTz(detectedTz);
     setInterviewSlot(getLocalSlotInputValue(defaultScheduled, detectedTz));
     setLiveInterviewNotes("");
-    setDriveFolderInput("");
+    setDriveFolderInput("https://drive.google.com/drive/folders/1KSDPTaCRlOeZKSV6OnN8x12mSGRIuJMW");
     setQuestions(DEFAULT_AI_QUESTIONS);
     setInterviewModalPipe(pipe);
   };
@@ -995,6 +1151,20 @@ export function ClientPortalDashboard() {
     }
     setEditingInterviewId(iv.id);
     setInterviewModeChoice(mode);
+    setLiveMeetingPlatform(
+      mode === "LIVE"
+        ? normalizeLiveMeetingPlatform(
+            iv.externalMeetingUrl
+              ? iv.meetingPlatform || "THIRD_PARTY"
+              : iv.meetingPlatform === "VIACODOS"
+                ? "ZOOM"
+                : iv.meetingPlatform
+          )
+        : "ZOOM"
+    );
+    setExternalMeetingUrl(iv.externalMeetingUrl || "");
+    setExternalMeetingId(iv.externalMeetingId || "");
+    setExternalMeetingPassword(iv.externalMeetingPassword || "");
     setInterviewTz(tz);
     setInterviewSlot(slotStr);
     setLiveInterviewNotes(
@@ -1005,16 +1175,52 @@ export function ClientPortalDashboard() {
         : ""
     );
     setQuestions(mode === "AI" ? parsedQuestions : DEFAULT_AI_QUESTIONS);
-    setDriveFolderInput(iv.targetDriveFolderId || "");
+    setDriveFolderInput(
+      iv.targetDriveFolderId
+        ? `https://drive.google.com/drive/folders/${iv.targetDriveFolderId}`
+        : "https://drive.google.com/drive/folders/1KSDPTaCRlOeZKSV6OnN8x12mSGRIuJMW"
+    );
     setInterviewModalPipe(pipe);
+  };
+
+  const handleCompleteLiveMeeting = async (interviewId: string) => {
+    if (completingInterviewId) return;
+    setCompletingInterviewId(interviewId);
+    try {
+      const res = await fetch("/api/portal/interviews", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "COMPLETE_LIVE_MEETING",
+          interviewId,
+        }),
+      });
+      const data = await safeReadJson(res);
+      if (res.ok) {
+        setActionMsg(
+          "Step 3 Live Meeting marked Done! Proceeding to Step 4 (Meet via Codos Management)."
+        );
+        await loadData();
+      } else {
+        alert(data.error || "Unable to complete Step 3 Live Meeting yet.");
+      }
+    } finally {
+      setCompletingInterviewId(null);
+    }
   };
 
   const handleScheduleInterview = async (e: React.FormEvent, instantLive = false) => {
     e.preventDefault();
     if (!interviewModalPipe || submittingInterview) return;
+    const isExternalLive = !instantLive && interviewModeChoice === "LIVE";
+    if (isExternalLive && !externalMeetingUrl.trim()) {
+      alert("Please provide the Zoom / Microsoft Teams / Google Classroom / third-party meeting link.");
+      return;
+    }
     setSubmittingInterview(true);
     try {
       const isEditing = Boolean(editingInterviewId);
+      const effectiveStartNow = Boolean(instantLive);
       const res = await fetch("/api/portal/interviews", {
         method: isEditing ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
@@ -1022,10 +1228,22 @@ export function ClientPortalDashboard() {
           ...(isEditing
             ? { interviewId: editingInterviewId }
             : { pipelineRequestId: interviewModalPipe.id }),
-          interviewMode: instantLive ? "LIVE" : interviewModeChoice,
-          startNow: instantLive,
+          interviewMode: effectiveStartNow ? "LIVE" : interviewModeChoice,
+          startNow: effectiveStartNow,
+          meetingPlatform: effectiveStartNow
+            ? "VIACODOS"
+            : interviewModeChoice === "LIVE"
+              ? liveMeetingPlatform === "VIACODOS"
+                ? "ZOOM"
+                : liveMeetingPlatform
+              : "VIACODOS",
+          externalMeetingUrl: isExternalLive ? externalMeetingUrl.trim() : undefined,
+          externalMeetingId: isExternalLive ? externalMeetingId.trim() || undefined : undefined,
+          externalMeetingPassword: isExternalLive
+            ? externalMeetingPassword.trim() || undefined
+            : undefined,
           scheduledSlot:
-            instantLive || !interviewSlot
+            effectiveStartNow || !interviewSlot
               ? new Date().toISOString()
               : localSlotToUtcIso(interviewSlot, interviewTz),
           timezone: interviewTz || "UTC",
@@ -1040,15 +1258,18 @@ export function ClientPortalDashboard() {
         setEditingInterviewId(null);
         setDriveFolderInput("");
         setLiveInterviewNotes("");
-        if ((instantLive || interviewModeChoice === "LIVE") && data.meetingUrl) {
-          if (instantLive) {
+        setExternalMeetingUrl("");
+        setExternalMeetingId("");
+        setExternalMeetingPassword("");
+        if ((effectiveStartNow || interviewModeChoice === "LIVE") && data.meetingUrl) {
+          if (effectiveStartNow) {
             router.push(data.meetingUrl);
             return;
           }
           setActionMsg(
             isEditing
-              ? `Step 3 Live Meeting updated! Join at: ${data.meetingUrl}`
-              : `Live Via Codos Meeting scheduled & candidate invited! Join at: ${data.meetingUrl}`
+              ? `Step 3 Live Meeting updated! Details sent to engineer. Link: ${data.meetingUrl}`
+              : `Live Meeting scheduled & engineer notified! Link: ${data.meetingUrl}`
           );
         } else {
           setActionMsg(
@@ -1066,51 +1287,27 @@ export function ClientPortalDashboard() {
     }
   };
 
-  const handleStartLiveMeetingNow = async (pipe: PipelineItem) => {
-    setStartingLivePipeId(pipe.id);
-    try {
-      const res = await fetch("/api/portal/interviews", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          pipelineRequestId: pipe.id,
-          interviewMode: "LIVE",
-          startNow: true,
-          timezone: interviewTz || "UTC",
-        }),
-      });
-      const data = await safeReadJson(res);
-      if (res.ok && data.meetingUrl) {
-        router.push(data.meetingUrl);
-      } else {
-        alert(data.error || "Unable to start Live Via Codos Meeting.");
-      }
-    } finally {
-      setStartingLivePipeId(null);
-    }
-  };
-
   const openMeetingModal = (pipe: PipelineItem) => {
     const detectedTz = detectLocalTimezone();
     setMeetingTz(detectedTz);
     setMeetingSlot(getLocalSlotInputValue(new Date(Date.now() + 30 * 60_000), detectedTz));
     setMeetingNotes("");
-    setMeetingPlatformMode("platform");
+    setStep4MeetingPlatform("ZOOM");
     setMeetingExternalUrl("");
+    setMeetingExternalId("");
+    setMeetingExternalPassword("");
     setMeetingModalPipe(pipe);
   };
 
-  const handleBookMeeting = async (e: React.FormEvent, instantJoin = false) => {
+  const handleBookMeeting = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!meetingModalPipe || submittingMeeting) return;
-    if (meetingPlatformMode === "external") {
-      const trimmedExt = meetingExternalUrl.trim();
-      if (!/^https?:\/\/\S+$/i.test(trimmedExt)) {
-        alert(
-          "Please enter a valid third-party meeting link starting with https:// or http:// (e.g. Google Meet, Zoom, or Microsoft Teams)."
-        );
-        return;
-      }
+    const trimmedExt = meetingExternalUrl.trim();
+    if (!/^https?:\/\/\S+$/i.test(trimmedExt)) {
+      alert(
+        "Please enter a valid meeting link starting with https:// or http:// (Zoom, Microsoft Teams, Google Classroom, or external platform)."
+      );
+      return;
     }
     setSubmittingMeeting(true);
     try {
@@ -1122,36 +1319,26 @@ export function ClientPortalDashboard() {
           scheduledSlot: localSlotToUtcIso(meetingSlot, meetingTz),
           timezone: meetingTz || "UTC",
           notes: meetingNotes,
-          externalMeetingUrl:
-            meetingPlatformMode === "external" ? meetingExternalUrl.trim() : undefined,
+          meetingPlatform: step4MeetingPlatform,
+          externalMeetingUrl: trimmedExt,
+          externalMeetingId: meetingExternalId.trim() || undefined,
+          externalMeetingPassword: meetingExternalPassword.trim() || undefined,
         }),
       });
       const data = await safeReadJson(res);
       if (res.ok) {
-        const link = String(data.meeting?.meetingLink || "");
-        const extLabel = getExternalMeetingPlatformLabel(link);
-        const isExternal = Boolean(extLabel);
-        const match = link.match(/(3way-[a-z0-9-]+|mgmt-[a-z0-9-]+)$/i);
-        const roomHref = isExternal ? link : match ? `/meeting/${match[1]}` : link;
+        const platLabel = getLiveMeetingPlatformLabel(step4MeetingPlatform, trimmedExt);
         setMeetingModalPipe(null);
         setMeetingNotes("");
         setMeetingExternalUrl("");
-        if (instantJoin && roomHref) {
-          if (isExternal) {
-            window.open(roomHref, "_blank", "noopener,noreferrer");
-          } else {
-            window.location.assign(roomHref);
-            return;
-          }
-        }
+        setMeetingExternalId("");
+        setMeetingExternalPassword("");
         setActionMsg(
-          isExternal
-            ? `Third-party meeting link (${extLabel}) shared with Via Codos Management. Once the session finishes, Management will click Done Meeting so you can proceed to Step 5.`
-            : "3-Way Management Meeting room created on the platform. Management will click Done Meeting once the session finishes to unlock Step 5."
+          `Step 4 ${platLabel} meeting scheduled & shared with Admin Management! Once the session finishes, Management will click Done Meeting so you can proceed to Step 5.`
         );
         await loadData();
       } else {
-        alert(data.error || "Failed to book meeting.");
+        alert(data.error || "Failed to schedule meeting.");
       }
     } finally {
       setSubmittingMeeting(false);
@@ -1426,6 +1613,51 @@ export function ClientPortalDashboard() {
         </div>
       )}
 
+      {/* Shared Meeting & AI Interview Recordings from Admin */}
+      {sharedRecordings.length > 0 && portalTab !== "management" && (
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4 space-y-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-bold text-emerald-950">
+              <Video className="h-4 w-4 text-emerald-700" />
+              Shared Meeting Recordings ({sharedRecordings.length})
+            </div>
+            <button
+              type="button"
+              onClick={() => setPortalTab("management")}
+              className="text-[11px] font-bold text-emerald-800 hover:underline"
+            >
+              View All in Management Connect →
+            </button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {sharedRecordings.slice(0, 4).map((rec) => (
+              <div
+                key={rec.id}
+                className="rounded-xl border border-emerald-200 bg-white px-3.5 py-2.5 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="font-bold text-[#0A0F1A] truncate">{rec.title}</div>
+                  <div className="text-[10px] text-slate-500">
+                    {rec.profileCode ? `${rec.profileCode} · ` : ""}
+                    {rec.platformLabel || "Recording"} · Shared{" "}
+                    {new Date(rec.sharedAt).toLocaleDateString()}
+                  </div>
+                </div>
+                <a
+                  href={rec.driveFileUrl || rec.recordingUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="shrink-0 inline-flex items-center gap-1 rounded-full bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 transition"
+                >
+                  Open Recording
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Track 1: Staff Augmentation Pipeline */}
       {portalTab === "staff" && (
         <div className="space-y-5">
@@ -1503,10 +1735,24 @@ export function ClientPortalDashboard() {
                     </h3>
                   </div>
 
-                  <div className="text-right">
+                  <div className="text-right flex flex-col items-end gap-1.5">
                     <span className="inline-block rounded-full bg-sky-400/20 px-3 py-1 text-xs font-bold text-sky-200">
                       Stage: {pipe.stage}
                     </span>
+                    {pipe.stage !== "REJECTED" && pipe.stage !== "RELEASED" && (
+                      <button
+                        type="button"
+                        disabled={removingPipeId === pipe.id}
+                        onClick={() => void handleRemoveEngineer(pipe)}
+                        className="rounded-full border border-rose-300/60 bg-rose-500/20 px-3 py-0.5 text-[11px] font-bold text-rose-100 hover:bg-rose-600/40 disabled:opacity-50 transition"
+                      >
+                        {removingPipeId === pipe.id
+                          ? "Processing..."
+                          : ["CONTRACT", "PAYMENT", "HIRED"].includes(pipe.stage)
+                            ? "Request Removal"
+                            : "Remove Engineer"}
+                      </button>
+                    )}
                     {pipe.talent.placementStatus === "PLACED" && (
                       <div className="mt-1 text-[11px] font-bold text-emerald-300">
                         ✓ Engineer Marked Placed (Payroll/HR managed externally)
@@ -1867,7 +2113,12 @@ export function ClientPortalDashboard() {
                                     <div className="flex flex-wrap items-center justify-between gap-1.5">
                                       <span className="rounded-full bg-[#0A192F] px-2 py-0.5 text-[10px] font-bold text-sky-200">
                                         {step3Interview.interviewMode === "LIVE"
-                                          ? "LIVE MEETING"
+                                          ? step3Interview.externalMeetingUrl
+                                            ? getLiveMeetingPlatformLabel(
+                                                step3Interview.meetingPlatform,
+                                                step3Interview.externalMeetingUrl
+                                              ).toUpperCase()
+                                            : "LIVE MEETING"
                                           : "AI INTERVIEW"}
                                       </span>
                                       {step3Interview.status === "IN_PROGRESS" ? (
@@ -1892,7 +2143,46 @@ export function ClientPortalDashboard() {
                                       timezone={step3Interview.timezone}
                                     />
                                     {step3Interview.interviewMode === "LIVE" &&
-                                    step3Interview.meetingUrl ? (
+                                    step3Interview.externalMeetingUrl ? (
+                                      <div className="flex flex-col gap-1.5 pt-0.5">
+                                        {(step3Interview.externalMeetingId ||
+                                          step3Interview.externalMeetingPassword) && (
+                                          <div className="rounded-md bg-slate-50 border border-slate-200 px-2.5 py-1.5 text-[11px] text-slate-700 space-y-0.5">
+                                            {step3Interview.externalMeetingId && (
+                                              <div>
+                                                <strong>Meeting ID:</strong>{" "}
+                                                <code className="font-mono">
+                                                  {step3Interview.externalMeetingId}
+                                                </code>
+                                              </div>
+                                            )}
+                                            {step3Interview.externalMeetingPassword && (
+                                              <div>
+                                                <strong>Password:</strong>{" "}
+                                                <code className="font-mono">
+                                                  {step3Interview.externalMeetingPassword}
+                                                </code>
+                                              </div>
+                                            )}
+                                          </div>
+                                        )}
+                                        <a
+                                          href={step3Interview.externalMeetingUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#1D4ED8] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#0A192F] transition"
+                                        >
+                                          <Video className="h-3.5 w-3.5" />
+                                          Join{" "}
+                                          {getLiveMeetingPlatformLabel(
+                                            step3Interview.meetingPlatform,
+                                            step3Interview.externalMeetingUrl
+                                          )}{" "}
+                                          <ExternalLink className="h-3 w-3" />
+                                        </a>
+                                      </div>
+                                    ) : step3Interview.interviewMode === "LIVE" &&
+                                      step3Interview.meetingUrl ? (
                                       <div className="flex flex-col gap-1.5 pt-0.5">
                                         <a
                                           href={step3Interview.meetingUrl}
@@ -1900,8 +2190,8 @@ export function ClientPortalDashboard() {
                                         >
                                           <Video className="h-3.5 w-3.5" />
                                           {step3Interview.status === "COMPLETED"
-                                            ? "Open Via Codos Meeting Room →"
-                                            : "Start / Join Via Codos Meeting →"}
+                                            ? "Open Meeting Room →"
+                                            : "Join Meeting Room →"}
                                         </a>
                                       </div>
                                     ) : (
@@ -1926,7 +2216,7 @@ export function ClientPortalDashboard() {
                                 ) : (
                                   <p className="text-xs text-slate-500">
                                     Assign <strong>one</strong> interview for Step 3:{" "}
-                                    <strong>Live Interview</strong> (real-time Via Codos Meeting) or{" "}
+                                    <strong>Live Meeting</strong> (Zoom, Microsoft Teams, Google Classroom or third-party link) or{" "}
                                     <strong>AI Interview</strong> (1-min voice Q&amp;A recorded to Google Drive).
                                   </p>
                                 )}
@@ -1935,44 +2225,44 @@ export function ClientPortalDashboard() {
                               {(!step3Interview || canEditStep3) && (
                                 <div className="space-y-1.5">
                                   {!step3Interview ? (
-                                    <>
+                                    <div className="grid grid-cols-2 gap-1.5">
                                       <button
                                         type="button"
-                                        disabled={startingLivePipeId === pipe.id}
-                                        onClick={() => void handleStartLiveMeetingNow(pipe)}
-                                        className="w-full inline-flex items-center justify-center gap-1.5 rounded-full bg-[#0A192F] py-2 text-xs font-bold text-white hover:bg-[#1D4ED8] disabled:opacity-50 transition"
+                                        onClick={() => openInterviewModal(pipe, "LIVE")}
+                                        className="rounded-full border border-[#1D4ED8] py-1.5 px-2 text-[11px] font-bold text-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white transition"
                                       >
-                                        <Video className="h-3.5 w-3.5" />
-                                        {startingLivePipeId === pipe.id
-                                          ? "Opening Meeting Room..."
-                                          : "Start Live Meeting Now"}
+                                        Schedule Live
                                       </button>
-                                      <div className="grid grid-cols-2 gap-1.5">
-                                        <button
-                                          type="button"
-                                          onClick={() => openInterviewModal(pipe, "LIVE")}
-                                          className="rounded-full border border-[#1D4ED8] py-1.5 px-2 text-[11px] font-bold text-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white transition"
-                                        >
-                                          Schedule Live
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => openInterviewModal(pipe, "AI")}
-                                          className="rounded-full border border-[#0A192F] py-1.5 px-2 text-[11px] font-bold text-[#0A0F1A] hover:bg-[#0A192F] hover:text-white transition"
-                                        >
-                                          Schedule AI
-                                        </button>
-                                      </div>
-                                    </>
+                                      <button
+                                        type="button"
+                                        onClick={() => openInterviewModal(pipe, "AI")}
+                                        className="rounded-full border border-[#0A192F] py-1.5 px-2 text-[11px] font-bold text-[#0A0F1A] hover:bg-[#0A192F] hover:text-white transition"
+                                      >
+                                        Schedule AI
+                                      </button>
+                                    </div>
                                   ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => openEditInterviewModal(pipe, step3Interview)}
-                                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-full border border-[#1D4ED8] bg-white py-2 px-3 text-xs font-bold text-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white transition"
-                                    >
-                                      <Calendar className="h-3.5 w-3.5" />
-                                      Edit Date / Time / Mode (Live or AI)
-                                    </button>
+                                    <div className="space-y-1.5">
+                                      {step3Interview?.interviewMode === "LIVE" && (
+                                        <Step3LiveMeetingDoneControl
+                                          scheduledSlot={step3Interview.scheduledSlot}
+                                          busy={completingInterviewId === step3Interview.id}
+                                          onComplete={() =>
+                                            void handleCompleteLiveMeeting(step3Interview.id)
+                                          }
+                                        />
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          openEditInterviewModal(pipe, step3Interview!)
+                                        }
+                                        className="w-full inline-flex items-center justify-center gap-1.5 rounded-full border border-[#1D4ED8] bg-white py-2 px-3 text-xs font-bold text-[#1D4ED8] hover:bg-[#1D4ED8] hover:text-white transition"
+                                      >
+                                        <Calendar className="h-3.5 w-3.5" />
+                                        Edit Date / Time / Meeting Details
+                                      </button>
+                                    </div>
                                   )}
                                 </div>
                               )}
@@ -2024,22 +2314,46 @@ export function ClientPortalDashboard() {
                                   timezone={latestMeeting.timezone}
                                 />
                                 {latestMeeting.meetingLink && (() => {
-                                  const extLabel = getExternalMeetingPlatformLabel(latestMeeting.meetingLink);
-                                  const isExternal = Boolean(extLabel);
-                                  const match = latestMeeting.meetingLink.match(
+                                  const rawLink =
+                                    latestMeeting.externalMeetingUrl || latestMeeting.meetingLink;
+                                  const extLabel = latestMeeting.meetingPlatform
+                                    ? getLiveMeetingPlatformLabel(latestMeeting.meetingPlatform, rawLink)
+                                    : getExternalMeetingPlatformLabel(rawLink);
+                                  const isExternal =
+                                    Boolean(extLabel) || /^https?:\/\//i.test(String(rawLink || ""));
+                                  const match = rawLink.match(
                                     /(3way-[a-z0-9-]+|mgmt-[a-z0-9-]+)$/i
                                   );
                                   const roomHref = isExternal
-                                    ? latestMeeting.meetingLink
+                                    ? rawLink
                                     : match
                                       ? `/meeting/${match[1]}`
-                                      : latestMeeting.meetingLink;
+                                      : rawLink;
                                   return (
                                     <div className="space-y-1.5">
-                                      {isExternal && (
-                                        <span className="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-800">
-                                          {extLabel} (Third-Party Link)
-                                        </span>
+                                      <span className="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-bold text-amber-800">
+                                        {extLabel || "Meeting Room"} (Admin Panel Only)
+                                      </span>
+                                      {(latestMeeting.externalMeetingId ||
+                                        latestMeeting.externalMeetingPassword) && (
+                                        <div className="rounded-lg border border-sky-200 bg-sky-50/70 px-2.5 py-1.5 text-[11px] text-slate-700 space-y-0.5">
+                                          {latestMeeting.externalMeetingId && (
+                                            <div>
+                                              <strong>Meeting ID:</strong>{" "}
+                                              <code className="font-mono bg-white px-1 rounded border border-slate-200">
+                                                {latestMeeting.externalMeetingId}
+                                              </code>
+                                            </div>
+                                          )}
+                                          {latestMeeting.externalMeetingPassword && (
+                                            <div>
+                                              <strong>Password:</strong>{" "}
+                                              <code className="font-mono bg-white px-1 rounded border border-slate-200">
+                                                {latestMeeting.externalMeetingPassword}
+                                              </code>
+                                            </div>
+                                          )}
+                                        </div>
                                       )}
                                       <a
                                         href={roomHref}
@@ -2049,10 +2363,8 @@ export function ClientPortalDashboard() {
                                       >
                                         <Video className="h-3 w-3" />
                                         {isExternal
-                                          ? `Open ${extLabel} Meeting →`
-                                          : step4Done
-                                            ? "Open Platform Meeting Room →"
-                                            : "Enter Platform 3-Way Room →"}
+                                          ? `Open ${extLabel || "Meeting"} →`
+                                          : "Open Meeting Room →"}
                                       </a>
                                     </div>
                                   );
@@ -2718,19 +3030,38 @@ export function ClientPortalDashboard() {
                               />
                             </div>
                             <div className="flex flex-wrap gap-2">
-                              <a
-                                href={
-                                  activeFollowUp.interviewMode === "LIVE" && activeFollowUp.meetingUrl
-                                    ? activeFollowUp.meetingUrl
-                                    : `/interview/${activeFollowUp.token}?mode=client`
-                                }
-                                className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-1.5 font-bold text-white hover:bg-[#0A192F]"
-                              >
-                                <Video className="h-3.5 w-3.5" />
-                                {activeFollowUp.interviewMode === "LIVE"
-                                  ? "Start / Join Via Codos Meeting →"
-                                  : "Watch Live & Interview Engineer"}
-                              </a>
+                              {activeFollowUp.interviewMode === "LIVE" &&
+                              activeFollowUp.externalMeetingUrl ? (
+                                <a
+                                  href={activeFollowUp.externalMeetingUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-1.5 font-bold text-white hover:bg-[#0A192F]"
+                                >
+                                  <Video className="h-3.5 w-3.5" />
+                                  Join{" "}
+                                  {getLiveMeetingPlatformLabel(
+                                    activeFollowUp.meetingPlatform,
+                                    activeFollowUp.externalMeetingUrl
+                                  )}
+                                  <ExternalLink className="h-3.5 w-3.5" />
+                                </a>
+                              ) : (
+                                <a
+                                  href={
+                                    activeFollowUp.interviewMode === "LIVE" &&
+                                    activeFollowUp.meetingUrl
+                                      ? activeFollowUp.meetingUrl
+                                      : `/interview/${activeFollowUp.token}?mode=client`
+                                  }
+                                  className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-1.5 font-bold text-white hover:bg-[#0A192F]"
+                                >
+                                  <Video className="h-3.5 w-3.5" />
+                                  {activeFollowUp.interviewMode === "LIVE"
+                                    ? "Join Meeting Room →"
+                                    : "Watch Live & Interview Engineer"}
+                                </a>
+                              )}
                             </div>
                           </div>
                         ))}
@@ -3413,7 +3744,11 @@ export function ClientPortalDashboard() {
             <input
               type="text"
               value={benchSearch}
-              onChange={(e) => setBenchSearch(e.target.value)}
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                setBenchSearch(nextVal);
+                void fetchBenchPage(1, nextVal, false);
+              }}
               placeholder="Search by Profile ID (VC-IT-104), role title, domain, or tech stack..."
               className="w-full rounded-xl border border-slate-300 bg-[#F8FAFC] px-3.5 py-2 text-xs focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
             />
@@ -3509,6 +3844,20 @@ export function ClientPortalDashboard() {
                     );
                   })
               )}
+              {!loadingBench && benchHasMore && (
+                <div className="pt-2 text-center">
+                  <button
+                    type="button"
+                    disabled={loadingMoreBench}
+                    onClick={() => void fetchBenchPage(benchPage + 1, benchSearch, true)}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#1D4ED8] bg-white px-4 py-1.5 text-[11px] font-bold text-[#1D4ED8] hover:bg-sky-50 disabled:opacity-50"
+                  >
+                    {loadingMoreBench
+                      ? "Loading..."
+                      : `Load More Engineers (${benchProfiles.length} of ${benchTotalCount})`}
+                  </button>
+                </div>
+              )}
             </div>
 
             <div>
@@ -3573,10 +3922,10 @@ export function ClientPortalDashboard() {
               >
                 <div className="flex items-center gap-2 font-bold text-xs text-[#0A0F1A]">
                   <Video className="h-4 w-4 text-[#1D4ED8]" />
-                  1. Live Interview (Via Codos Meeting)
+                  1. Live Meeting (Zoom / Teams / Classroom / 3rd-Party)
                 </div>
                 <p className="text-[11px] text-slate-600 mt-1 leading-relaxed">
-                  Click Start Meeting to communicate live with the engineer in real time (video, voice, screen share &amp; chat).
+                  Schedule a live interview using Zoom, Microsoft Teams, Google Classroom, or another meeting link with date, time, ID &amp; password.
                 </p>
               </button>
               <button
@@ -3612,17 +3961,88 @@ export function ClientPortalDashboard() {
             />
 
             {interviewModeChoice === "LIVE" && (
-              <div className="space-y-1">
-                <label className="block text-xs font-semibold text-[#0A0F1A]">
-                  Live Meeting Agenda / Notes (optional — visible to invited engineer)
-                </label>
-                <textarea
-                  rows={2}
-                  value={liveInterviewNotes}
-                  onChange={(e) => setLiveInterviewNotes(e.target.value)}
-                  placeholder="e.g. Live system architecture walkthrough & Q&A with engineering team"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                />
+              <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-[#0A0F1A]">
+                    Select Meeting Platform
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {LIVE_MEETING_PLATFORMS.map((plat) => (
+                      <button
+                        key={plat.id}
+                        type="button"
+                        onClick={() => setLiveMeetingPlatform(plat.id)}
+                        className={`rounded-full border px-3 py-1.5 text-[11px] font-bold transition ${
+                          liveMeetingPlatform === plat.id
+                            ? "border-[#1D4ED8] bg-[#1D4ED8] text-white"
+                            : "border-slate-300 bg-white text-slate-700 hover:border-[#1D4ED8]"
+                        }`}
+                      >
+                        {plat.shortLabel}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {liveMeetingPlatform !== "VIACODOS" && (
+                  <div className="space-y-2.5 pt-1">
+                    <div>
+                      <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">
+                        Meeting Link (URL) *
+                      </label>
+                      <input
+                        type="url"
+                        required
+                        value={externalMeetingUrl}
+                        onChange={(e) => setExternalMeetingUrl(e.target.value)}
+                        placeholder={
+                          LIVE_MEETING_PLATFORMS.find((p) => p.id === liveMeetingPlatform)
+                            ?.placeholderUrl || "https://..."
+                        }
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                      />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">
+                          Meeting ID (optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={externalMeetingId}
+                          onChange={(e) => setExternalMeetingId(e.target.value)}
+                          placeholder="e.g. 842 1920 3311"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">
+                          Password / Passcode (optional)
+                        </label>
+                        <input
+                          type="text"
+                          value={externalMeetingPassword}
+                          onChange={(e) => setExternalMeetingPassword(e.target.value)}
+                          placeholder="e.g. ViaCodos2026"
+                          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-1">
+                  <label className="block text-xs font-semibold text-[#0A0F1A]">
+                    Live Meeting Agenda / Notes (optional — visible to invited engineer)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={liveInterviewNotes}
+                    onChange={(e) => setLiveInterviewNotes(e.target.value)}
+                    placeholder="e.g. Live system architecture walkthrough & Q&A with engineering team"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
               </div>
             )}
 
@@ -3710,32 +4130,17 @@ export function ClientPortalDashboard() {
                 Cancel
               </button>
               {interviewModeChoice === "LIVE" ? (
-                <>
-                  <button
-                    type="button"
-                    disabled={submittingInterview}
-                    onClick={(e) => void handleScheduleInterview(e, true)}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F] disabled:opacity-50"
-                  >
-                    <Video className="h-3.5 w-3.5" />
-                    {submittingInterview
-                      ? "Starting..."
-                      : editingInterviewId
-                        ? "Save & Start Meeting Now →"
-                        : "Start Meeting Now →"}
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={submittingInterview}
-                    className="rounded-full bg-[#0A192F] px-5 py-2 text-xs font-bold text-white disabled:opacity-50"
-                  >
-                    {submittingInterview
-                      ? "Saving..."
-                      : editingInterviewId
-                        ? "Save Updated Live Meeting"
-                        : "Schedule Live Meeting Slot"}
-                  </button>
-                </>
+                <button
+                  type="submit"
+                  disabled={submittingInterview}
+                  className="rounded-full bg-[#0A192F] px-5 py-2 text-xs font-bold text-white disabled:opacity-50"
+                >
+                  {submittingInterview
+                    ? "Saving..."
+                    : editingInterviewId
+                      ? "Save Updated Live Meeting"
+                      : "Schedule Meeting"}
+                </button>
               ) : (
                 <button
                   type="submit"
@@ -3762,64 +4167,79 @@ export function ClientPortalDashboard() {
             className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl space-y-4"
           >
             <h3 className="font-heading text-lg font-bold text-[#0A0F1A]">
-              Meet via Codos Management (3-Way Call)
+              Step 4: Schedule Meeting with Via Codos Management
             </h3>
             <p className="text-xs text-slate-600">
-              Schedule a joint session with Client, Via Codos Delivery Management, and Candidate{" "}
-              <strong>{meetingModalPipe.talent.profileCode}</strong> — either inside the Via Codos room or on your own third-party meeting link.
+              Share your Zoom, Microsoft Teams, Google Classroom, or third-party meeting link for candidate{" "}
+              <strong>{meetingModalPipe.talent.profileCode}</strong>. This Step 4 meeting is visible in the{" "}
+              <strong>Admin Panel only</strong>.
             </p>
 
             <div className="space-y-1.5">
               <label className="block text-xs font-semibold text-[#0A0F1A]">
-                Meeting Platform
+                Select Meeting Platform *
               </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setMeetingPlatformMode("platform")}
-                  className={`rounded-xl border px-3 py-2 text-left font-bold transition ${
-                    meetingPlatformMode === "platform"
-                      ? "border-[#1D4ED8] bg-sky-50 text-[#0A192F] ring-2 ring-[#1D4ED8]/20"
-                      : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
-                  }`}
-                >
-                  <div>Via Codos 3-Way Room</div>
-                  <div className="text-[10px] font-normal text-slate-500 mt-0.5">
-                    Built-in E2EE video, voice, screen share &amp; chat
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMeetingPlatformMode("external")}
-                  className={`rounded-xl border px-3 py-2 text-left font-bold transition ${
-                    meetingPlatformMode === "external"
-                      ? "border-[#1D4ED8] bg-sky-50 text-[#0A192F] ring-2 ring-[#1D4ED8]/20"
-                      : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"
-                  }`}
-                >
-                  <div>Third-Party Meeting Platform</div>
-                  <div className="text-[10px] font-normal text-slate-500 mt-0.5">
-                    Share Google Meet, Zoom, Microsoft Teams, or Webex link
-                  </div>
-                </button>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                {LIVE_MEETING_PLATFORMS.map((plat) => (
+                  <button
+                    key={plat.id}
+                    type="button"
+                    onClick={() => setStep4MeetingPlatform(plat.id)}
+                    className={`rounded-xl border px-3 py-2 text-center font-bold transition ${
+                      step4MeetingPlatform === plat.id
+                        ? "border-[#1D4ED8] bg-[#1D4ED8] text-white shadow-2xs"
+                        : "border-slate-200 bg-white text-slate-700 hover:border-slate-300"
+                    }`}
+                  >
+                    {plat.label}
+                  </button>
+                ))}
               </div>
             </div>
 
-            {meetingPlatformMode === "external" && (
+            <div>
+              <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">
+                Meeting Link (URL) *
+              </label>
+              <input
+                required
+                type="url"
+                value={meetingExternalUrl}
+                onChange={(e) => setMeetingExternalUrl(e.target.value)}
+                placeholder={
+                  LIVE_MEETING_PLATFORMS.find((p) => p.id === step4MeetingPlatform)
+                    ?.placeholderUrl || "https://zoom.us/j/..."
+                }
+                className="w-full rounded-xl border border-[#1D4ED8]/50 bg-sky-50/30 px-3 py-2 text-xs focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">
-                  Third-Party Meeting Link (Shared with Management &amp; Candidate) *
+                  Meeting ID
                 </label>
                 <input
-                  required
-                  type="url"
-                  value={meetingExternalUrl}
-                  onChange={(e) => setMeetingExternalUrl(e.target.value)}
-                  placeholder="https://meet.google.com/xxx-xxxx-xxx or https://zoom.us/j/..."
-                  className="w-full rounded-xl border border-[#1D4ED8]/50 bg-sky-50/30 px-3 py-2 text-xs focus:border-[#1D4ED8] focus:bg-white focus:outline-none"
+                  type="text"
+                  value={meetingExternalId}
+                  onChange={(e) => setMeetingExternalId(e.target.value)}
+                  placeholder="e.g. 845 1920 3311"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"
                 />
               </div>
-            )}
+              <div>
+                <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">
+                  Password / Passcode
+                </label>
+                <input
+                  type="text"
+                  value={meetingExternalPassword}
+                  onChange={(e) => setMeetingExternalPassword(e.target.value)}
+                  placeholder="e.g. Vc2026!"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"
+                />
+              </div>
+            </div>
 
             <TimezoneSlotPicker
               slot={meetingSlot}
@@ -3848,35 +4268,14 @@ export function ClientPortalDashboard() {
               >
                 Cancel
               </button>
-              {meetingPlatformMode === "external" ? (
-                <button
-                  type="submit"
-                  disabled={submittingMeeting}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F] disabled:opacity-50"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  {submittingMeeting ? "Sharing..." : "Share Third-Party Link & Schedule"}
-                </button>
-              ) : (
-                <>
-                  <button
-                    type="submit"
-                    disabled={submittingMeeting}
-                    className="rounded-full border border-[#0A192F] px-4 py-2 text-xs font-bold text-[#0A192F] hover:bg-[#0A192F] hover:text-white disabled:opacity-50"
-                  >
-                    {submittingMeeting ? "Scheduling..." : "Schedule Room"}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={submittingMeeting}
-                    onClick={(e) => void handleBookMeeting(e, true)}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F] disabled:opacity-50"
-                  >
-                    <Video className="h-3.5 w-3.5" />
-                    {submittingMeeting ? "Opening..." : "Start Live 3-Way Room Now →"}
-                  </button>
-                </>
-              )}
+              <button
+                type="submit"
+                disabled={submittingMeeting}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white hover:bg-[#0A192F] disabled:opacity-50"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                {submittingMeeting ? "Scheduling..." : "Schedule Management Meeting"}
+              </button>
             </div>
           </form>
         </div>

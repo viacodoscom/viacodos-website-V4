@@ -870,15 +870,20 @@ export function AiInterviewerRoom({
                 stopLiveStreams();
                 if (recordedChunks.length > 0 && !data.recordingUrl) {
                   const blob = new Blob(recordedChunks, { type: "video/webm" });
-                  const fd = new FormData();
-                  fd.append("recordingOnly", "1");
-                  fd.append("recording", blob, `interview-${token}.webm`);
-                  const upRes = await fetch(`/api/interview/${token}`, { method: "POST", body: fd });
+                  const upRes = await uploadRecordingInChunks(blob);
                   if (upRes.ok) {
-                    const upData = await upRes.json();
+                    const upData = await upRes.json().catch(() => ({}));
                     if (upData.interview?.recordingUrl) {
                       setCompletedInfo((prev) =>
-                        prev ? { ...prev, recordingUrl: upData.interview.recordingUrl } : prev
+                        prev
+                          ? {
+                              ...prev,
+                              recordingUrl: upData.interview.recordingUrl,
+                              driveFileUrl: upData.meta?.driveFileUrl ?? prev.driveFileUrl ?? null,
+                              driveFileName: upData.meta?.driveFileName ?? prev.driveFileName ?? null,
+                              driveUploadStatus: upData.meta?.driveUploadStatus ?? prev.driveUploadStatus ?? null,
+                            }
+                          : prev
                       );
                     }
                   }
@@ -1005,11 +1010,27 @@ export function AiInterviewerRoom({
       });
     }
 
-    void poll();
-    const interval = setInterval(() => void poll(), 450);
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
+    let pollInFlight = false;
+    const scheduleNextPoll = () => {
+      if (cancelled) return;
+      pollTimer = setTimeout(() => void runPoll(), 450);
+    };
+    const runPoll = async () => {
+      if (cancelled || pollInFlight) return;
+      pollInFlight = true;
+      try {
+        await poll();
+      } finally {
+        pollInFlight = false;
+        scheduleNextPoll();
+      }
+    };
+
+    void runPoll();
     return () => {
       cancelled = true;
-      clearInterval(interval);
+      if (pollTimer) clearTimeout(pollTimer);
     };
   }, [
     coHostEnabled,
@@ -1025,11 +1046,15 @@ export function AiInterviewerRoom({
     viewerRole,
   ]);
 
-  // Candidate: continuously sync live draft text + periodic camera/screen frame to server
+  // Candidate: continuously sync live draft text + periodic camera/screen frame to server (non-overlapping)
   useEffect(() => {
     if (viewerRole !== "candidate" || !started || status === "COMPLETED") return;
 
+    let cancelled = false;
+    let inFlight = false;
     const timer = setInterval(() => {
+      if (cancelled || inFlight) return;
+      inFlight = true;
       const hasVideo = camEnabledRef.current || localScreenSharingRef.current;
       const frame = hasVideo ? captureFrameSnapshot() : null;
       void postLive({
@@ -1039,19 +1064,28 @@ export function AiInterviewerRoom({
         liveFrameDataUrl: frame,
         isScreenSharing: localScreenSharingRef.current,
         isVideoActive: hasVideo,
+      }).finally(() => {
+        inFlight = false;
       });
-    }, 1200);
+    }, 900);
 
-    return () => clearInterval(timer);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
   }, [captureFrameSnapshot, postLive, started, status, viewerRole]);
 
-  // Hiring Client: stream camera and/or screen-share snapshot fallback for guaranteed live delivery
+  // Hiring Client: stream camera and/or screen-share snapshot fallback for guaranteed live delivery (non-overlapping)
   useEffect(() => {
     if (viewerRole !== "client" || (!isLocalScreenSharing && !camEnabled) || status === "COMPLETED") {
       return;
     }
 
+    let cancelled = false;
+    let inFlight = false;
     const timer = setInterval(() => {
+      if (cancelled || inFlight) return;
+      inFlight = true;
       const screenFrame = isLocalScreenSharing ? captureClientScreenSnapshot() : null;
       const camFrame = camEnabled ? captureFrameSnapshot() : null;
       void postLive({
@@ -1060,10 +1094,15 @@ export function AiInterviewerRoom({
         screenFrameDataUrl: screenFrame,
         isVideoActive: camEnabled,
         videoFrameDataUrl: camFrame,
+      }).finally(() => {
+        inFlight = false;
       });
-    }, 1200);
+    }, 900);
 
-    return () => clearInterval(timer);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
   }, [
     camEnabled,
     captureClientScreenSnapshot,
@@ -1428,8 +1467,8 @@ export function AiInterviewerRoom({
           let recorder: MediaRecorder;
           try {
             recorder = new MediaRecorder(streamToRecord, {
-              videoBitsPerSecond: 400_000,
-              audioBitsPerSecond: 64_000,
+              videoBitsPerSecond: 260_000,
+              audioBitsPerSecond: 48_000,
             });
           } catch {
             recorder = new MediaRecorder(streamToRecord);
@@ -1501,6 +1540,28 @@ export function AiInterviewerRoom({
     }
   };
 
+  const uploadRecordingInChunks = useCallback(
+    async (videoBlob: Blob): Promise<Response> => {
+      const chunkSize = 1_800_000;
+      const totalChunks = Math.max(1, Math.ceil(videoBlob.size / chunkSize));
+      const uploadId = `iv_${token}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      let lastRes: Response | null = null;
+      for (let i = 0; i < totalChunks; i += 1) {
+        const slice = videoBlob.slice(i * chunkSize, (i + 1) * chunkSize);
+        const recFd = new FormData();
+        recFd.append("recordingOnly", "1");
+        recFd.append("uploadId", uploadId);
+        recFd.append("chunkIndex", String(i));
+        recFd.append("totalChunks", String(totalChunks));
+        recFd.append("recording", slice, `interview-${token}.webm`);
+        lastRes = await fetch(`/api/interview/${token}`, { method: "POST", body: recFd });
+        if (!lastRes.ok) break;
+      }
+      return lastRes!;
+    },
+    [token]
+  );
+
   const finalizeAiInterview = async (finalTranscript: TranscriptEntry[]) => {
     if (submitting) return;
     stopVoiceRecognition();
@@ -1533,20 +1594,53 @@ export function AiInterviewerRoom({
         recordedBlobRef.current = videoBlob;
       }
 
-      const fd = new FormData();
-      fd.append("completeAiInterview", "1");
-      fd.append("transcriptJson", JSON.stringify(finalTranscript));
-      if (videoBlob && videoBlob.size > 0) {
+      let finishRes: Response;
+      let finishData: Record<string, any> = {};
+
+      if (videoBlob && videoBlob.size > 0 && videoBlob.size <= 2_200_000) {
+        const fd = new FormData();
+        fd.append("completeAiInterview", "1");
+        fd.append("transcriptJson", JSON.stringify(finalTranscript));
         fd.append("recording", videoBlob, `interview-${token}.webm`);
+        finishRes = await fetch(`/api/interview/${token}`, {
+          method: "POST",
+          body: fd,
+        });
+        finishData = await finishRes.json().catch(() => ({}));
+      } else {
+        // Upload larger recording first via 1.8 MB chunks (bypasses edge body limits) so Drive URL is ready on completion
+        let uploadedRecData: Record<string, any> | null = null;
+        if (videoBlob && videoBlob.size > 0) {
+          try {
+            const recUp = await uploadRecordingInChunks(videoBlob);
+            if (recUp.ok) {
+              uploadedRecData = await recUp.json().catch(() => null);
+            }
+          } catch {
+            // Proceed to save transcript even if video upload hit a transient error
+          }
+        }
+        finishRes = await fetch(`/api/interview/${token}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            completeAiInterview: "1",
+            transcriptJson: JSON.stringify(finalTranscript),
+          }),
+        });
+        finishData = await finishRes.json().catch(() => ({}));
+        if (uploadedRecData?.meta && !finishData?.meta?.driveFileUrl) {
+          finishData = {
+            ...finishData,
+            meta: uploadedRecData.meta,
+          };
+        }
+        if (uploadedRecData?.interview?.recordingUrl && finishData?.interview && !finishData.interview.recordingUrl) {
+          finishData.interview.recordingUrl = uploadedRecData.interview.recordingUrl;
+        }
       }
 
-      let finishRes = await fetch(`/api/interview/${token}`, {
-        method: "POST",
-        body: fd,
-      });
-      let finishData = await finishRes.json().catch(() => ({}));
-
-      // Fallback: if oversized/multipart FormData failed, commit the JSON transcript reliably first, then retry recording upload
+      // Extra safety fallback if direct multipart upload hit an edge limit
       if (!finishRes.ok) {
         const jsonRes = await fetch(`/api/interview/${token}`, {
           method: "POST",
@@ -1562,18 +1656,19 @@ export function AiInterviewerRoom({
           finishData = jsonData;
           if (videoBlob && videoBlob.size > 0) {
             try {
-              const recFd = new FormData();
-              recFd.append("recordingOnly", "1");
-              recFd.append("recording", videoBlob, `interview-${token}.webm`);
-              const recUp = await fetch(`/api/interview/${token}`, { method: "POST", body: recFd });
+              const recUp = await uploadRecordingInChunks(videoBlob);
               if (recUp.ok) {
                 const recData = await recUp.json().catch(() => ({}));
                 if (recData?.interview?.recordingUrl) {
-                  finishData = { ...finishData, interview: recData.interview, meta: recData.meta || finishData.meta };
+                  finishData = {
+                    ...finishData,
+                    interview: recData.interview,
+                    meta: recData.meta || finishData.meta,
+                  };
                 }
               }
             } catch {
-              // Transcript saved even if video upload exceeded server limits
+              // Transcript saved cleanly
             }
           }
         }

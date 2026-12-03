@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -14,6 +14,7 @@ import {
   History,
   LogOut,
   ExternalLink,
+  Film,
   Video,
   Building2,
   UserCheck,
@@ -22,9 +23,11 @@ import {
 } from "lucide-react";
 import { ViaCodosLogo } from "@/components/ViaCodosLogo";
 import { ManagementPortalClient } from "@/components/ManagementPortalClient";
+import { AdminMeetingRecordingsPanel } from "./AdminMeetingRecordingsPanel";
 import { PortalNotificationsPanel } from "@/components/PortalNotificationsPanel";
 import { MeetingTimeWithAllTimezones } from "@/components/TimezoneSchedulingTools";
 import { getExternalMeetingPlatformLabel } from "@/lib/timezone";
+import { getLiveMeetingPlatformLabel } from "@/lib/interview-policy";
 import {
   AdminPagesBuilderPanel,
   AdminCatalogEditorPanel,
@@ -55,6 +58,7 @@ type AdminTab =
   | "CLIENTS"
   | "EMPLOYEES"
   | "MANAGEMENT"
+  | "MEETING_RECORDINGS"
   | "CAREERS"
   | "AUDIT";
 
@@ -70,6 +74,7 @@ const VALID_TABS: AdminTab[] = [
   "CLIENTS",
   "EMPLOYEES",
   "MANAGEMENT",
+  "MEETING_RECORDINGS",
   "CAREERS",
   "AUDIT",
 ];
@@ -132,6 +137,36 @@ export function AdminDashboardClient({
   const [auditData, setAuditData] = useState<any>({ auditLogs: [], emails: [] });
   const [managementMeetings, setManagementMeetings] = useState<any[]>([]);
   const [mfaEnabled, setMfaEnabled] = useState(false);
+  const [overviewData, setOverviewData] = useState<{
+    stats: {
+      servicesCount: number;
+      saasCount: number;
+      talentMetrics: {
+        totalPublished: number;
+        realCount: number;
+        sampleCount: number;
+        realRatioPct: number;
+      };
+      pendingScreeningCount: number;
+      clientsCount: number;
+      legalDocsCount: number;
+      signedAgreementsCount: number;
+      auditCount: number;
+    };
+    recentAuditLogs: any[];
+  }>({
+    stats: {
+      servicesCount: 0,
+      saasCount: 0,
+      talentMetrics: { totalPublished: 0, realCount: 0, sampleCount: 0, realRatioPct: 0 },
+      pendingScreeningCount: 0,
+      clientsCount: 0,
+      legalDocsCount: 0,
+      signedAgreementsCount: 0,
+      auditCount: 0,
+    },
+    recentAuditLogs: [],
+  });
   const [mfaSetup, setMfaSetup] = useState<{ secret: string; otpAuthUri: string } | null>(null);
   const [mfaCodeInput, setMfaCodeInput] = useState("");
   const [mgmtDoneModal, setMgmtDoneModal] = useState<{
@@ -145,59 +180,162 @@ export function AdminDashboardClient({
     setTimeout(() => setToast(null), 4500);
   };
 
-  const loadAll = async () => {
+  const loadedSlicesRef = useRef<Set<string>>(new Set());
+
+  const loadTabData = async (activeTab: AdminTab, options?: { force?: boolean }) => {
+    const TAB_SLICES: Record<AdminTab, string[]> = {
+      OVERVIEW: ["overview", "mfa", "management"],
+      PAGES: ["content"],
+      CATALOG: ["content"],
+      MENUS_MEDIA: ["content"],
+      TEAM: ["content"],
+      LEGAL: ["legal", "pipeline", "engineers"],
+      PIPELINE: ["pipeline", "engineers", "talent"],
+      PAYMENTS: ["pipeline"],
+      CLIENTS: ["pipeline"],
+      EMPLOYEES: ["engineers"],
+      MANAGEMENT: ["management"],
+      MEETING_RECORDINGS: [],
+      CAREERS: ["careers", "overview"],
+      AUDIT: ["audit"],
+    };
+    const required = TAB_SLICES[activeTab] || ["overview"];
+    if (options?.force) {
+      loadedSlicesRef.current.clear();
+    }
+    const toFetch = Array.from(
+      new Set(
+        options?.force
+          ? [...required, "overview"]
+          : required.filter((s) => !loadedSlicesRef.current.has(s))
+      )
+    );
+    if (toFetch.length === 0) {
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     setLoadError(null);
     const errors: string[] = [];
-    const fetchEndpoint = async (url: string, fallback: Record<string, unknown>) => {
+    const fetchSlice = async <T,>(url: string, fallback: T): Promise<T> => {
       try {
         const res = await fetch(url, { cache: "no-store" });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          const detail = data?.error || data?.database || res.statusText || `HTTP ${res.status}`;
-          errors.push(`${url} (${res.status}: ${detail})`);
+        if (res.status === 401) {
+          router.replace("/admin/login");
           return fallback;
         }
-        return data;
-      } catch {
-        errors.push(`${url} (network error)`);
+        if (res.status === 403) {
+          return fallback;
+        }
+        if (!res.ok) {
+          errors.push(`${url} (${res.status})`);
+          return fallback;
+        }
+        return (await res.json()) as T;
+      } catch (err) {
+        errors.push(`${url} (${err instanceof Error ? err.message : "network error"})`);
         return fallback;
       }
     };
+
     try {
-      const [c, l, t, p, eng, ca, au, mf, mgmt] = await Promise.all([
-        fetchEndpoint("/api/admin/content", { pages: [], categories: [], menus: [], settings: [], services: [], industries: [], caseStudies: [], insights: [], saasProducts: [], media: [], teamMembers: [] }),
-        fetchEndpoint("/api/admin/legal", { types: [], documents: [], signatureRequests: [] }),
-        fetchEndpoint("/api/admin/talent", { profiles: [], domains: [], metrics: {} }),
-        fetchEndpoint("/api/admin/pipeline", { clients: [], requests: [], inquiries: [], billingPlans: [], projectUnits: [] }),
-        fetchEndpoint("/api/admin/engineers", { engineers: [] }),
-        fetchEndpoint("/api/admin/careers", { domains: [], postings: [], applications: [], sampleProfiles: [] }),
-        fetchEndpoint("/api/admin/audit", { auditLogs: [], emails: [] }),
-        fetchEndpoint("/api/admin/auth/mfa", { mfaEnabled: false }),
-        fetchEndpoint("/api/management", { meetings: [] }),
-      ]);
+      await Promise.all(
+        toFetch.map(async (slice) => {
+          if (slice === "overview") {
+            const ov = await fetchSlice<any>("/api/admin/overview", null);
+            if (ov?.stats) setOverviewData(ov);
+            loadedSlicesRef.current.add("overview");
+          } else if (slice === "mfa") {
+            const mfa = await fetchSlice<any>("/api/admin/auth/mfa", { mfaEnabled: false });
+            setMfaEnabled(Boolean(mfa?.mfaEnabled));
+            loadedSlicesRef.current.add("mfa");
+          } else if (slice === "content") {
+            const c = await fetchSlice<any>("/api/admin/content", {
+              pages: [],
+              categories: [],
+              menus: [],
+              settings: [],
+              services: [],
+              industries: [],
+              caseStudies: [],
+              insights: [],
+              saasProducts: [],
+              media: [],
+              teamMembers: [],
+            });
+            setContentData(c);
+            loadedSlicesRef.current.add("content");
+          } else if (slice === "legal") {
+            const l = await fetchSlice<any>("/api/admin/legal", {
+              types: [],
+              documents: [],
+              signatureRequests: [],
+            });
+            setLegalData(l);
+            loadedSlicesRef.current.add("legal");
+          } else if (slice === "talent") {
+            const t = await fetchSlice<any>("/api/admin/talent", {
+              profiles: [],
+              domains: [],
+              metrics: {},
+            });
+            setTalentData(t);
+            loadedSlicesRef.current.add("talent");
+          } else if (slice === "pipeline") {
+            const p = await fetchSlice<any>("/api/admin/pipeline", {
+              clients: [],
+              requests: [],
+              inquiries: [],
+              billingPlans: [],
+              projectUnits: [],
+            });
+            setPipelineData(p);
+            loadedSlicesRef.current.add("pipeline");
+          } else if (slice === "engineers") {
+            const e = await fetchSlice<any>("/api/admin/engineers", { engineers: [] });
+            setEngineersData(e);
+            loadedSlicesRef.current.add("engineers");
+          } else if (slice === "careers") {
+            const cr = await fetchSlice<any>("/api/admin/careers", {
+              domains: [],
+              postings: [],
+              applications: [],
+              sampleProfiles: [],
+            });
+            setCareersData(cr);
+            loadedSlicesRef.current.add("careers");
+          } else if (slice === "audit") {
+            const au = await fetchSlice<any>("/api/admin/audit", {
+              auditLogs: [],
+              emails: [],
+            });
+            setAuditData(au);
+            loadedSlicesRef.current.add("audit");
+          } else if (slice === "management") {
+            const mg = await fetchSlice<any>("/api/management", { meetings: [] });
+            setManagementMeetings(mg.meetings || []);
+            loadedSlicesRef.current.add("management");
+          }
+        })
+      );
+
       if (errors.length > 0) {
-        setLoadError(
-          `Backend API connection issue: ${errors.slice(0, 3).join(" · ")}${errors.length > 3 ? ` (+${errors.length - 3} more)` : ""}`
-        );
+        setLoadError(`Backend API connection issue: ${errors.join(" · ")}`);
       }
-      setContentData(c);
-      setLegalData(l);
-      setTalentData(t);
-      setPipelineData(p);
-      setEngineersData(eng);
-      setCareersData(ca);
-      setAuditData(au);
-      setMfaEnabled(Boolean(mf?.mfaEnabled));
-      setManagementMeetings(mgmt?.meetings || []);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : "Failed to load admin dashboard.");
     } finally {
       setLoading(false);
     }
   };
 
+  const loadAll = async () => loadTabData(tab, { force: true });
+
   useEffect(() => {
-    loadAll();
-  }, []);
+    void loadTabData(tab);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
 
   const handleLogout = async () => {
     await fetch("/api/admin/auth/logout", { method: "POST" });
@@ -217,6 +355,7 @@ export function AdminDashboardClient({
     { id: "CLIENTS", label: "Client Management", icon: Building2 },
     { id: "EMPLOYEES", label: "Employee Management", icon: UserCheck },
     { id: "MANAGEMENT", label: "Management Portal", icon: Video },
+    { id: "MEETING_RECORDINGS", label: "Meeting Recordings", icon: Film },
     { id: "CAREERS", label: "Careers & Screening", icon: Briefcase },
     { id: "AUDIT", label: "Audit Log & Emails", icon: History },
   ];
@@ -340,30 +479,23 @@ export function AdminDashboardClient({
                 <div className="space-y-6">
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                     {[
-                      { label: "Services", val: contentData.services?.length || 0 },
-                      { label: "SaaS Products", val: contentData.saasProducts?.length || 0 },
+                      { label: "Services", val: overviewData.stats.servicesCount },
+                      { label: "SaaS Products", val: overviewData.stats.saasCount },
                       {
                         label: "Talent Bench",
-                        val: `${talentData.metrics?.totalPublished || 0} (${
-                          talentData.metrics?.realRatioPct || 0
-                        }% Real)`,
+                        val: `${overviewData.stats.talentMetrics.totalPublished} (${overviewData.stats.talentMetrics.realRatioPct}% Real)`,
                       },
                       {
                         label: "Pending Screening",
-                        val:
-                          careersData.applications?.filter(
-                            (a: any) => a.screeningStatus !== "CONVERTED"
-                          ).length || 0,
+                        val: overviewData.stats.pendingScreeningCount,
                       },
-                      { label: "Legal Docs & Templates", val: legalData.documents?.length || 0 },
+                      { label: "Legal Docs & Templates", val: overviewData.stats.legalDocsCount },
                       {
                         label: "Signed Agreements",
-                        val:
-                          legalData.signatureRequests?.filter((s: any) => s.status === "SIGNED")
-                            .length || 0,
+                        val: overviewData.stats.signedAgreementsCount,
                       },
-                      { label: "Client Accounts", val: pipelineData.clients?.length || 0 },
-                      { label: "Audit Events", val: auditData.auditLogs?.length || 0 },
+                      { label: "Client Accounts", val: overviewData.stats.clientsCount },
+                      { label: "Audit Events", val: overviewData.stats.auditCount },
                     ].map((stat) => (
                       <div
                         key={stat.label}
@@ -407,10 +539,12 @@ export function AdminDashboardClient({
                     ) : (
                       <div className="space-y-3 max-h-[340px] overflow-y-auto pr-1">
                         {managementMeetings.slice(0, 12).map((m: any) => {
-                          const extLabel = getExternalMeetingPlatformLabel(
-                            m.externalMeetingUrl || m.roomUrl
-                          );
-                          const isExternal = Boolean(extLabel);
+                          const urlTarget = m.externalMeetingUrl || m.roomUrl;
+                          const extLabel =
+                            m.meetingPlatform && m.meetingPlatform !== "VIACODOS"
+                              ? getLiveMeetingPlatformLabel(m.meetingPlatform, urlTarget)
+                              : getExternalMeetingPlatformLabel(urlTarget);
+                          const isExternal = Boolean(extLabel) || /^https?:\/\//i.test(String(urlTarget || ""));
                           return (
                             <div
                               key={m.id}
@@ -432,7 +566,7 @@ export function AdminDashboardClient({
                                         : "bg-sky-100 text-[#1D4ED8]"
                                     }`}
                                   >
-                                    {isExternal ? `${extLabel} (Third-Party)` : "Via Codos Room"}
+                                    {isExternal ? `${extLabel || "Third-Party"}` : "Via Codos Room"}
                                   </span>
                                   <span className="text-slate-600 font-medium">
                                     With: <strong>{m.counterpartyLabel}</strong>
@@ -446,7 +580,23 @@ export function AdminDashboardClient({
                                 <div className="font-bold text-[#0A0F1A] text-sm">{m.title}</div>
                                 {isExternal && (
                                   <div className="text-[11px] font-mono text-[#1D4ED8] break-all">
-                                    {m.roomUrl}
+                                    Link: {m.roomUrl}
+                                  </div>
+                                )}
+                                {(m.externalMeetingId || m.externalMeetingPassword) && (
+                                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-700 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5">
+                                    {m.externalMeetingId && (
+                                      <span>
+                                        <strong>Meeting ID:</strong>{" "}
+                                        <code className="font-mono">{m.externalMeetingId}</code>
+                                      </span>
+                                    )}
+                                    {m.externalMeetingPassword && (
+                                      <span>
+                                        <strong>Password:</strong>{" "}
+                                        <code className="font-mono">{m.externalMeetingPassword}</code>
+                                      </span>
+                                    )}
                                   </div>
                                 )}
                                 <MeetingTimeWithAllTimezones
@@ -462,7 +612,7 @@ export function AdminDashboardClient({
                                   rel={isExternal ? "noopener noreferrer" : undefined}
                                   className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 text-xs font-bold text-white hover:bg-[#0A192F] transition"
                                 >
-                                  {isExternal ? `Join ${extLabel}` : "Join Meeting Room"}
+                                  {isExternal ? `Join ${extLabel || "Meeting"}` : "Join Meeting Room"}
                                   <ExternalLink className="h-3.5 w-3.5" />
                                 </a>
                                 {m.source === "THREE_WAY_PIPELINE" &&
@@ -623,7 +773,12 @@ export function AdminDashboardClient({
                       Recent Audit Activity
                     </h2>
                     <div className="divide-y divide-slate-100">
-                      {(auditData.auditLogs || []).slice(0, 8).map((log: any) => (
+                      {(overviewData.recentAuditLogs?.length
+                        ? overviewData.recentAuditLogs
+                        : auditData.auditLogs || []
+                      )
+                        .slice(0, 8)
+                        .map((log: any) => (
                         <div key={log.id} className="py-2.5 flex items-center justify-between text-xs">
                           <div>
                             <span className="font-mono text-[10px] font-bold bg-slate-100 px-2 py-0.5 rounded mr-2">
@@ -743,13 +898,21 @@ export function AdminDashboardClient({
               {tab === "CAREERS" && (
                 <AdminCareersScreeningPanel
                   careersData={careersData}
-                  talentMetrics={talentData.metrics}
+                  talentMetrics={
+                    talentData.metrics?.totalPublished !== undefined
+                      ? talentData.metrics
+                      : overviewData.stats.talentMetrics
+                  }
                   onReload={loadAll}
                   notify={notify}
                 />
               )}
 
               {tab === "MANAGEMENT" && <ManagementPortalClient embedded />}
+
+              {tab === "MEETING_RECORDINGS" && (
+                <AdminMeetingRecordingsPanel notify={notify} />
+              )}
 
               {tab === "AUDIT" && (
                 <div className="space-y-6">

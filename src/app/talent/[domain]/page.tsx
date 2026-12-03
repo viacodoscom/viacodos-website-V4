@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { anonymizeTalentProfile } from "@/lib/sanitize";
 import { getClientSession } from "@/lib/auth";
+import { getOrSetTtlCache } from "@/lib/ttl-cache";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
 import { TalentBrowser } from "@/components/TalentBrowser";
@@ -18,7 +19,10 @@ export async function generateMetadata({
   params: Promise<{ domain: string }>;
 }): Promise<Metadata> {
   const { domain } = await params;
-  const domRecord = await prisma.talentDomain.findUnique({ where: { slug: domain } });
+  const domains = await getOrSetTtlCache("public:talent_domains", 120_000, () =>
+    prisma.talentDomain.findMany({ orderBy: { sortOrder: "asc" } })
+  );
+  const domRecord = domains.find((d) => d.slug === domain);
   if (!domRecord) return {};
   return buildPageMetadata({
     title: `${domRecord.name} Specialists | Talent Bench`,
@@ -35,15 +39,19 @@ export default async function TalentDomainPage({
   params: Promise<{ domain: string }>;
 }) {
   const { domain } = await params;
-  const [domRecord, rawProfiles, domains, session] = await Promise.all([
-    prisma.talentDomain.findUnique({ where: { slug: domain } }),
-    prisma.talentProfile.findMany({
-      where: { status: "PUBLISHED" },
-      orderBy: [{ visibilityFlag: "asc" }, { profileCode: "asc" }],
-    }),
-    prisma.talentDomain.findMany({ orderBy: { sortOrder: "asc" } }),
+  const [domains, rawProfiles, session] = await Promise.all([
+    getOrSetTtlCache("public:talent_domains", 120_000, () =>
+      prisma.talentDomain.findMany({ orderBy: { sortOrder: "asc" } })
+    ),
+    getOrSetTtlCache("public:talent_published_all", 120_000, () =>
+      prisma.talentProfile.findMany({
+        where: { status: "PUBLISHED" },
+        orderBy: [{ visibilityFlag: "asc" }, { profileCode: "asc" }],
+      })
+    ),
     getClientSession(),
   ]);
+  const domRecord = domains.find((d) => d.slug === domain);
 
   if (!domRecord) {
     notFound();

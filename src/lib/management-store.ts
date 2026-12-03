@@ -27,7 +27,10 @@ export interface ManagementPortalRoomRow {
   profileCode: string | null;
   scheduledSlot: string;
   timezone: string;
+  meetingPlatform?: string | null;
   externalMeetingUrl?: string | null;
+  externalMeetingId?: string | null;
+  externalMeetingPassword?: string | null;
   status: string;
   createdBy: string;
   createdAt: string;
@@ -143,6 +146,21 @@ async function initManagementTables(): Promise<void> {
       `ALTER TABLE "ManagementPortalRoom" ADD COLUMN "externalMeetingUrl" TEXT`
     );
   }
+  if (!roomCols.some((c) => c.name === "meetingPlatform")) {
+    await prisma.$executeRawUnsafe(
+      `ALTER TABLE "ManagementPortalRoom" ADD COLUMN "meetingPlatform" TEXT`
+    );
+  }
+  if (!roomCols.some((c) => c.name === "externalMeetingId")) {
+    await prisma.$executeRawUnsafe(
+      `ALTER TABLE "ManagementPortalRoom" ADD COLUMN "externalMeetingId" TEXT`
+    );
+  }
+  if (!roomCols.some((c) => c.name === "externalMeetingPassword")) {
+    await prisma.$executeRawUnsafe(
+      `ALTER TABLE "ManagementPortalRoom" ADD COLUMN "externalMeetingPassword" TEXT`
+    );
+  }
 
   const presenceCols = await prisma.$queryRawUnsafe<Array<{ name: string; type: string }>>(
     `PRAGMA table_info("LiveMeetingPresence")`
@@ -152,74 +170,148 @@ async function initManagementTables(): Promise<void> {
     await prisma.$executeRawUnsafe(`DROP TABLE IF EXISTS "LiveMeetingPresence"`);
   }
 
-  await prisma.$executeRawUnsafe(`
-    CREATE TABLE IF NOT EXISTS "LiveMeetingPresence" (
-      "id" TEXT NOT NULL PRIMARY KEY,
-      "roomCode" TEXT NOT NULL,
-      "sessionKey" TEXT NOT NULL,
-      "role" TEXT NOT NULL,
-      "name" TEXT NOT NULL,
-      "isVideoActive" INTEGER NOT NULL DEFAULT 0,
-      "isScreenSharing" INTEGER NOT NULL DEFAULT 0,
-      "frameDataUrl" TEXT,
-      "screenDataUrl" TEXT,
-      "e2eePublicKeyJson" TEXT,
-      "e2eeKeyId" TEXT,
-      "lastSeen" TEXT NOT NULL
-    )
-  `);
+  await Promise.all([
+    prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "LiveMeetingPresence" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "roomCode" TEXT NOT NULL,
+        "sessionKey" TEXT NOT NULL,
+        "role" TEXT NOT NULL,
+        "name" TEXT NOT NULL,
+        "isVideoActive" INTEGER NOT NULL DEFAULT 0,
+        "isScreenSharing" INTEGER NOT NULL DEFAULT 0,
+        "frameDataUrl" TEXT,
+        "screenDataUrl" TEXT,
+        "e2eePublicKeyJson" TEXT,
+        "e2eeKeyId" TEXT,
+        "lastSeen" TEXT NOT NULL
+      )
+    `),
+    prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "LiveMeetingRoomTicket" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "tokenHash" TEXT NOT NULL UNIQUE,
+        "roomCode" TEXT NOT NULL,
+        "sessionKey" TEXT NOT NULL,
+        "role" TEXT NOT NULL,
+        "name" TEXT NOT NULL,
+        "email" TEXT NOT NULL,
+        "clientId" TEXT NOT NULL,
+        "expiresAt" TEXT NOT NULL,
+        "createdAt" TEXT NOT NULL
+      )
+    `),
+    prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "LiveMeetingWrappedKey" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "roomCode" TEXT NOT NULL,
+        "targetSessionKey" TEXT NOT NULL,
+        "fromSessionKey" TEXT NOT NULL,
+        "fromKeyId" TEXT NOT NULL,
+        "fromPubJwkJson" TEXT NOT NULL,
+        "iv" TEXT NOT NULL,
+        "wk" TEXT NOT NULL,
+        "updatedAt" TEXT NOT NULL
+      )
+    `),
+    prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "LiveMeetingAudioChunk" (
+        "id" TEXT NOT NULL PRIMARY KEY,
+        "roomCode" TEXT NOT NULL,
+        "seq" INTEGER NOT NULL,
+        "fromRole" TEXT NOT NULL,
+        "fromSessionKey" TEXT NOT NULL,
+        "dataUrl" TEXT NOT NULL,
+        "createdAt" TEXT NOT NULL
+      )
+    `),
+    prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "ManagementMeetingMeta" (
+        "meetingId" TEXT NOT NULL PRIMARY KEY,
+        "meetingPlatform" TEXT,
+        "externalMeetingUrl" TEXT,
+        "externalMeetingId" TEXT,
+        "externalMeetingPassword" TEXT,
+        "updatedAt" TEXT NOT NULL
+      )
+    `),
+  ]);
+}
 
-  await prisma.$executeRawUnsafe(`
-    CREATE TABLE IF NOT EXISTS "LiveMeetingRoomTicket" (
-      "id" TEXT NOT NULL PRIMARY KEY,
-      "tokenHash" TEXT NOT NULL UNIQUE,
-      "roomCode" TEXT NOT NULL,
-      "sessionKey" TEXT NOT NULL,
-      "role" TEXT NOT NULL,
-      "name" TEXT NOT NULL,
-      "email" TEXT NOT NULL,
-      "clientId" TEXT NOT NULL,
-      "expiresAt" TEXT NOT NULL,
-      "createdAt" TEXT NOT NULL
-    )
-  `);
-
-  await prisma.$executeRawUnsafe(`
-    CREATE TABLE IF NOT EXISTS "LiveMeetingWrappedKey" (
-      "id" TEXT NOT NULL PRIMARY KEY,
-      "roomCode" TEXT NOT NULL,
-      "targetSessionKey" TEXT NOT NULL,
-      "fromSessionKey" TEXT NOT NULL,
-      "fromKeyId" TEXT NOT NULL,
-      "fromPubJwkJson" TEXT NOT NULL,
-      "iv" TEXT NOT NULL,
-      "wk" TEXT NOT NULL,
-      "updatedAt" TEXT NOT NULL
-    )
-  `);
-
-  await prisma.$executeRawUnsafe(`
-    CREATE TABLE IF NOT EXISTS "LiveMeetingAudioChunk" (
-      "id" TEXT NOT NULL PRIMARY KEY,
-      "roomCode" TEXT NOT NULL,
-      "seq" INTEGER NOT NULL,
-      "fromRole" TEXT NOT NULL,
-      "fromSessionKey" TEXT NOT NULL,
-      "dataUrl" TEXT NOT NULL,
-      "createdAt" TEXT NOT NULL
-    )
-  `);
+export interface ManagementMeetingMetaRow {
+  meetingId: string;
+  meetingPlatform: string | null;
+  externalMeetingUrl: string | null;
+  externalMeetingId: string | null;
+  externalMeetingPassword: string | null;
+  updatedAt: string;
 }
 
 export async function ensureManagementSchema(): Promise<void> {
-  const g = globalThis as unknown as { __vcManagementSchemaV6Ready?: Promise<void> };
-  if (!g.__vcManagementSchemaV6Ready) {
-    g.__vcManagementSchemaV6Ready = initManagementTables().catch((err) => {
-      g.__vcManagementSchemaV6Ready = undefined;
+  const g = globalThis as unknown as { __vcManagementSchemaV7Ready?: Promise<void> };
+  if (!g.__vcManagementSchemaV7Ready) {
+    g.__vcManagementSchemaV7Ready = initManagementTables().catch((err) => {
+      g.__vcManagementSchemaV7Ready = undefined;
       throw err;
     });
   }
-  await g.__vcManagementSchemaV6Ready;
+  await g.__vcManagementSchemaV7Ready;
+}
+
+export async function upsertManagementMeetingMeta(input: {
+  meetingId: string;
+  meetingPlatform?: string | null;
+  externalMeetingUrl?: string | null;
+  externalMeetingId?: string | null;
+  externalMeetingPassword?: string | null;
+}): Promise<void> {
+  await ensureManagementSchema();
+  const now = new Date().toISOString();
+  const existing = await prisma.$queryRaw<ManagementMeetingMetaRow[]>`
+    SELECT * FROM "ManagementMeetingMeta" WHERE "meetingId" = ${input.meetingId} LIMIT 1
+  `;
+  if (existing[0]) {
+    await prisma.$executeRaw`
+      UPDATE "ManagementMeetingMeta"
+      SET "meetingPlatform" = ${input.meetingPlatform ?? null},
+          "externalMeetingUrl" = ${input.externalMeetingUrl ?? null},
+          "externalMeetingId" = ${input.externalMeetingId ?? null},
+          "externalMeetingPassword" = ${input.externalMeetingPassword ?? null},
+          "updatedAt" = ${now}
+      WHERE "meetingId" = ${input.meetingId}
+    `;
+  } else {
+    await prisma.$executeRaw`
+      INSERT INTO "ManagementMeetingMeta" (
+        "meetingId", "meetingPlatform", "externalMeetingUrl", "externalMeetingId", "externalMeetingPassword", "updatedAt"
+      ) VALUES (
+        ${input.meetingId},
+        ${input.meetingPlatform ?? null},
+        ${input.externalMeetingUrl ?? null},
+        ${input.externalMeetingId ?? null},
+        ${input.externalMeetingPassword ?? null},
+        ${now}
+      )
+    `;
+  }
+}
+
+export async function listManagementMeetingMetaMap(
+  meetingIds: string[]
+): Promise<Map<string, ManagementMeetingMetaRow>> {
+  const map = new Map<string, ManagementMeetingMetaRow>();
+  if (meetingIds.length === 0) return map;
+  await ensureManagementSchema();
+  const all = await prisma.$queryRaw<ManagementMeetingMetaRow[]>`
+    SELECT * FROM "ManagementMeetingMeta" ORDER BY "updatedAt" DESC LIMIT 300
+  `;
+  const wanted = new Set(meetingIds);
+  for (const row of all) {
+    if (wanted.has(row.meetingId)) {
+      map.set(row.meetingId, row);
+    }
+  }
+  return map;
 }
 
 export async function listManagerMessagesForClient(
@@ -360,12 +452,20 @@ export async function createManagementPortalRoom(input: {
   profileCode?: string | null;
   scheduledSlot: string;
   timezone?: string;
+  meetingPlatform?: string | null;
   externalMeetingUrl?: string | null;
+  externalMeetingId?: string | null;
+  externalMeetingPassword?: string | null;
   createdBy: string;
 }): Promise<ManagementPortalRoomRow> {
   await ensureManagementSchema();
   const id = crypto.randomUUID();
   const externalUrl = input.externalMeetingUrl ? input.externalMeetingUrl.trim() : null;
+  const meetingPlatform = input.meetingPlatform ? input.meetingPlatform.trim() : null;
+  const externalMeetingId = input.externalMeetingId ? input.externalMeetingId.trim() : null;
+  const externalMeetingPassword = input.externalMeetingPassword
+    ? input.externalMeetingPassword.trim()
+    : null;
   const roomCode = `${externalUrl ? "ext" : "mgmt"}-${crypto.randomBytes(4).toString("hex")}`;
   const now = new Date().toISOString();
   const uniqueClients = Array.from(
@@ -379,7 +479,7 @@ export async function createManagementPortalRoom(input: {
   const allowedJson = uniqueClients.length > 0 ? JSON.stringify(uniqueClients) : null;
 
   await prisma.$executeRaw`
-    INSERT INTO "ManagementPortalRoom" ("id", "roomCode", "title", "targetRole", "clientId", "allowedClientIdsJson", "talentId", "pipelineRequestId", "profileCode", "scheduledSlot", "timezone", "externalMeetingUrl", "status", "createdBy", "createdAt")
+    INSERT INTO "ManagementPortalRoom" ("id", "roomCode", "title", "targetRole", "clientId", "allowedClientIdsJson", "talentId", "pipelineRequestId", "profileCode", "scheduledSlot", "timezone", "meetingPlatform", "externalMeetingUrl", "externalMeetingId", "externalMeetingPassword", "status", "createdBy", "createdAt")
     VALUES (
       ${id},
       ${roomCode},
@@ -392,7 +492,10 @@ export async function createManagementPortalRoom(input: {
       ${input.profileCode ?? null},
       ${input.scheduledSlot},
       ${input.timezone || "UTC"},
+      ${meetingPlatform},
       ${externalUrl},
+      ${externalMeetingId},
+      ${externalMeetingPassword},
       ${"ACTIVE"},
       ${input.createdBy},
       ${now}
@@ -778,57 +881,81 @@ export async function syncMeetingParticipantMediaDb(
   const lastSeenIso = new Date().toISOString();
   const validFrame = isValidRelayImageOrCipher(opts.frameDataUrl) ? opts.frameDataUrl : undefined;
   const validScreen = isValidRelayImageOrCipher(opts.screenDataUrl) ? opts.screenDataUrl : undefined;
+  const hasPubKey = Boolean(
+    opts.e2eePublicKey && isValidEcPublicJwk(opts.e2eePublicKey) && opts.e2eeKeyId
+  );
+  const pubJson = hasPubKey ? JSON.stringify(opts.e2eePublicKey) : null;
 
-  await touchMeetingPresenceHeartbeatDb(roomCode, sessionKey, role, name);
+  const existing = await prisma.$queryRaw<
+    Array<{
+      isVideoActive: number;
+      isScreenSharing: number;
+      frameDataUrl: string | null;
+      screenDataUrl: string | null;
+      e2eePublicKeyJson: string | null;
+      e2eeKeyId: string | null;
+    }>
+  >`
+    SELECT "isVideoActive", "isScreenSharing", "frameDataUrl", "screenDataUrl", "e2eePublicKeyJson", "e2eeKeyId"
+    FROM "LiveMeetingPresence" WHERE "id" = ${rowId} LIMIT 1
+  `;
 
-  if (opts.e2eePublicKey && isValidEcPublicJwk(opts.e2eePublicKey) && opts.e2eeKeyId) {
-    const pubJson = JSON.stringify(opts.e2eePublicKey);
-    await prisma.$executeRaw`
-      UPDATE "LiveMeetingPresence"
-      SET "e2eePublicKeyJson" = ${pubJson}, "e2eeKeyId" = ${opts.e2eeKeyId}, "lastSeen" = ${lastSeenIso}
-      WHERE "id" = ${rowId}
-    `;
+  const cur = existing[0];
+  const nextIsVideo =
+    typeof opts.isVideoActive === "boolean"
+      ? opts.isVideoActive
+        ? 1
+        : 0
+      : (cur?.isVideoActive ?? 0);
+  const nextIsScreen =
+    typeof opts.isScreenSharing === "boolean"
+      ? opts.isScreenSharing
+        ? 1
+        : 0
+      : (cur?.isScreenSharing ?? 0);
+  const nextFrame =
+    opts.isVideoActive === false
+      ? null
+      : validFrame ?? cur?.frameDataUrl ?? null;
+  const nextScreen =
+    opts.isScreenSharing === false
+      ? null
+      : validScreen ?? cur?.screenDataUrl ?? null;
+  const nextPubJson = pubJson ?? cur?.e2eePublicKeyJson ?? null;
+  const nextKeyId = hasPubKey ? opts.e2eeKeyId! : (cur?.e2eeKeyId ?? null);
+
+  if (!cur) {
+    try {
+      await prisma.$executeRaw`
+        INSERT INTO "LiveMeetingPresence" (
+          "id", "roomCode", "sessionKey", "role", "name",
+          "isVideoActive", "isScreenSharing", "frameDataUrl", "screenDataUrl",
+          "e2eePublicKeyJson", "e2eeKeyId", "lastSeen"
+        ) VALUES (
+          ${rowId}, ${roomKey}, ${sessionKey}, ${role}, ${name},
+          ${nextIsVideo}, ${nextIsScreen}, ${nextFrame}, ${nextScreen},
+          ${nextPubJson}, ${nextKeyId}, ${lastSeenIso}
+        )
+      `;
+      return;
+    } catch {
+      // Fall through to UPDATE if inserted concurrently
+    }
   }
 
-  if (opts.isVideoActive === false) {
-    await prisma.$executeRaw`
-      UPDATE "LiveMeetingPresence"
-      SET "isVideoActive" = ${0}, "frameDataUrl" = ${null}, "lastSeen" = ${lastSeenIso}
-      WHERE "id" = ${rowId}
-    `;
-  } else if (typeof opts.isVideoActive === "boolean" && validFrame) {
-    await prisma.$executeRaw`
-      UPDATE "LiveMeetingPresence"
-      SET "isVideoActive" = ${opts.isVideoActive ? 1 : 0}, "frameDataUrl" = ${validFrame}, "lastSeen" = ${lastSeenIso}
-      WHERE "id" = ${rowId}
-    `;
-  } else if (typeof opts.isVideoActive === "boolean") {
-    await prisma.$executeRaw`
-      UPDATE "LiveMeetingPresence"
-      SET "isVideoActive" = ${opts.isVideoActive ? 1 : 0}, "lastSeen" = ${lastSeenIso}
-      WHERE "id" = ${rowId}
-    `;
-  }
-
-  if (opts.isScreenSharing === false) {
-    await prisma.$executeRaw`
-      UPDATE "LiveMeetingPresence"
-      SET "isScreenSharing" = ${0}, "screenDataUrl" = ${null}, "lastSeen" = ${lastSeenIso}
-      WHERE "id" = ${rowId}
-    `;
-  } else if (typeof opts.isScreenSharing === "boolean" && validScreen) {
-    await prisma.$executeRaw`
-      UPDATE "LiveMeetingPresence"
-      SET "isScreenSharing" = ${opts.isScreenSharing ? 1 : 0}, "screenDataUrl" = ${validScreen}, "lastSeen" = ${lastSeenIso}
-      WHERE "id" = ${rowId}
-    `;
-  } else if (typeof opts.isScreenSharing === "boolean") {
-    await prisma.$executeRaw`
-      UPDATE "LiveMeetingPresence"
-      SET "isScreenSharing" = ${opts.isScreenSharing ? 1 : 0}, "lastSeen" = ${lastSeenIso}
-      WHERE "id" = ${rowId}
-    `;
-  }
+  await prisma.$executeRaw`
+    UPDATE "LiveMeetingPresence"
+    SET "role" = ${role},
+        "name" = ${name},
+        "isVideoActive" = ${nextIsVideo},
+        "isScreenSharing" = ${nextIsScreen},
+        "frameDataUrl" = ${nextFrame},
+        "screenDataUrl" = ${nextScreen},
+        "e2eePublicKeyJson" = ${nextPubJson},
+        "e2eeKeyId" = ${nextKeyId},
+        "lastSeen" = ${lastSeenIso}
+    WHERE "id" = ${rowId}
+  `;
 }
 
 export async function syncMeetingParticipantDb(

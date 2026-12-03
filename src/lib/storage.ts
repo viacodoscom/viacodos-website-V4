@@ -78,6 +78,90 @@ async function readFileFromDb(bucket: StorageBucket, safeKey: string): Promise<B
   return Buffer.from(rows[0].dataBase64, "base64");
 }
 
+async function ensureRecordingChunkSchema(): Promise<void> {
+  const g = globalThis as unknown as { __vcRecChunkSchemaReady?: Promise<void> };
+  if (!g.__vcRecChunkSchemaReady) {
+    g.__vcRecChunkSchemaReady = prisma
+      .$executeRawUnsafe(
+        `
+        CREATE TABLE IF NOT EXISTS "StoredRecordingChunk" (
+          "id" TEXT NOT NULL PRIMARY KEY,
+          "uploadId" TEXT NOT NULL,
+          "chunkIndex" INTEGER NOT NULL,
+          "dataBase64" TEXT NOT NULL,
+          "createdAt" TEXT NOT NULL
+        )
+      `
+      )
+      .then(() => undefined)
+      .catch((err) => {
+        g.__vcRecChunkSchemaReady = undefined;
+        throw err;
+      });
+  }
+  await g.__vcRecChunkSchemaReady;
+}
+
+export async function storeRecordingChunkDb(
+  uploadId: string,
+  chunkIndex: number,
+  buffer: Buffer
+): Promise<void> {
+  await ensureRecordingChunkSchema();
+  const cleanId = uploadId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80);
+  if (!cleanId) throw new Error("Invalid recording uploadId.");
+  const id = `${cleanId}:${chunkIndex}`;
+  const dataBase64 = buffer.toString("base64");
+  const now = new Date().toISOString();
+
+  const updated = await prisma.$executeRaw`
+    UPDATE "StoredRecordingChunk"
+    SET "dataBase64" = ${dataBase64}, "createdAt" = ${now}
+    WHERE "id" = ${id}
+  `;
+  if (Number(updated) === 0) {
+    try {
+      await prisma.$executeRaw`
+        INSERT INTO "StoredRecordingChunk" ("id", "uploadId", "chunkIndex", "dataBase64", "createdAt")
+        VALUES (${id}, ${cleanId}, ${chunkIndex}, ${dataBase64}, ${now})
+      `;
+    } catch {
+      await prisma.$executeRaw`
+        UPDATE "StoredRecordingChunk"
+        SET "dataBase64" = ${dataBase64}, "createdAt" = ${now}
+        WHERE "id" = ${id}
+      `;
+    }
+  }
+}
+
+export async function assembleAndClearRecordingChunksDb(
+  uploadId: string,
+  expectedTotalChunks: number
+): Promise<Buffer> {
+  await ensureRecordingChunkSchema();
+  const cleanId = uploadId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80);
+  if (!cleanId) throw new Error("Invalid recording uploadId.");
+  const rows = await prisma.$queryRaw<Array<{ chunkIndex: number; dataBase64: string }>>`
+    SELECT "chunkIndex", "dataBase64"
+    FROM "StoredRecordingChunk"
+    WHERE "uploadId" = ${cleanId}
+    ORDER BY "chunkIndex" ASC
+  `;
+  if (rows.length < expectedTotalChunks) {
+    throw new Error(
+      `Missing recording chunks (${rows.length}/${expectedTotalChunks} uploaded).`
+    );
+  }
+  const buffers = rows
+    .slice(0, expectedTotalChunks)
+    .map((r) => Buffer.from(r.dataBase64, "base64"));
+  await prisma.$executeRaw`
+    DELETE FROM "StoredRecordingChunk" WHERE "uploadId" = ${cleanId}
+  `.catch(() => {});
+  return Buffer.concat(buffers);
+}
+
 export type StorageBucket =
   | "uploads"
   | "cvs"

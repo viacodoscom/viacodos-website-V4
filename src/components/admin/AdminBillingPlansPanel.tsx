@@ -161,12 +161,25 @@ export function AdminBillingPlansPanel({
   };
 
   const markCyclePaid = async (p: any) => {
+    if (!p.reminderSentAt) {
+      notify("Please click 'Request Client to Pay' first so the client is notified and receives their invoice.");
+      return;
+    }
+    const confirmed = window.confirm(
+      `Confirm you have checked Invoice ${p.activeInvoiceNo || "(current cycle)"} ($${Number(p.amountDueNowUsd || 0).toLocaleString()} USD) and verified payment from ${p.clientCompany}?\n\nThis will mark the cycle PAID and advance ${p.profileCode} to HIRED.`
+    );
+    if (!confirmed) return;
+
     setBusyPlanId(p.id);
     try {
       const res = await fetch("/api/admin/pipeline", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "MARK_PLAN_CYCLE_PAID", planId: p.id }),
+        body: JSON.stringify({
+          action: "MARK_PLAN_CYCLE_PAID",
+          planId: p.id,
+          invoiceVerified: true,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
@@ -790,9 +803,9 @@ export function AdminBillingPlansPanel({
                         type="button"
                         disabled={isBusy || !p.priceConfigured || p.status === "COMPLETED"}
                         onClick={() => void notifyBillingDue(p)}
-                        className="rounded-full border border-[#1D4ED8] bg-white px-4 py-1.5 font-bold text-[#1D4ED8] hover:bg-sky-50 disabled:opacity-45 disabled:cursor-not-allowed"
+                        className="rounded-full bg-[#1D4ED8] px-4 py-1.5 font-bold text-white hover:bg-[#0A192F] disabled:opacity-45 disabled:cursor-not-allowed"
                       >
-                        Inform Client to Pay
+                        1. Request Client to Pay
                       </button>
                       <button
                         type="button"
@@ -816,12 +829,26 @@ export function AdminBillingPlansPanel({
                       </button>
                       <button
                         type="button"
-                        disabled={isBusy || !p.priceConfigured || p.status === "COMPLETED"}
+                        disabled={
+                          isBusy ||
+                          !p.priceConfigured ||
+                          p.status === "COMPLETED" ||
+                          !p.reminderSentAt
+                        }
+                        title={
+                          !p.reminderSentAt
+                            ? "Blocked: Click '1. Request Client to Pay' and review the invoice before marking paid."
+                            : "Confirm invoice checked & mark payment cycle as paid"
+                        }
                         onClick={() => void markCyclePaid(p)}
-                        className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-4 py-1.5 font-bold text-white hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed"
+                        className="inline-flex items-center gap-1 rounded-full border border-emerald-600 bg-emerald-50 px-4 py-1.5 font-bold text-emerald-800 hover:bg-emerald-600 hover:text-white disabled:opacity-45 disabled:cursor-not-allowed transition"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" />
-                        {p.status === "COMPLETED" ? "All Cycles Paid ✓" : "Mark Cycle Paid ✓"}
+                        {p.status === "COMPLETED"
+                          ? "All Cycles Paid ✓"
+                          : !p.reminderSentAt
+                            ? "2. Confirm Paid (Request First)"
+                            : "2. Confirm Invoice Paid ✓"}
                       </button>
                     </div>
                   </div>

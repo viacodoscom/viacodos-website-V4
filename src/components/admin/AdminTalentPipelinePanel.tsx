@@ -14,8 +14,11 @@ import {
   Trash2,
   Users,
   CreditCard,
+  Video,
 } from "lucide-react";
 import { RichTextEditor } from "@/components/RichTextEditor";
+import { MeetingTimeWithAllTimezones } from "@/components/TimezoneSchedulingTools";
+import { getLiveMeetingPlatformLabel } from "@/lib/interview-policy";
 import {
   AdminBillingPlansPanel,
   CompleteThreeWayMeetingModal,
@@ -131,6 +134,7 @@ export function AdminTalentPipelinePanel({
     folderId: string | null;
     folderUrl: string | null;
     hasCredentials: boolean;
+    hasOAuthClient?: boolean;
     authMode: string;
     clientEmailHint: string | null;
     source: string;
@@ -138,6 +142,18 @@ export function AdminTalentPipelinePanel({
   const [savingDriveConfig, setSavingDriveConfig] = useState(false);
 
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      const qs = new URLSearchParams(window.location.search);
+      const driveErr = qs.get("driveError");
+      const driveOk = qs.get("driveConnected");
+      if (driveOk === "1") {
+        notify("Google Drive connected via OAuth 2.0! Meeting & interview recordings will now upload automatically.");
+        window.history.replaceState(null, "", "/admin?tab=PIPELINE");
+      } else if (driveErr) {
+        notify(driveErr);
+        window.history.replaceState(null, "", "/admin?tab=PIPELINE");
+      }
+    }
     void fetch("/api/admin/integrations/google-drive")
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
@@ -685,10 +701,10 @@ export function AdminTalentPipelinePanel({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="font-heading text-base font-bold text-[#0A0F1A]">
-              Google Drive Recording Archive (AI Interviews)
+              Google Drive Recording Archive (Meetings &amp; AI Interviews)
             </h3>
             <p className="text-xs text-slate-500">
-              AI Interview videos are automatically named{" "}
+              All Online Meeting &amp; AI Interview recordings are automatically named{" "}
               <code>StaffID - Client Company - YYYY-MM-DD HH-mm-ss.webm</code> and uploaded to the configured Google Drive folder.
             </p>
           </div>
@@ -739,20 +755,32 @@ export function AdminTalentPipelinePanel({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          {driveStatusInfo?.folderUrl ? (
-            <a
-              href={driveStatusInfo.folderUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-xs font-bold text-[#1D4ED8] hover:underline"
-            >
-              Open Configured Google Drive Folder <ExternalLink className="h-3 w-3" />
-            </a>
-          ) : (
-            <span className="text-[11px] text-slate-500">
-              Share your target Drive folder with the Service Account email as Editor.
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-3">
+            {driveStatusInfo?.folderUrl ? (
+              <a
+                href={driveStatusInfo.folderUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-xs font-bold text-[#1D4ED8] hover:underline"
+              >
+                Open Configured Google Drive Folder <ExternalLink className="h-3 w-3" />
+              </a>
+            ) : (
+              <span className="text-[11px] text-slate-500">
+                Connect Google OAuth below or paste Service Account JSON to authorize uploads.
+              </span>
+            )}
+            {driveStatusInfo?.hasOAuthClient && (
+              <a
+                href="/api/admin/integrations/google-drive/oauth/start"
+                className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+              >
+                {driveStatusInfo.hasCredentials && driveStatusInfo.authMode === "OAUTH_REFRESH"
+                  ? "Reconnect Google Drive (OAuth)"
+                  : "Connect Google Drive (OAuth)"}
+              </a>
+            )}
+          </div>
           <button
             type="submit"
             disabled={savingDriveConfig}
@@ -1051,7 +1079,8 @@ export function AdminTalentPipelinePanel({
                     {r.createdAt ? ` · ${new Date(r.createdAt).toLocaleString()}` : ""}
                   </span>
                   {r.meetings?.[0]?.meetingLink && (() => {
-                    const rawLink = String(r.meetings[0].meetingLink || "").trim();
+                    const mt = r.meetings[0];
+                    const rawLink = String(mt.externalMeetingUrl || mt.meetingLink || "").trim();
                     const isExternal = /^https?:\/\//i.test(rawLink);
                     const codeMatch = rawLink.match(/(3way-[a-z0-9-]+|mgmt-[a-z0-9-]+)$/i);
                     const href = isExternal
@@ -1059,15 +1088,58 @@ export function AdminTalentPipelinePanel({
                       : codeMatch
                         ? `/admin/meeting/${codeMatch[1]}`
                         : rawLink;
+                    const platLabel = mt.meetingPlatform
+                      ? getLiveMeetingPlatformLabel(mt.meetingPlatform, rawLink)
+                      : isExternal
+                        ? "Third-Party Meeting"
+                        : "Management Room";
                     return (
-                      <a
-                        href={href}
-                        target={isExternal ? "_blank" : undefined}
-                        rel={isExternal ? "noopener noreferrer" : undefined}
-                        className="inline-flex items-center gap-1 font-bold text-[#1D4ED8] hover:underline"
-                      >
-                        {isExternal ? "Open Third-Party Meeting →" : "Join Management Room →"}
-                      </a>
+                      <div className="w-full mt-1.5 rounded-lg border border-indigo-200 bg-indigo-50/60 px-2.5 py-2 text-[11px] text-slate-700 space-y-0.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold text-indigo-950">
+                            Step 4 ({platLabel}) · {mt.status}
+                          </span>
+                          <a
+                            href={href}
+                            target={isExternal ? "_blank" : undefined}
+                            rel={isExternal ? "noopener noreferrer" : undefined}
+                            className="inline-flex items-center gap-1 rounded-full bg-[#1D4ED8] px-2.5 py-0.5 text-[10px] font-bold text-white hover:bg-[#0A192F]"
+                          >
+                            Join {isExternal ? platLabel : "Room"} →
+                          </a>
+                        </div>
+                        <div className="truncate">
+                          <strong>Link:</strong>{" "}
+                          <a
+                            href={href}
+                            target={isExternal ? "_blank" : undefined}
+                            rel={isExternal ? "noopener noreferrer" : undefined}
+                            className="text-[#1D4ED8] underline break-all"
+                          >
+                            {rawLink}
+                          </a>
+                        </div>
+                        {(mt.externalMeetingId || mt.externalMeetingPassword) && (
+                          <div className="flex flex-wrap gap-3">
+                            {mt.externalMeetingId && (
+                              <span>
+                                <strong>Meeting ID:</strong>{" "}
+                                <code className="font-mono bg-white px-1 rounded border border-slate-200">
+                                  {mt.externalMeetingId}
+                                </code>
+                              </span>
+                            )}
+                            {mt.externalMeetingPassword && (
+                              <span>
+                                <strong>Password:</strong>{" "}
+                                <code className="font-mono bg-white px-1 rounded border border-slate-200">
+                                  {mt.externalMeetingPassword}
+                                </code>
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     );
                   })()}
                   {r.interviews?.find((iv: any) => iv.driveFileUrl || iv.recordingUrl) && (() => {
@@ -1095,6 +1167,82 @@ export function AdminTalentPipelinePanel({
                     );
                   })()}
                 </div>
+                {(() => {
+                  const liveIv = r.interviews?.find(
+                    (iv: any) =>
+                      iv.interviewMode === "LIVE" &&
+                      (iv.externalMeetingUrl || iv.meetingUrl || iv.meetingCode)
+                  );
+                  if (!liveIv) return null;
+                  const joinHref =
+                    liveIv.externalMeetingUrl ||
+                    (liveIv.meetingCode ? `/admin/meeting/${liveIv.meetingCode}` : liveIv.meetingUrl);
+                  const isExt = Boolean(liveIv.externalMeetingUrl);
+                  const platformLabel = isExt
+                    ? getLiveMeetingPlatformLabel(liveIv.meetingPlatform, liveIv.externalMeetingUrl)
+                    : "Via Codos Live Meeting";
+                  return (
+                    <div className="mt-2 rounded-xl border border-sky-200 bg-sky-50/60 p-3 text-xs space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-full bg-[#0A192F] text-sky-200 px-2.5 py-0.5 text-[10px] font-bold uppercase">
+                            Step 3: {platformLabel}
+                          </span>
+                          <span className="rounded-full bg-white border border-sky-200 text-[#1D4ED8] px-2 py-0.5 text-[10px] font-bold">
+                            {liveIv.status}
+                          </span>
+                        </div>
+                        {joinHref && (
+                          <a
+                            href={joinHref}
+                            target={isExt ? "_blank" : undefined}
+                            rel={isExt ? "noopener noreferrer" : undefined}
+                            className="inline-flex items-center gap-1 rounded-full bg-[#1D4ED8] px-3 py-1 text-[11px] font-bold text-white hover:bg-[#0A192F] transition"
+                          >
+                            <Video className="h-3 w-3" />
+                            Join {isExt ? platformLabel : "Meeting Room"}
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
+                      </div>
+                      <MeetingTimeWithAllTimezones
+                        scheduledSlot={liveIv.scheduledSlot}
+                        timezone={liveIv.timezone}
+                      />
+                      {isExt && (
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-700 pt-0.5">
+                          <span className="break-all">
+                            <strong>Link:</strong>{" "}
+                            <a
+                              href={liveIv.externalMeetingUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[#1D4ED8] underline font-medium"
+                            >
+                              {liveIv.externalMeetingUrl}
+                            </a>
+                          </span>
+                          {liveIv.externalMeetingId && (
+                            <span>
+                              <strong>ID:</strong>{" "}
+                              <code className="font-mono bg-white border border-slate-200 px-1.5 py-0.5 rounded">
+                                {liveIv.externalMeetingId}
+                              </code>
+                            </span>
+                          )}
+                          {liveIv.externalMeetingPassword && (
+                            <span>
+                              <strong>Password:</strong>{" "}
+                              <code className="font-mono bg-white border border-slate-200 px-1.5 py-0.5 rounded">
+                                {liveIv.externalMeetingPassword}
+                              </code>
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {r.stage === "REQUESTED" ? (

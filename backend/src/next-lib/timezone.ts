@@ -83,21 +83,52 @@ const FALLBACK_TIMEZONES: string[] = [
   "Pacific/Auckland",
 ];
 
+const validTzCache = new Map<string, boolean>();
+const offsetFormatterCache = new Map<string, Intl.DateTimeFormat>();
+const slotFormatterCache = new Map<string, Intl.DateTimeFormat>();
+const instantFormatterCache = new Map<string, Intl.DateTimeFormat>();
+const shortFormatterCache = new Map<string, Intl.DateTimeFormat>();
+const allTimezoneOptionsCache = new Map<string, TimezoneOption[]>();
+let cachedRawZoneIds: string[] | null = null;
+let cachedDetectedTz: string | null = null;
+
+function getCachedFormatter(
+  cache: Map<string, Intl.DateTimeFormat>,
+  key: string,
+  options: Intl.DateTimeFormatOptions
+): Intl.DateTimeFormat {
+  let fmt = cache.get(key);
+  if (!fmt) {
+    if (cache.size > 600) cache.clear();
+    fmt = new Intl.DateTimeFormat("en-US", options);
+    cache.set(key, fmt);
+  }
+  return fmt;
+}
+
 export function isValidIanaTimezone(timeZone: string): boolean {
   const clean = String(timeZone || "").trim();
   if (!clean) return false;
+  const cached = validTzCache.get(clean);
+  if (cached !== undefined) return cached;
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: clean });
+    validTzCache.set(clean, true);
     return true;
   } catch {
+    validTzCache.set(clean, false);
     return false;
   }
 }
 
 export function detectLocalTimezone(): string {
+  if (cachedDetectedTz) return cachedDetectedTz;
   try {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    if (tz && isValidIanaTimezone(tz)) return tz;
+    if (tz && isValidIanaTimezone(tz)) {
+      cachedDetectedTz = tz;
+      return tz;
+    }
   } catch {
     // Fallback below
   }
@@ -105,6 +136,7 @@ export function detectLocalTimezone(): string {
 }
 
 export function getRawIanaTimezoneIds(): string[] {
+  if (cachedRawZoneIds) return cachedRawZoneIds;
   const intlWithSupported = Intl as typeof Intl & {
     supportedValuesOf?: (key: string) => string[];
   };
@@ -117,7 +149,8 @@ export function getRawIanaTimezoneIds(): string[] {
     raw = [];
   }
   const combined = new Set<string>(["UTC", ...(raw.length > 0 ? raw : FALLBACK_TIMEZONES)]);
-  return Array.from(combined);
+  cachedRawZoneIds = Array.from(combined);
+  return cachedRawZoneIds;
 }
 
 /**
@@ -128,7 +161,7 @@ export function getTimeZoneOffsetMinutes(timeZone: string, date: Date = new Date
   const safeTz = isValidIanaTimezone(timeZone) ? timeZone : "UTC";
   if (safeTz === "UTC" || safeTz === "Etc/UTC" || safeTz === "GMT") return 0;
 
-  const formatter = new Intl.DateTimeFormat("en-US", {
+  const formatter = getCachedFormatter(offsetFormatterCache, safeTz, {
     timeZone: safeTz,
     year: "numeric",
     month: "2-digit",
@@ -170,9 +203,14 @@ export function formatUtcOffsetLabel(offsetMinutes: number): string {
 }
 
 export function getAllTimezoneOptions(referenceDate: Date = new Date()): TimezoneOption[] {
+  const safeDate = Number.isNaN(referenceDate.getTime()) ? new Date() : referenceDate;
+  const dayKey = safeDate.toISOString().slice(0, 10);
+  const cached = allTimezoneOptionsCache.get(dayKey);
+  if (cached) return cached;
+
   const ids = getRawIanaTimezoneIds();
   const list: TimezoneOption[] = ids.map((id) => {
-    const offsetMinutes = getTimeZoneOffsetMinutes(id, referenceDate);
+    const offsetMinutes = getTimeZoneOffsetMinutes(id, safeDate);
     const offsetLabel = formatUtcOffsetLabel(offsetMinutes);
     return {
       id,
@@ -182,12 +220,16 @@ export function getAllTimezoneOptions(referenceDate: Date = new Date()): Timezon
     };
   });
 
-  return list.sort((a, b) => {
+  list.sort((a, b) => {
     if (a.offsetMinutes !== b.offsetMinutes) return a.offsetMinutes - b.offsetMinutes;
     if (a.id === "UTC") return -1;
     if (b.id === "UTC") return 1;
     return a.id.localeCompare(b.id);
   });
+
+  if (allTimezoneOptionsCache.size > 12) allTimezoneOptionsCache.clear();
+  allTimezoneOptionsCache.set(dayKey, list);
+  return list;
 }
 
 /**
@@ -199,7 +241,7 @@ export function getLocalSlotInputValue(dateInput: Date | string, timeZone: strin
   if (Number.isNaN(date.getTime())) return "";
   const safeTz = isValidIanaTimezone(timeZone) ? timeZone : "UTC";
 
-  const parts = new Intl.DateTimeFormat("en-US", {
+  const parts = getCachedFormatter(slotFormatterCache, safeTz, {
     timeZone: safeTz,
     year: "numeric",
     month: "2-digit",
@@ -262,17 +304,22 @@ export function formatInstantInTimezone(
   const date = typeof instantInput === "string" ? new Date(instantInput) : instantInput;
   if (Number.isNaN(date.getTime())) return String(instantInput || "");
   const safeTz = isValidIanaTimezone(timeZone) ? timeZone : "UTC";
+  const includeZoneName = options?.includeZoneName !== false;
 
-  return new Intl.DateTimeFormat("en-US", {
-    timeZone: safeTz,
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true,
-    ...(options?.includeZoneName !== false ? { timeZoneName: "short" } : {}),
-  }).format(date);
+  return getCachedFormatter(
+    instantFormatterCache,
+    `${safeTz}|${includeZoneName ? "1" : "0"}`,
+    {
+      timeZone: safeTz,
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+      ...(includeZoneName ? { timeZoneName: "short" } : {}),
+    }
+  ).format(date);
 }
 
 export function getWorldTimeConversions(
@@ -286,7 +333,7 @@ export function getWorldTimeConversions(
   return uniqueZones.map((tz) => {
     const offsetLabel = formatUtcOffsetLabel(getTimeZoneOffsetMinutes(tz, date));
     const formatted = formatInstantInTimezone(date, tz);
-    const shortTime = new Intl.DateTimeFormat("en-US", {
+    const shortTime = getCachedFormatter(shortFormatterCache, tz, {
       timeZone: tz,
       weekday: "short",
       month: "short",
@@ -318,7 +365,7 @@ export function getAllTimezoneConversions(
 
   return options.map((opt) => {
     const formatted = formatInstantInTimezone(date, opt.id);
-    const shortTime = new Intl.DateTimeFormat("en-US", {
+    const shortTime = getCachedFormatter(shortFormatterCache, opt.id, {
       timeZone: opt.id,
       weekday: "short",
       month: "short",
@@ -334,6 +381,27 @@ export function getAllTimezoneConversions(
       shortTime,
     };
   });
+}
+
+export const SRI_LANKA_TIMEZONE = "Asia/Colombo";
+
+export function formatMeetingScheduleSummary(
+  instantInput: Date | string,
+  clientTimezone?: string | null
+): {
+  clientTimezone: string;
+  clientTimeLabel: string;
+  lkTimeLabel: string;
+  utcTimeLabel: string;
+} {
+  const safeClientTz =
+    clientTimezone && isValidIanaTimezone(clientTimezone) ? clientTimezone.trim() : "UTC";
+  return {
+    clientTimezone: safeClientTz,
+    clientTimeLabel: `${formatInstantInTimezone(instantInput, safeClientTz)} (${safeClientTz})`,
+    lkTimeLabel: `${formatInstantInTimezone(instantInput, SRI_LANKA_TIMEZONE)} (LK Time · Asia/Colombo)`,
+    utcTimeLabel: `${formatInstantInTimezone(instantInput, "UTC")} (UTC)`,
+  };
 }
 
 export function getExternalMeetingPlatformLabel(rawUrl: string | null | undefined): string | null {

@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { verifyPassword, signClientToken, CLIENT_COOKIE, SESSION_MAX_AGE_SECONDS } from "@/lib/auth";
+import { dispatchEmail } from "@/lib/email";
+import { createPortalNotifications, lookupAdminNotifyEmail } from "@/lib/notifications";
+import { formatInstantInTimezone, SRI_LANKA_TIMEZONE } from "@/lib/timezone";
 import {
   checkLoginLockout,
   checkRateLimit,
@@ -42,6 +45,49 @@ export async function POST(req: NextRequest) {
     }
 
     clearLoginFailures(lockKey);
+
+    try {
+      const [adminEmail, activePipes] = await Promise.all([
+        lookupAdminNotifyEmail(),
+        prisma.profileRequest.findMany({
+          where: {
+            clientId: client.id,
+            stage: { notIn: ["REJECTED", "RELEASED"] },
+          },
+          select: {
+            stage: true,
+            talent: { select: { profileCode: true } },
+          },
+          take: 10,
+          orderBy: { updatedAt: "desc" },
+        }),
+      ]);
+      const lkTime = formatInstantInTimezone(new Date(), SRI_LANKA_TIMEZONE);
+      const pipeSummary =
+        activePipes.length > 0
+          ? activePipes.map((p) => `${p.talent.profileCode} (${p.stage})`).join(", ")
+          : "No active pipeline requests yet";
+
+      await dispatchEmail({
+        toEmail: adminEmail,
+        subject: `Client Portal Login: ${client.companyName} (${client.name})`,
+        bodyText: `A client signed in to the Via Codos Client Portal / Pipeline.\n\nClient: ${client.name} (${client.email})\nCompany: ${client.companyName}\nVerification Status: ${client.verificationStatus}\nActive Pipeline: ${pipeSummary}\nLogin Time (Sri Lanka / LK): ${lkTime} (Asia/Colombo)\nIP Address: ${ip}\n\nOpen /admin?tab=PIPELINE to view their pipeline.`,
+        relatedEntity: `ClientUser:${client.id}`,
+      });
+
+      await createPortalNotifications([
+        {
+          recipientRole: "ADMIN",
+          recipientId: "ALL_ADMINS",
+          category: "PIPELINE",
+          title: `Client Login: ${client.companyName}`,
+          message: `${client.name} (${client.email}) signed into Client Portal at ${lkTime} (LK Time). Pipeline: ${pipeSummary}.`,
+          linkUrl: "/admin?tab=PIPELINE",
+        },
+      ]);
+    } catch (notifyErr) {
+      console.error("Client login notification warning:", notifyErr);
+    }
 
     const token = await signClientToken({
       clientId: client.id,

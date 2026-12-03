@@ -1,5 +1,8 @@
+import fs from "node:fs/promises";
+import path from "node:path";
 import nodemailer from "nodemailer";
 import { prisma } from "./prisma";
+import { readFileBytes, type StorageBucket } from "./storage";
 
 interface SendEmailParams {
   toEmail: string;
@@ -23,6 +26,36 @@ export async function dispatchEmail(params: SendEmailParams) {
 
   if (host && user && pass) {
     try {
+      let attachmentItem: { filename: string; path?: string; content?: Buffer } | undefined;
+      if (params.attachmentPath) {
+        try {
+          await fs.access(params.attachmentPath);
+          attachmentItem = {
+            filename: params.attachmentName || "document.pdf",
+            path: params.attachmentPath,
+          };
+        } catch {
+          const normalized = params.attachmentPath.replace(/\\/g, "/");
+          const bucketMatch = normalized.match(
+            /\/(uploads|cvs|interviews|custom-cvs|signed-pdfs|invoices|payslips)\/([^/]+)$/
+          );
+          if (bucketMatch) {
+            try {
+              const buf = await readFileBytes(
+                bucketMatch[1] as StorageBucket,
+                bucketMatch[2]
+              );
+              attachmentItem = {
+                filename: params.attachmentName || bucketMatch[2],
+                content: buf,
+              };
+            } catch {
+              // Send email without attachment rather than failing SMTP on missing /tmp file
+            }
+          }
+        }
+      }
+
       const transporter = nodemailer.createTransport({
         host,
         port,
@@ -35,14 +68,7 @@ export async function dispatchEmail(params: SendEmailParams) {
         cc: params.ccEmail,
         subject: params.subject,
         text: params.bodyText,
-        attachments: params.attachmentPath
-          ? [
-              {
-                filename: params.attachmentName || "signed-agreement.pdf",
-                path: params.attachmentPath,
-              },
-            ]
-          : undefined,
+        attachments: attachmentItem ? [attachmentItem] : undefined,
       });
       status = "SENT";
     } catch (err) {

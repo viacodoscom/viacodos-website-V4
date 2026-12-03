@@ -95,6 +95,7 @@ export function SiteHeader({
               <Link
                 key={item.id}
                 href={item.href}
+                prefetch={false}
                 target={item.openInNewTab ? "_blank" : undefined}
                 className={`whitespace-nowrap px-1.5 2xl:px-2 py-1.5 rounded-lg text-[11.5px] 2xl:text-[13px] font-medium transition ${
                   active
@@ -108,74 +109,75 @@ export function SiteHeader({
           })}
         </nav>
 
-        {/* Right Actions */}
-        <div className="hidden xl:flex items-center gap-1.5 shrink-0 whitespace-nowrap">
-          {loggedInUser ? (
-            <div className="inline-flex items-center gap-1 text-[11.5px] 2xl:text-xs font-semibold">
-              {notificationScope && (
-                <PortalNotificationsPanel scope={notificationScope} variant="light" />
-              )}
-              {inLiveSession ? (
-                <a
-                  href={loggedInUser.href}
-                  title={`Signed in as ${loggedInUser.name}`}
-                  className="inline-flex items-center gap-1 px-1.5 py-1.5 rounded-lg text-[#0A192F] hover:bg-slate-100 transition"
-                >
-                  <User className="h-3.5 w-3.5 text-[#0A192F] shrink-0" />
-                  <span className="truncate max-w-[85px] 2xl:max-w-[125px]">{loggedInUser.name}</span>
-                </a>
-              ) : (
-                <Link
-                  href={loggedInUser.href}
-                  title={`Signed in as ${loggedInUser.name}`}
-                  className="inline-flex items-center gap-1 px-1.5 py-1.5 rounded-lg text-[#0A192F] hover:bg-slate-100 transition"
-                >
-                  <User className="h-3.5 w-3.5 text-[#0A192F] shrink-0" />
-                  <span className="truncate max-w-[85px] 2xl:max-w-[125px]">{loggedInUser.name}</span>
-                </Link>
-              )}
-              <span className="h-3.5 w-px bg-slate-300" aria-hidden="true" />
-              <button
-                type="button"
-                onClick={() => setLogoutModalOpen(true)}
-                className="px-1.5 py-1.5 rounded-lg text-slate-600 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
-              >
-                Logout
-              </button>
-            </div>
-          ) : (
-            <>
-              <Link
-                href="/engineer/login"
-                className="px-2 py-1.5 text-xs font-semibold text-slate-600 hover:text-[#0A192F] transition"
-              >
-                Engineer Portal
-              </Link>
-              <Link
-                href="/portal"
-                className="rounded-full border border-slate-300 px-3 py-1.5 text-xs font-semibold text-[#0A0F1A] hover:border-[#0A192F] transition"
-              >
-                Client Login
-              </Link>
-            </>
-          )}
-          <Link
-            href="/talent"
-            className="rounded-full bg-[#0A192F] px-3 py-1.5 text-[11.5px] 2xl:text-xs font-semibold text-white shadow-sm hover:bg-[#1E3A8A] transition"
-          >
-            Request Engineers
-          </Link>
-        </div>
-
-        {/* Mobile / Compact Desktop Toggle */}
-        <div className="xl:hidden flex items-center gap-1.5 shrink-0">
+        {/* Right Actions (Single notification instance shared across desktop & mobile) */}
+        <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
           {notificationScope && (
             <PortalNotificationsPanel scope={notificationScope} variant="light" />
           )}
+
+          <div className="hidden xl:flex items-center gap-1.5">
+            {loggedInUser ? (
+              <div className="inline-flex items-center gap-1 text-[11.5px] 2xl:text-xs font-semibold">
+                {inLiveSession ? (
+                  <a
+                    href={loggedInUser.href}
+                    title={`Signed in as ${loggedInUser.name}`}
+                    className="inline-flex items-center gap-1 px-1.5 py-1.5 rounded-lg text-[#0A192F] hover:bg-slate-100 transition"
+                  >
+                    <User className="h-3.5 w-3.5 text-[#0A192F] shrink-0" />
+                    <span className="truncate max-w-[85px] 2xl:max-w-[125px]">{loggedInUser.name}</span>
+                  </a>
+                ) : (
+                  <Link
+                    href={loggedInUser.href}
+                    prefetch={false}
+                    title={`Signed in as ${loggedInUser.name}`}
+                    className="inline-flex items-center gap-1 px-1.5 py-1.5 rounded-lg text-[#0A192F] hover:bg-slate-100 transition"
+                  >
+                    <User className="h-3.5 w-3.5 text-[#0A192F] shrink-0" />
+                    <span className="truncate max-w-[85px] 2xl:max-w-[125px]">{loggedInUser.name}</span>
+                  </Link>
+                )}
+                <span className="h-3.5 w-px bg-slate-300" aria-hidden="true" />
+                <button
+                  type="button"
+                  onClick={() => setLogoutModalOpen(true)}
+                  className="px-1.5 py-1.5 rounded-lg text-slate-600 hover:text-red-600 hover:bg-red-50 transition cursor-pointer"
+                >
+                  Logout
+                </button>
+              </div>
+            ) : (
+              <>
+                <Link
+                  href="/engineer/login"
+                  prefetch={false}
+                  className="px-2 py-1.5 text-xs font-semibold text-slate-600 hover:text-[#0A192F] transition"
+                >
+                  Engineer Portal
+                </Link>
+                <Link
+                  href="/portal"
+                  prefetch={false}
+                  className="rounded-full border border-slate-300 px-3 py-1.5 text-xs font-semibold text-[#0A0F1A] hover:border-[#0A192F] transition"
+                >
+                  Client Login
+                </Link>
+              </>
+            )}
+            <Link
+              href="/talent"
+              prefetch={false}
+              className="rounded-full bg-[#0A192F] px-3 py-1.5 text-[11.5px] 2xl:text-xs font-semibold text-white shadow-sm hover:bg-[#1E3A8A] transition"
+            >
+              Request Engineers
+            </Link>
+          </div>
+
           <button
             type="button"
             onClick={() => setMobileOpen(!mobileOpen)}
-            className="rounded-lg border border-slate-200 p-2 text-[#0A192F]"
+            className="xl:hidden rounded-lg border border-slate-200 p-2 text-[#0A192F]"
             aria-label="Toggle menu"
           >
             {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}

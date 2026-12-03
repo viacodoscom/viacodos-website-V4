@@ -218,6 +218,14 @@ export function OnlineMeetingRoom({
   >(new Map());
   const wrappedTargetsSentRef = useRef<Map<string, string>>(new Map());
   const peersRef = useRef<PeerMedia[]>([]);
+  const triggerPollRef = useRef<(() => void) | null>(null);
+  const recordDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
+  const recordMicSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const meetingRecorderRef = useRef<MediaRecorder | null>(null);
+  const meetingChunksRef = useRef<Blob[]>([]);
+  const recordCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const recordImgCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const [isRecordingMeeting, setIsRecordingMeeting] = useState(false);
 
   const ensureRoomCryptoReady = useCallback(async (): Promise<{
     identity: E2eeKeyPairRecord | null;
@@ -362,6 +370,13 @@ export function OnlineMeetingRoom({
           const src = ctx.createBufferSource();
           src.buffer = decoded;
           src.connect(ctx.destination);
+          if (recordDestRef.current) {
+            try {
+              src.connect(recordDestRef.current);
+            } catch {
+              // Ignore if audio dest from different context
+            }
+          }
           if (
             nextPlayTimeRef.current < ctx.currentTime ||
             nextPlayTimeRef.current - ctx.currentTime > 2.5
@@ -603,17 +618,39 @@ export function OnlineMeetingRoom({
       }
     };
 
-    void poll();
-    const timer = setInterval(() => void poll(), 500);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let inFlight = false;
+    const scheduleNext = () => {
+      if (cancelled || isLeavingRef.current) return;
+      timer = setTimeout(() => void runPoll(), 450);
+    };
+    const runPoll = async () => {
+      if (cancelled || isLeavingRef.current || inFlight) return;
+      inFlight = true;
+      try {
+        await poll();
+      } finally {
+        inFlight = false;
+        scheduleNext();
+      }
+    };
+    triggerPollRef.current = () => {
+      if (timer) clearTimeout(timer);
+      void runPoll();
+    };
+
+    void runPoll();
     const onVisible = () => {
       if (document.visibilityState === "visible") {
-        void poll();
+        if (timer) clearTimeout(timer);
+        void runPoll();
       }
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      triggerPollRef.current = null;
+      if (timer) clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [
@@ -627,63 +664,69 @@ export function OnlineMeetingRoom({
     roomTicket,
   ]);
 
-  // Capture, encrypt locally with AES-256-GCM, & sync camera / screen frames periodically
+  // Capture, encrypt locally with AES-256-GCM, & sync camera / screen frames without overlapping requests
   useEffect(() => {
     if (!camEnabled && !screenEnabled) return;
     let cancelled = false;
+    let inFlight = false;
     const syncFrames = async () => {
-      if (cancelled) return;
-      const { identity, mediaKey } = await ensureRoomCryptoReady();
-      let frameDataUrl: string | null = null;
-      let screenDataUrl: string | null = null;
+      if (cancelled || inFlight) return;
+      inFlight = true;
+      try {
+        const { identity, mediaKey } = await ensureRoomCryptoReady();
+        let frameDataUrl: string | null = null;
+        let screenDataUrl: string | null = null;
 
-      if (camEnabled && localCamRef.current && localCamRef.current.readyState >= 2) {
-        if (!camCanvasRef.current) {
-          camCanvasRef.current = document.createElement("canvas");
-          camCanvasRef.current.width = 640;
-          camCanvasRef.current.height = 360;
+        if (camEnabled && localCamRef.current && localCamRef.current.readyState >= 2) {
+          if (!camCanvasRef.current) {
+            camCanvasRef.current = document.createElement("canvas");
+            camCanvasRef.current.width = 480;
+            camCanvasRef.current.height = 270;
+          }
+          const ctx = camCanvasRef.current.getContext("2d");
+          if (ctx) {
+            ctx.drawImage(localCamRef.current, 0, 0, 480, 270);
+            const rawFrame = camCanvasRef.current.toDataURL("image/webp", 0.5);
+            frameDataUrl = mediaKey
+              ? await encryptCompactPayloadWithAesKey(rawFrame, mediaKey)
+              : rawFrame;
+          }
         }
-        const ctx = camCanvasRef.current.getContext("2d");
-        if (ctx) {
-          ctx.drawImage(localCamRef.current, 0, 0, 640, 360);
-          const rawFrame = camCanvasRef.current.toDataURL("image/webp", 0.62);
-          frameDataUrl = mediaKey
-            ? await encryptCompactPayloadWithAesKey(rawFrame, mediaKey)
-            : rawFrame;
+
+        if (screenEnabled && localScreenRef.current && localScreenRef.current.readyState >= 2) {
+          if (!screenCanvasRef.current) {
+            screenCanvasRef.current = document.createElement("canvas");
+            screenCanvasRef.current.width = 640;
+            screenCanvasRef.current.height = 360;
+          }
+          const ctx = screenCanvasRef.current.getContext("2d");
+          if (ctx) {
+            ctx.drawImage(localScreenRef.current, 0, 0, 640, 360);
+            const rawScreen = screenCanvasRef.current.toDataURL("image/webp", 0.52);
+            screenDataUrl = mediaKey
+              ? await encryptCompactPayloadWithAesKey(rawScreen, mediaKey)
+              : rawScreen;
+          }
         }
+
+        if (cancelled) return;
+        await postRoom({
+          action: "SYNC_MEDIA",
+          isVideoActive: camEnabled,
+          isScreenSharing: screenEnabled,
+          ...(identity
+            ? { e2eePublicKey: identity.publicKeyJwk, e2eeKeyId: identity.keyId }
+            : {}),
+          ...(frameDataUrl ? { frameDataUrl } : {}),
+          ...(screenDataUrl ? { screenDataUrl } : {}),
+        });
+      } finally {
+        inFlight = false;
       }
-
-      if (screenEnabled && localScreenRef.current && localScreenRef.current.readyState >= 2) {
-        if (!screenCanvasRef.current) {
-          screenCanvasRef.current = document.createElement("canvas");
-          screenCanvasRef.current.width = 640;
-          screenCanvasRef.current.height = 360;
-        }
-        const ctx = screenCanvasRef.current.getContext("2d");
-        if (ctx) {
-          ctx.drawImage(localScreenRef.current, 0, 0, 640, 360);
-          const rawScreen = screenCanvasRef.current.toDataURL("image/webp", 0.62);
-          screenDataUrl = mediaKey
-            ? await encryptCompactPayloadWithAesKey(rawScreen, mediaKey)
-            : rawScreen;
-        }
-      }
-
-      if (cancelled) return;
-      void postRoom({
-        action: "SYNC_MEDIA",
-        isVideoActive: camEnabled,
-        isScreenSharing: screenEnabled,
-        ...(identity
-          ? { e2eePublicKey: identity.publicKeyJwk, e2eeKeyId: identity.keyId }
-          : {}),
-        ...(frameDataUrl ? { frameDataUrl } : {}),
-        ...(screenDataUrl ? { screenDataUrl } : {}),
-      });
     };
 
-    const initialTimer = setTimeout(() => void syncFrames(), 250);
-    const timer = setInterval(() => void syncFrames(), 900);
+    const initialTimer = setTimeout(() => void syncFrames(), 200);
+    const timer = setInterval(() => void syncFrames(), 650);
 
     return () => {
       cancelled = true;
@@ -691,6 +734,139 @@ export function OnlineMeetingRoom({
       clearInterval(timer);
     };
   }, [camEnabled, ensureRoomCryptoReady, postRoom, screenEnabled]);
+
+  // Host (Client or Manager): record meeting stage video & mixed audio so recordings save reliably & sync to Drive
+  useEffect(() => {
+    const canHostRecord =
+      portalContext !== "engineer" &&
+      initialRole !== "engineer" &&
+      selfInfo?.role !== "engineer";
+    if (!canHostRecord || meetingMeta?.meetingStatus === "COMPLETED") return;
+    if (!camEnabled && !screenEnabled && !micEnabled && peers.length === 0) return;
+
+    if (!recordCanvasRef.current) {
+      recordCanvasRef.current = document.createElement("canvas");
+      recordCanvasRef.current.width = 640;
+      recordCanvasRef.current.height = 360;
+    }
+
+    const canvas = recordCanvasRef.current;
+    const ctx2d = canvas.getContext("2d");
+    const drawCompositeFrame = () => {
+      if (!ctx2d) return;
+      ctx2d.fillStyle = "#0A192F";
+      ctx2d.fillRect(0, 0, canvas.width, canvas.height);
+
+      const activeScreenPeer = peersRef.current.find((p) => p.isScreenSharing && p.screenDataUrl);
+      const activeCamPeer = peersRef.current.find((p) => p.isVideoActive && p.frameDataUrl);
+
+      if (screenEnabled && localScreenRef.current && localScreenRef.current.readyState >= 2) {
+        ctx2d.drawImage(localScreenRef.current, 0, 0, canvas.width, canvas.height);
+      } else if (activeScreenPeer?.screenDataUrl) {
+        let img = recordImgCacheRef.current.get(`scr:${activeScreenPeer.sessionKey}`);
+        if (!img) {
+          img = new Image();
+          recordImgCacheRef.current.set(`scr:${activeScreenPeer.sessionKey}`, img);
+        }
+        if (img.src !== activeScreenPeer.screenDataUrl) img.src = activeScreenPeer.screenDataUrl;
+        if (img.complete && img.naturalWidth > 0) {
+          ctx2d.drawImage(img, 0, 0, canvas.width, canvas.height);
+        }
+      } else if (activeCamPeer?.frameDataUrl) {
+        let img = recordImgCacheRef.current.get(`cam:${activeCamPeer.sessionKey}`);
+        if (!img) {
+          img = new Image();
+          recordImgCacheRef.current.set(`cam:${activeCamPeer.sessionKey}`, img);
+        }
+        if (img.src !== activeCamPeer.frameDataUrl) img.src = activeCamPeer.frameDataUrl;
+        if (img.complete && img.naturalWidth > 0) {
+          ctx2d.drawImage(img, 0, 0, canvas.width, canvas.height);
+        }
+      } else if (camEnabled && localCamRef.current && localCamRef.current.readyState >= 2) {
+        ctx2d.drawImage(localCamRef.current, 0, 0, canvas.width, canvas.height);
+      } else {
+        ctx2d.fillStyle = "#E2E8F0";
+        ctx2d.font = "bold 16px sans-serif";
+        ctx2d.fillText(`Via Codos Live Meeting (${roomCode})`, 24, 170);
+        ctx2d.font = "12px sans-serif";
+        ctx2d.fillStyle = "#94A3B8";
+        ctx2d.fillText(`${peersRef.current.length + 1} participant(s) connected`, 24, 196);
+      }
+
+      if (camEnabled && localCamRef.current && localCamRef.current.readyState >= 2 && (activeCamPeer || activeScreenPeer || screenEnabled)) {
+        ctx2d.drawImage(localCamRef.current, canvas.width - 156, canvas.height - 94, 144, 82);
+      }
+    };
+
+    const drawTimer = setInterval(drawCompositeFrame, 200);
+
+    if (!meetingRecorderRef.current && typeof MediaRecorder !== "undefined") {
+      try {
+        drawCompositeFrame();
+        const canvasStream = canvas.captureStream(5);
+        const audioCtx = getPlaybackContext();
+        const combinedTracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
+        if (audioCtx) {
+          if (!recordDestRef.current) {
+            recordDestRef.current = audioCtx.createMediaStreamDestination();
+          }
+          if (micStreamRef.current && !recordMicSourceRef.current) {
+            const micTrack = micStreamRef.current.getAudioTracks()[0];
+            if (micTrack) {
+              const src = audioCtx.createMediaStreamSource(new MediaStream([micTrack]));
+              src.connect(recordDestRef.current);
+              recordMicSourceRef.current = src;
+            }
+          }
+          combinedTracks.push(...recordDestRef.current.stream.getAudioTracks());
+        }
+        const compositeStream = new MediaStream(combinedTracks);
+        let rec: MediaRecorder;
+        try {
+          rec = new MediaRecorder(compositeStream, {
+            videoBitsPerSecond: 240_000,
+            audioBitsPerSecond: 48_000,
+          });
+        } catch {
+          rec = new MediaRecorder(compositeStream);
+        }
+        meetingChunksRef.current = [];
+        rec.ondataavailable = (ev) => {
+          if (ev.data.size > 0) meetingChunksRef.current.push(ev.data);
+        };
+        rec.start(1000);
+        meetingRecorderRef.current = rec;
+        setIsRecordingMeeting(true);
+      } catch {
+        // Browser does not support canvas MediaRecorder
+      }
+    } else if (micStreamRef.current && !recordMicSourceRef.current && recordDestRef.current) {
+      const audioCtx = getPlaybackContext();
+      const micTrack = micStreamRef.current.getAudioTracks()[0];
+      if (audioCtx && micTrack) {
+        try {
+          const src = audioCtx.createMediaStreamSource(new MediaStream([micTrack]));
+          src.connect(recordDestRef.current);
+          recordMicSourceRef.current = src;
+        } catch {
+          // Ignore mic re-attach failure
+        }
+      }
+    }
+
+    return () => clearInterval(drawTimer);
+  }, [
+    camEnabled,
+    getPlaybackContext,
+    initialRole,
+    meetingMeta?.meetingStatus,
+    micEnabled,
+    peers.length,
+    portalContext,
+    roomCode,
+    screenEnabled,
+    selfInfo?.role,
+  ]);
 
   // Capture & transmit 16 kHz PCM/WAV voice chunks when microphone is active
   useEffect(() => {
@@ -874,7 +1050,19 @@ export function OnlineMeetingRoom({
         : text;
       const res = await postRoom({ action: "SEND_CHAT", body: outgoingBody });
       if (res?.ok) {
+        const resData = await res.json().catch(() => ({}));
+        if (resData?.message?.id) {
+          setChatMessages((prev) => [
+            ...prev.filter((m) => m.id !== resData.message.id),
+            {
+              ...resData.message,
+              decryptedBody: text,
+              isEncrypted: Boolean(identity),
+            },
+          ]);
+        }
         setChatInput("");
+        triggerPollRef.current?.();
       }
     } finally {
       setSendingChat(false);
@@ -907,19 +1095,90 @@ export function OnlineMeetingRoom({
     setFullscreen((prev) => !prev);
   };
 
+  const uploadMeetingRecordingBlob = async (blob: Blob): Promise<{
+    ok?: boolean;
+    driveFileUrl?: string | null;
+    driveUploadStatus?: string;
+    driveUploadError?: string | null;
+  } | null> => {
+    const recEndpoint =
+      portalContext === "management"
+        ? `/api/meeting/${roomCode}/recording?context=management`
+        : `/api/meeting/${roomCode}/recording?context=portal`;
+    const chunkSize = 1_800_000;
+    const totalChunks = Math.max(1, Math.ceil(blob.size / chunkSize));
+    const uploadId = `mtg_${roomCode}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    let lastJson: any = null;
+    for (let i = 0; i < totalChunks; i += 1) {
+      const slice = blob.slice(i * chunkSize, (i + 1) * chunkSize);
+      const fd = new FormData();
+      fd.append("uploadId", uploadId);
+      fd.append("chunkIndex", String(i));
+      fd.append("totalChunks", String(totalChunks));
+      fd.append("recording", slice, `meeting-${roomCode}.webm`);
+      const upRes = await fetch(recEndpoint, {
+        method: "POST",
+        credentials: "include",
+        headers: roomTicket ? { "x-vc-meeting-ticket": roomTicket } : undefined,
+        body: fd,
+      });
+      if (!upRes.ok) return null;
+      lastJson = await upRes.json().catch(() => null);
+    }
+    return lastJson;
+  };
+
+  const stopAndUploadRecordingIfActive = async () => {
+    if (!meetingRecorderRef.current || meetingRecorderRef.current.state === "inactive") {
+      return null;
+    }
+    const rec = meetingRecorderRef.current;
+    await new Promise<void>((resolve) => {
+      const timeout = setTimeout(() => resolve(), 2500);
+      rec.onstop = () => {
+        clearTimeout(timeout);
+        resolve();
+      };
+      try {
+        rec.stop();
+      } catch {
+        clearTimeout(timeout);
+        resolve();
+      }
+    });
+    setIsRecordingMeeting(false);
+    if (meetingChunksRef.current.length > 0) {
+      const videoBlob = new Blob(meetingChunksRef.current, { type: "video/webm" });
+      meetingChunksRef.current = [];
+      if (videoBlob.size > 0) {
+        return uploadMeetingRecordingBlob(videoBlob).catch(() => null);
+      }
+    }
+    return null;
+  };
+
   const handleCompleteMeeting = async () => {
     if (portalContext === "engineer" || selfInfo?.role === "engineer") return;
     setCompletingMeeting(true);
     try {
+      const recUpload = await stopAndUploadRecordingIfActive();
+
       const res = await postRoom({ action: "COMPLETE_MEETING" });
       if (res?.ok) {
         setMeetingMeta((prev) =>
           prev ? { ...prev, meetingStatus: "COMPLETED" } : prev
         );
+        const driveUrl = recUpload?.driveFileUrl || (recUpload as any)?.meta?.driveFileUrl;
+        const driveStatus = recUpload?.driveUploadStatus || (recUpload as any)?.meta?.driveUploadStatus;
+        const driveSuffix = driveUrl
+          ? " Uploaded to Google Drive."
+          : driveStatus && driveStatus !== "UPLOADED"
+            ? ` (Drive status: ${driveStatus})`
+            : "";
         setMediaNotice(
           meetingMeta?.isThreeWay
-            ? "3-Way Management Meeting completed on the platform! Step 5 (Contract & Sign-Off) is now unlocked in the Client Portal."
-            : "Meeting completed and archived on the Via Codos platform."
+            ? `3-Way Management Meeting completed & recording archived!${driveSuffix} Step 5 (Contract & Sign-Off) is now unlocked in the Client Portal.`
+            : `Meeting completed and video recording archived on the Via Codos platform.${driveSuffix}`
         );
       }
     } finally {
@@ -942,8 +1201,18 @@ export function OnlineMeetingRoom({
         ? "Return to Employer Portal"
         : "Return to Client Portal";
 
-  const handleLeaveRoom = () => {
+  const handleLeaveRoom = async () => {
     isLeavingRef.current = true;
+    const canHostArchive =
+      portalContext !== "engineer" &&
+      initialRole !== "engineer" &&
+      selfInfo?.role !== "engineer";
+    if (canHostArchive && meetingRecorderRef.current && meetingRecorderRef.current.state !== "inactive") {
+      await Promise.race([
+        stopAndUploadRecordingIfActive(),
+        new Promise((resolve) => setTimeout(resolve, 4000)),
+      ]).catch(() => {});
+    }
     camStreamRef.current?.getTracks().forEach((t) => t.stop());
     micStreamRef.current?.getTracks().forEach((t) => t.stop());
     screenStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -969,6 +1238,11 @@ export function OnlineMeetingRoom({
               }`}
             />
             Live Online Meeting Room · {roomCode}
+            {isRecordingMeeting && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 text-rose-700 px-2 py-0.5 text-[10px] font-bold">
+                <span className="h-1.5 w-1.5 rounded-full bg-rose-600 animate-pulse" /> REC
+              </span>
+            )}
             {meetingMeta?.meetingStatus && (
               <span
                 className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${

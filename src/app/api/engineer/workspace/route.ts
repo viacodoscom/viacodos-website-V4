@@ -125,6 +125,11 @@ export async function GET() {
             interviewMode: ivMeta?.interviewMode || "AI",
             meetingCode: ivMeta?.meetingCode || null,
             meetingUrl: ivMeta?.meetingCode ? `/engineer/meeting/${ivMeta.meetingCode}` : null,
+            meetingPlatform:
+              ivMeta?.meetingPlatform || (ivMeta?.interviewMode === "LIVE" ? "VIACODOS" : null),
+            externalMeetingUrl: ivMeta?.externalMeetingUrl || null,
+            externalMeetingId: ivMeta?.externalMeetingId || null,
+            externalMeetingPassword: ivMeta?.externalMeetingPassword || null,
             meetingAgenda:
               ivMeta?.interviewMode === "LIVE" ? parsedQuestions[0] || null : null,
             scheduledSlot: iv.scheduledSlot,
@@ -141,7 +146,7 @@ export async function GET() {
             driveUploadStatus: ivMeta?.driveUploadStatus || "NOT_STARTED",
           };
         }),
-        meetings: e.meetings,
+        meetings: [],
         updatedAt: e.updatedAt,
       };
     }),

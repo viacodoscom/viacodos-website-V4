@@ -2,6 +2,7 @@ import React from "react";
 import { prisma } from "@/lib/prisma";
 import { anonymizeTalentProfile } from "@/lib/sanitize";
 import { getClientSession } from "@/lib/auth";
+import { getOrSetTtlCache } from "@/lib/ttl-cache";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
 import { TalentBrowser } from "@/components/TalentBrowser";
@@ -16,21 +17,63 @@ export const metadata = buildPageMetadata({
 
 export const dynamic = "force-dynamic";
 
+const INITIAL_TALENT_PAGE_SIZE = 24;
+
 export default async function TalentPage() {
-  const [rawProfiles, domains, session, activePipelineRows] = await Promise.all([
-    prisma.talentProfile.findMany({
-      where: { status: "PUBLISHED" },
-      orderBy: [{ visibilityFlag: "asc" }, { profileCode: "asc" }],
+  const [catalog, session, activePipelineRows] = await Promise.all([
+    getOrSetTtlCache("public:talent_page", 120_000, async () => {
+      const [rawProfiles, domains, categoryGroups, industryRows] = await Promise.all([
+        prisma.talentProfile.findMany({
+          where: { status: "PUBLISHED" },
+          orderBy: [{ visibilityFlag: "asc" }, { profileCode: "asc" }],
+          take: INITIAL_TALENT_PAGE_SIZE,
+        }),
+        prisma.talentDomain.findMany({ orderBy: { sortOrder: "asc" } }),
+        prisma.talentProfile.groupBy({
+          by: ["category"],
+          where: { status: "PUBLISHED" },
+          _count: { _all: true },
+        }),
+        prisma.talentProfile.findMany({
+          where: { status: "PUBLISHED" },
+          select: { industriesJson: true },
+        }),
+      ]);
+      return { rawProfiles, domains, categoryGroups, industryRows };
     }),
-    prisma.talentDomain.findMany({ orderBy: { sortOrder: "asc" } }),
     getClientSession(),
-    prisma.profileRequest.findMany({
-      where: { stage: { notIn: ["REJECTED", "RELEASED"] } },
-      select: { talentId: true },
-      distinct: ["talentId"],
-    }),
+    getOrSetTtlCache("public:active_pipeline_talent_ids", 15_000, () =>
+      prisma.profileRequest.findMany({
+        where: { stage: { notIn: ["REJECTED", "RELEASED"] } },
+        select: { talentId: true },
+        distinct: ["talentId"],
+      })
+    ),
   ]);
+  const { rawProfiles, domains, categoryGroups, industryRows } = catalog;
   const busyTalentIds = new Set(activePipelineRows.map((r) => r.talentId));
+
+  const categoryCounts = { ALL: 0, IT: 0, MANAGEMENT: 0 };
+  for (const grp of categoryGroups) {
+    const cnt = grp._count._all;
+    categoryCounts.ALL += cnt;
+    if (grp.category === "IT") categoryCounts.IT = cnt;
+    if (grp.category === "MANAGEMENT") categoryCounts.MANAGEMENT = cnt;
+  }
+  const industrySet = new Set<string>();
+  for (const row of industryRows) {
+    try {
+      const arr = JSON.parse(row.industriesJson) as unknown[];
+      if (Array.isArray(arr)) {
+        for (const item of arr) {
+          if (typeof item === "string" && item.trim()) industrySet.add(item.trim());
+        }
+      }
+    } catch {
+      // Ignore malformed JSON
+    }
+  }
+  const allIndustries = Array.from(industrySet).sort();
 
   let verificationStatus: string | null = null;
   if (session) {
@@ -54,6 +97,10 @@ export default async function TalentPage() {
               inActivePipeline: busyTalentIds.has(p.id),
             }))}
             domains={domains}
+            totalCount={categoryCounts.ALL}
+            categoryCounts={categoryCounts}
+            initialIndustries={allIndustries}
+            pageSize={INITIAL_TALENT_PAGE_SIZE}
             isClientLoggedIn={Boolean(session)}
             clientVerificationStatus={verificationStatus}
           />

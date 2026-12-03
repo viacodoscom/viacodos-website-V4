@@ -34,6 +34,12 @@ export async function GET() {
       prisma.jobApplication.findMany({ orderBy: { createdAt: "desc" } }),
       prisma.talentProfile.findMany({
         where: { visibilityFlag: "SAMPLE", status: "PUBLISHED" },
+        select: {
+          id: true,
+          profileCode: true,
+          roleTitle: true,
+          domainName: true,
+        },
         orderBy: { profileCode: "asc" },
       }),
       prisma.signatureRequest.findMany({

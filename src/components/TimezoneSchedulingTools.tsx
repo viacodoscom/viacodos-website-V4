@@ -55,10 +55,13 @@ export function TimezoneSlotPicker({
     [slot, timezone]
   );
 
+  const resolvedDay = resolvedIso.slice(0, 10);
   const allOptions = useMemo(() => {
     const refDate = new Date(resolvedIso);
     return getAllTimezoneOptions(Number.isNaN(refDate.getTime()) ? new Date() : refDate);
-  }, [resolvedIso]);
+    // Recomputing 419 timezone offsets only when the calendar date changes keeps typing instant
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resolvedDay]);
 
   const filteredOptions = useMemo(() => {
     const q = tzFilter.trim().toLowerCase();

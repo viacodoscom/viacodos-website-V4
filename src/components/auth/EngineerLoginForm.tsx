@@ -57,6 +57,17 @@ export function EngineerLoginForm() {
           </p>
         </div>
 
+        <div className="rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-[11px] text-[#0A192F] leading-relaxed">
+          <strong>New Engineers:</strong> You must first{" "}
+          <Link
+            href="/company/careers#candidate-application-form"
+            className="font-bold text-[#1D4ED8] underline"
+          >
+            apply through the Careers page
+          </Link>{" "}
+          and create your account there. Portal access is enabled once a Via Codos Admin approves your application.
+        </div>
+
         {forgotMode ? (
           <ForgotPasswordOtpPanel
             role="ENGINEER"

@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { sanitizeRichHtml } from "@/lib/sanitize";
+import { getOrSetTtlCache } from "@/lib/ttl-cache";
 import { PublicShell } from "@/components/SiteChrome";
 import { buildPageMetadata } from "@/lib/seo";
 
@@ -29,10 +30,12 @@ export default async function CodosConsolePage({
   searchParams: Promise<{ product?: string }>;
 }) {
   const { product } = await searchParams;
-  const products = await prisma.saasProduct.findMany({
-    where: { status: "PUBLISHED" },
-    orderBy: { sortOrder: "asc" },
-  });
+  const products = await getOrSetTtlCache("public:saas_products", 120_000, () =>
+    prisma.saasProduct.findMany({
+      where: { status: "PUBLISHED" },
+      orderBy: { sortOrder: "asc" },
+    })
+  );
 
   const activeSlug = product || "skybeak";
   const activeProduct = products.find((p) => p.slug === activeSlug) || products[0];

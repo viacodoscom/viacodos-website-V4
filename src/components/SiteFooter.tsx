@@ -65,6 +65,7 @@ export function SiteFooter({
             <div className="pt-2">
               <Link
                 href={brand.codosConsoleUrl || "/codos-console"}
+                prefetch={false}
                 className="inline-flex items-center gap-2 text-xs font-semibold text-sky-300 hover:text-white transition"
               >
                 <Terminal className="h-3.5 w-3.5" />
@@ -79,7 +80,7 @@ export function SiteFooter({
             <ul className="space-y-2.5 text-sm">
               {companyLinks.map((l) => (
                 <li key={l.id}>
-                  <Link href={l.href} className="text-slate-400 hover:text-white transition">
+                  <Link href={l.href} prefetch={false} className="text-slate-400 hover:text-white transition">
                     {l.label}
                   </Link>
                 </li>
@@ -95,7 +96,7 @@ export function SiteFooter({
             <ul className="space-y-2.5 text-sm">
               {resourceLinks.map((l) => (
                 <li key={l.id}>
-                  <Link href={l.href} className="text-slate-400 hover:text-white transition">
+                  <Link href={l.href} prefetch={false} className="text-slate-400 hover:text-white transition">
                     {l.label}
                   </Link>
                 </li>
@@ -111,13 +112,13 @@ export function SiteFooter({
             <ul className="space-y-2.5 text-sm">
               {legalLinks.map((l) => (
                 <li key={l.id}>
-                  <Link href={l.href} className="text-slate-400 hover:text-white transition">
+                  <Link href={l.href} prefetch={false} className="text-slate-400 hover:text-white transition">
                     {l.label}
                   </Link>
                 </li>
               ))}
               <li>
-                <Link href="/legal" className="text-sky-400 hover:text-sky-300 transition font-medium">
+                <Link href="/legal" prefetch={false} className="text-sky-400 hover:text-sky-300 transition font-medium">
                   All Legal &amp; Policies →
                 </Link>
               </li>

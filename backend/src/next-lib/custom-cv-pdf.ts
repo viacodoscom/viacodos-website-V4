@@ -39,26 +39,55 @@ function sanitizePdfText(text: string): string {
     .replace(/[^\x20-\xFF]/g, " ");
 }
 
-function wrapText(text: string, maxChars: number): string[] {
+function wrapTextByWidth(
+  text: string,
+  font: PDFFont,
+  size: number,
+  maxWidth: number
+): string[] {
   const paragraphs = sanitizePdfText(text).split(/\r?\n/);
   const lines: string[] = [];
+
   for (const para of paragraphs) {
     const words = para.split(/\s+/).filter(Boolean);
     if (words.length === 0) {
       lines.push("");
       continue;
     }
+
     let current = "";
-    for (const w of words) {
-      if ((current + " " + w).trim().length > maxChars) {
-        if (current) lines.push(current);
-        current = w.length > maxChars ? w.slice(0, maxChars) : w;
+    for (const word of words) {
+      const candidate = current ? `${current} ${word}` : word;
+      if (font.widthOfTextAtSize(candidate, size) <= maxWidth) {
+        current = candidate;
+        continue;
+      }
+
+      if (current) {
+        lines.push(current);
+        current = "";
+      }
+
+      if (font.widthOfTextAtSize(word, size) <= maxWidth) {
+        current = word;
       } else {
-        current = (current + " " + w).trim();
+        // Break extra-long tokens/URLs cleanly across lines without truncation or clipping
+        let chunk = "";
+        for (const ch of word) {
+          const nextChunk = chunk + ch;
+          if (font.widthOfTextAtSize(nextChunk, size) > maxWidth && chunk) {
+            lines.push(chunk);
+            chunk = ch;
+          } else {
+            chunk = nextChunk;
+          }
+        }
+        current = chunk;
       }
     }
     if (current) lines.push(current);
   }
+
   return lines.length > 0 ? lines : [""];
 }
 
@@ -145,8 +174,9 @@ export async function generateAnonymizedCustomCvPdf(
 
   let y = pageHeight - 106;
 
+  const contentWidth = pageWidth - marginX * 2;
   const ensureSpace = async (needed: number) => {
-    if (y - needed >= 62) return;
+    if (y - needed >= 68) return;
     page = pdfDoc.addPage([pageWidth, pageHeight]);
     pageNum += 1;
     page.drawText(`CV  |  ${staffId}`, {
@@ -168,15 +198,15 @@ export async function generateAnonymizedCustomCvPdf(
     page.drawRectangle({
       x: marginX,
       y: pageHeight - 44,
-      width: pageWidth - marginX * 2,
+      width: contentWidth,
       height: 0.75,
       color: borderGray,
     });
-    y = pageHeight - 64;
+    y = pageHeight - 66;
   };
 
   const drawSectionTitle = async (heading: string) => {
-    await ensureSpace(36);
+    await ensureSpace(52);
     y -= 6;
     page.drawText(sanitizePdfText(heading.toUpperCase()), {
       x: marginX,
@@ -185,73 +215,93 @@ export async function generateAnonymizedCustomCvPdf(
       font: fontBold,
       color: blue,
     });
-    y -= 6;
+    y -= 9;
     page.drawRectangle({
       x: marginX,
       y,
-      width: pageWidth - marginX * 2,
-      height: 1,
+      width: contentWidth,
+      height: 0.85,
       color: borderGray,
     });
-    y -= 14;
+    y -= 15;
   };
 
   const drawParagraph = async (
     text: string,
-    opts?: { size?: number; bold?: boolean; color?: RGB; maxChars?: number; indent?: number }
+    opts?: { size?: number; bold?: boolean; color?: RGB; indent?: number }
   ) => {
     const size = opts?.size ?? 9.5;
     const font: PDFFont = opts?.bold ? fontBold : fontRegular;
     const color = opts?.color ?? black;
-    const maxChars = opts?.maxChars ?? 94;
     const indent = opts?.indent ?? 0;
+    const maxWidth = contentWidth - indent;
+    const lineAdvance = size + 5;
 
-    for (const line of wrapText(text, maxChars)) {
-      await ensureSpace(16);
+    for (const line of wrapTextByWidth(text, font, size, maxWidth)) {
+      await ensureSpace(lineAdvance + 4);
       if (line) {
         page.drawText(line, { x: marginX + indent, y, size, font, color });
       }
-      y -= size + 4.5;
+      y -= lineAdvance;
     }
   };
 
-  // Summary Banner Box
+  // Summary Banner Box (dynamically sized so text wraps cleanly without overlapping borders or clipping)
   const scoresText = cv.vettingScores
     ? Object.entries(cv.vettingScores)
         .map(([k, v]) => `${k}: ${v}`)
         .join("  |  ")
     : "Passed 4-Stage Vetting";
 
-  await ensureSpace(72);
+  const bannerWidth = contentWidth - 24;
+  const line1Wrapped = wrapTextByWidth(
+    `Candidate Code: ${cv.profileCode}   |   Role: ${cv.headline || "Senior Technical Specialist"}`,
+    fontBold,
+    9.5,
+    bannerWidth
+  );
+  const line2Wrapped = wrapTextByWidth(
+    `Experience: ${cv.yearsExperience ?? 5}+ Years   |   Availability: ${cv.availability || "IMMEDIATE"}   |   Timezone: ${cv.timezoneOverlap || "4-8h overlap"}`,
+    fontRegular,
+    8.5,
+    bannerWidth
+  );
+  const line3Wrapped = wrapTextByWidth(
+    `Vetting Scores: ${scoresText}`,
+    fontBold,
+    8.5,
+    bannerWidth
+  );
+
+  const boxHeight =
+    20 + line1Wrapped.length * 14 + line2Wrapped.length * 13 + line3Wrapped.length * 13;
+
+  await ensureSpace(boxHeight + 16);
+  const boxTop = y + 8;
   page.drawRectangle({
     x: marginX,
-    y: y - 54,
-    width: pageWidth - marginX * 2,
-    height: 62,
+    y: boxTop - boxHeight,
+    width: contentWidth,
+    height: boxHeight,
     color: bgTint,
     borderColor: borderGray,
     borderWidth: 1,
   });
-  page.drawText(
-    sanitizePdfText(
-      `Candidate Code: ${cv.profileCode}   |   Role: ${cv.headline || "Senior Technical Specialist"}`
-    ).slice(0, 96),
-    { x: marginX + 12, y: y - 12, size: 10, font: fontBold, color: navy }
-  );
-  page.drawText(
-    sanitizePdfText(
-      `Experience: ${cv.yearsExperience ?? 5}+ Years   |   Availability: ${cv.availability || "IMMEDIATE"}   |   Timezone: ${cv.timezoneOverlap || "4-8h overlap"}`
-    ).slice(0, 102),
-    { x: marginX + 12, y: y - 28, size: 8.5, font: fontRegular, color: slate }
-  );
-  page.drawText(sanitizePdfText(`Vetting Scores: ${scoresText}`).slice(0, 102), {
-    x: marginX + 12,
-    y: y - 42,
-    size: 8.5,
-    font: fontBold,
-    color: blue,
-  });
-  y -= 74;
+
+  let bannerY = boxTop - 16;
+  for (const ln of line1Wrapped) {
+    page.drawText(ln, { x: marginX + 12, y: bannerY, size: 9.5, font: fontBold, color: navy });
+    bannerY -= 14;
+  }
+  for (const ln of line2Wrapped) {
+    page.drawText(ln, { x: marginX + 12, y: bannerY, size: 8.5, font: fontRegular, color: slate });
+    bannerY -= 13;
+  }
+  for (const ln of line3Wrapped) {
+    page.drawText(ln, { x: marginX + 12, y: bannerY, size: 8.5, font: fontBold, color: blue });
+    bannerY -= 13;
+  }
+  y = boxTop - boxHeight - 16;
 
   // 1. Executive Summary
   if (cv.executiveSummary) {

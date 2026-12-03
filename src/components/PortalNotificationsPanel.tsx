@@ -122,8 +122,9 @@ export function PortalNotificationsPanel({
   useEffect(() => {
     void loadNotifications();
     const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
       void loadNotifications();
-    }, 25000);
+    }, 60000);
     return () => clearInterval(timer);
   }, [loadNotifications]);
 

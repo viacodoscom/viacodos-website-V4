@@ -37,6 +37,7 @@ import {
   releaseEngineerToAvailableBench,
 } from "../../../next-lib/admin-cleanup";
 import { listInterviewMetaMap } from "../../../next-lib/google-drive";
+import { listManagementMeetingMetaMap } from "../../../next-lib/management-store";
 import {
   canAdminEditSignatureRequest,
   ensurePipelineSignatureSuiteForRequest,
@@ -64,7 +65,6 @@ export async function GET() {
     projectUnits,
     rawInvoices,
     paymentTransactions,
-    applications,
     pipelineSignatures,
     engineerContracts,
     engineerAccounts,
@@ -109,7 +109,6 @@ export async function GET() {
     listAllProjectTaskUnitsForAdmin(),
     listAllInvoicesForAdmin(),
     listAllPaymentTransactionsForAdmin(),
-    prisma.jobApplication.findMany({ orderBy: { createdAt: "desc" } }),
     prisma.signatureRequest.findMany({
       where: { pipelineRequestId: { not: null } },
       select: {
@@ -139,6 +138,31 @@ export async function GET() {
     listEngineerPortalAccounts(),
   ]);
 
+  const appIds = Array.from(
+    new Set(
+      rawRequests
+        .map((r) => r.talent.internalCandidateId)
+        .filter((x): x is string => Boolean(x))
+    )
+  );
+  const requestTalentIds = Array.from(new Set(rawRequests.map((r) => r.talent.id)));
+  const appWhereOr: Array<Record<string, unknown>> = [];
+  if (appIds.length > 0) appWhereOr.push({ id: { in: appIds } });
+  if (requestTalentIds.length > 0) {
+    appWhereOr.push({ convertedProfileId: { in: requestTalentIds } });
+  }
+
+  const [applications, interviewMetaMap, meetingMetaMap] = await Promise.all([
+    appWhereOr.length > 0
+      ? prisma.jobApplication.findMany({
+          where: { OR: appWhereOr },
+          orderBy: { createdAt: "desc" },
+        })
+      : Promise.resolve([]),
+    listInterviewMetaMap(rawRequests.flatMap((r) => r.interviews.map((iv) => iv.id))),
+    listManagementMeetingMetaMap(rawRequests.flatMap((r) => r.meetings.map((m) => m.id))),
+  ]);
+
   const accByTalentId = new Map(engineerAccounts.map((a) => [a.talentId, a]));
   const appById = new Map(applications.map((a) => [a.id, a]));
   const appByConvertedTalent = new Map(
@@ -154,9 +178,6 @@ export async function GET() {
       engContractByPipeId.set(pid, ec);
     }
   }
-  const interviewMetaMap = await listInterviewMetaMap(
-    rawRequests.flatMap((r) => r.interviews.map((iv) => iv.id))
-  );
 
   const requests = rawRequests.map((r) => {
     const matchedApp =
@@ -177,11 +198,27 @@ export async function GET() {
           interviewMode: m?.interviewMode || "AI",
           meetingCode: m?.meetingCode || null,
           meetingUrl: m?.meetingCode ? `/meeting/${m.meetingCode}` : null,
+          meetingPlatform: m?.meetingPlatform || (m?.interviewMode === "LIVE" ? "VIACODOS" : null),
+          externalMeetingUrl: m?.externalMeetingUrl || null,
+          externalMeetingId: m?.externalMeetingId || null,
+          externalMeetingPassword: m?.externalMeetingPassword || null,
           targetDriveFolderId: m?.targetDriveFolderId || null,
           driveFileUrl: m?.driveFileUrl || null,
           driveFileName: m?.driveFileName || null,
           driveUploadStatus: m?.driveUploadStatus || "NOT_STARTED",
           driveUploadError: m?.driveUploadError || null,
+        };
+      }),
+      meetings: r.meetings.map((mt) => {
+        const meta = meetingMetaMap.get(mt.id);
+        return {
+          ...mt,
+          meetingPlatform: meta?.meetingPlatform || null,
+          externalMeetingUrl:
+            meta?.externalMeetingUrl ||
+            (mt.meetingLink && /^https?:\/\//i.test(mt.meetingLink) ? mt.meetingLink : null),
+          externalMeetingId: meta?.externalMeetingId || null,
+          externalMeetingPassword: meta?.externalMeetingPassword || null,
         };
       }),
       releasedDossier: safeJsonParse<CustomCvDossierData | null>(r.releasedDossierJson, null),
@@ -408,14 +445,20 @@ async function releaseCustomCvForPipelineRequest(params: {
     },
   });
 
-  if (isInitialApprove) {
-    await dispatchEmail({
-      toEmail: pipe.client.email,
-      subject: `Profile & CV Released: ${pipe.talent.profileCode} — Via Codos Client Portal`,
-      bodyText: `Dear ${pipe.client.name},\n\nYour request for Profile ${pipe.talent.profileCode} (${dossier.headline || pipe.talent.roleTitle}) has been approved! Log in to /portal to inspect and download the anonymized CV dossier and schedule your AI interview.`,
-      relatedEntity: `ProfileRequest:${pipe.id}`,
-    });
-  }
+  const adminNotifyEmail = await lookupAdminNotifyEmail();
+  await dispatchEmail({
+    toEmail: pipe.client.email,
+    ccEmail: adminNotifyEmail,
+    subject: isInitialApprove
+      ? `Full Anonymized CV Released: ${pipe.talent.profileCode} — Via Codos Client Portal`
+      : `Updated Full Anonymized CV Released: ${pipe.talent.profileCode} — Via Codos Client Portal`,
+    bodyText: `Dear ${pipe.client.name},\n\n${
+      isInitialApprove
+        ? `Your request for ${pipe.talent.profileCode} (${dossier.headline || pipe.talent.roleTitle}) has been approved and their full anonymized CV dossier is now released.`
+        : `The full anonymized CV dossier for ${pipe.talent.profileCode} (${dossier.headline || pipe.talent.roleTitle}) has been updated and released.`
+    }\n\nLog in to your Client Portal (/portal) to view/download the full CV PDF and proceed with your hiring pipeline.\n\nRegards,\nVia Codos Delivery Team`,
+    relatedEntity: `ProfileRequest:${pipe.id}`,
+  });
 
   const engContact = await lookupEngineerNotificationContact(pipe.talentId);
   if (isInitialApprove && engContact?.email) {
@@ -1206,12 +1249,14 @@ export async function POST(req: NextRequest) {
         const isCappedDeposit = updated.fullMonthlyRateUsd > 3600;
         const initTag = isCappedDeposit ? "$135 Flat (> $3,600)" : "5%";
         const balTag = isCappedDeposit ? "Remaining Balance" : "95%";
+        const isFirstPaymentStage = updated.currentCycleNumber === 0;
+        const firstPayTag = isFirstPaymentStage ? "1st Payment (Initial Deposit)" : "Recurring Payment Plan";
         try {
           await dispatchEmail({
             toEmail: client.email,
             ccEmail: await lookupAdminNotifyEmail(),
-            subject: `${wasConfigured ? "Updated" : "Published"} Payment Plan (${planTypeLabel}): ${updated.profileCode}`,
-            bodyText: `Dear ${client.name},\n\nVia Codos Management has ${wasConfigured ? "updated" : "set"} your engagement pricing for ${updated.profileCode} (${updated.roleTitle}).\n\nPlan Type: ${planTypeLabel}\nFull Agreed Rate: $${updated.fullMonthlyRateUsd.toLocaleString()} USD / ${cycleUnit}\n- Initial Pipeline Deposit (${initTag}): $${updated.initialDepositUsd.toLocaleString()} USD\n- After 1st ${cycleUnit} finishes (${balTag}): $${updated.firstMonthBalanceUsd.toLocaleString()} USD\n- Subsequent ${cycleUnit}s (100%): $${updated.fullMonthlyRateUsd.toLocaleString()} USD\n\nCurrent Amount Due (${updatedDue.cycleLabel}): $${updatedDue.amountUsd.toLocaleString()} USD (Due: ${updated.nextDueDate})\n\nView and settle in your Client Portal (/portal -> Payments).\n\nRegards,\nVia Codos Finance`,
+            subject: `${wasConfigured ? "Updated" : "Published"} ${firstPayTag} (${planTypeLabel}): ${updated.profileCode}`,
+            bodyText: `Dear ${client.name},\n\nVia Codos Management has ${wasConfigured ? "updated" : "published"} your ${firstPayTag} pricing for ${updated.profileCode} (${updated.roleTitle}).\n\nPlan Type: ${planTypeLabel}\nFull Agreed Rate: $${updated.fullMonthlyRateUsd.toLocaleString()} USD / ${cycleUnit}\n- 1st Payment / Initial Pipeline Deposit (${initTag}): $${updated.initialDepositUsd.toLocaleString()} USD\n- After 1st ${cycleUnit} finishes (${balTag}): $${updated.firstMonthBalanceUsd.toLocaleString()} USD\n- Monthly / Subsequent ${cycleUnit}s (100%): $${updated.fullMonthlyRateUsd.toLocaleString()} USD\n\nCurrent Amount Due (${updatedDue.cycleLabel}): $${updatedDue.amountUsd.toLocaleString()} USD (Due: ${updated.nextDueDate})\n\nView your invoice and choose your payment method in Client Portal (/portal -> Payments).\n\nRegards,\nVia Codos Finance`,
             relatedEntity: `MonthlyBillingPlan:${updated.id}`,
           });
         } catch (emailErr) {
@@ -1360,12 +1405,16 @@ export async function POST(req: NextRequest) {
         typeof body.lockCollaboration === "boolean" ? body.lockCollaboration : undefined;
       const updated = await markBillingReminderSent(target.id, customNote, lockCollaboration);
       const cycleInvoice = await ensureCycleInvoiceForPlan(target);
+      const paymentStageLabel =
+        target.currentCycleNumber === 0
+          ? "1st Payment Request (Initial Deposit)"
+          : `${planTypeLabel} Payment Reachout`;
 
       await dispatchEmail({
         toEmail: client.email,
         ccEmail: await lookupAdminNotifyEmail(),
-        subject: `Payment Required [${planTypeLabel}] (${target.nextDueDate}) — ${target.profileCode}`,
-        bodyText: `Dear ${client.name},\n\nVia Codos Management is reminding you to complete your ${planTypeLabel} billing cycle for ${target.profileCode} (${target.roleTitle}).\n\nInvoice No.: ${cycleInvoice?.invoiceNo || "Auto-Generated"}\nCycle: ${due.cycleLabel}\nDue Date: ${target.nextDueDate}\nAmount Due: $${due.amountUsd.toLocaleString()} USD\n\nPlease settle this payment in your Client Portal (/portal -> Payments tab) via PayHere or Bank Transfer.\n\nRegards,\nVia Codos Legal & Finance`,
+        subject: `${paymentStageLabel} [${target.nextDueDate}] — ${target.profileCode} ($${due.amountUsd.toLocaleString()} USD)`,
+        bodyText: `Dear ${client.name},\n\nVia Codos Management is reaching out with your ${paymentStageLabel.toLowerCase()} for ${target.profileCode} (${target.roleTitle}).\n\nInvoice No.: ${cycleInvoice?.invoiceNo || "Auto-Generated"}\nCycle: ${due.cycleLabel}\nDue Date: ${target.nextDueDate}\nAmount Due: $${due.amountUsd.toLocaleString()} USD\n\nPlease review the attached invoice and choose a payment method in your Client Portal (/portal -> Payments tab) via PayHere, Bank Transfer, Western Union, or Bank Deposit.\n\nRegards,\nVia Codos Legal & Finance`,
         attachmentPath: cycleInvoice?.pdfPath
           ? path.join(process.cwd(), cycleInvoice.pdfPath)
           : undefined,
@@ -1456,6 +1505,39 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
+
+      const pendingClientTxs = await listAllPaymentTransactionsForAdmin();
+      const hasClientPaymentAttempt = pendingClientTxs.some(
+        (tx) =>
+          tx.targetId === target.pipelineRequestId &&
+          (tx.status === "PENDING_APPROVAL" || tx.status === "PENDING")
+      );
+      if (!target.reminderSentAt && !hasClientPaymentAttempt) {
+        return NextResponse.json(
+          {
+            error:
+              "Cannot skip the Payment stage: click 'Request Client to Pay' first so the client receives the invoice and chooses a payment method.",
+          },
+          { status: 400 }
+        );
+      }
+      if (body.invoiceVerified !== true) {
+        return NextResponse.json(
+          {
+            error:
+              "Verify the current cycle invoice first before confirming this payment cycle as paid.",
+          },
+          { status: 400 }
+        );
+      }
+      const cycleInvoice = await ensureCycleInvoiceForPlan(target);
+      if (!cycleInvoice) {
+        return NextResponse.json(
+          { error: "No billing invoice exists for this cycle yet." },
+          { status: 400 }
+        );
+      }
+
       const tx = await createPaymentTransaction({
         clientId: target.clientId,
         purpose: due.purpose,
@@ -1467,7 +1549,7 @@ export async function POST(req: NextRequest) {
       });
       const settled = await markPaymentTransactionPaid(
         tx.orderRef,
-        `ADMIN-CONFIRMED-${tx.orderRef}`
+        `ADMIN-CONFIRMED-${cycleInvoice.invoiceNo}`
       );
       await recordAuditLog({
         actorId: session.userId,
@@ -1477,7 +1559,7 @@ export async function POST(req: NextRequest) {
         entityType: "MonthlyBillingPlan",
         entityId: target.id,
         entityLabel: target.profileCode,
-        summary: `Admin recorded settlement of $${due.amountUsd} (${due.cycleLabel}) for ${target.profileCode}; unlocked client tasks & engineer chat.`,
+        summary: `Admin verified invoice ${cycleInvoice.invoiceNo} and recorded settlement of $${due.amountUsd} (${due.cycleLabel}) for ${target.profileCode}; unlocked client tasks & engineer chat.`,
       });
       return NextResponse.json({ ok: true, transaction: settled });
     }

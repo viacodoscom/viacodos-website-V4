@@ -9,6 +9,8 @@ import {
   sortPipelineSignatureRequests,
 } from "@/lib/legal-templates";
 import { listInterviewMetaMap } from "@/lib/google-drive";
+import { listManagementMeetingMetaMap } from "@/lib/management-store";
+import { listSharedRecordingsForClient } from "@/lib/recordings-store";
 
 export async function GET() {
   const session = await getClientSession();
@@ -16,59 +18,80 @@ export async function GET() {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const client = await prisma.clientUser.findUnique({ where: { id: session.clientId } });
+  const [client, requests, sharedRecordings] = await Promise.all([
+    prisma.clientUser.findUnique({ where: { id: session.clientId } }),
+    prisma.profileRequest.findMany({
+      where: { clientId: session.clientId },
+      include: {
+        talent: true,
+        interviews: { orderBy: { createdAt: "desc" } },
+        meetings: { orderBy: { createdAt: "desc" } },
+      },
+      orderBy: { updatedAt: "desc" },
+    }),
+    listSharedRecordingsForClient(session.clientId),
+  ]);
   if (!client) {
     return NextResponse.json({ error: "Client not found" }, { status: 404 });
   }
 
-  const requests = await prisma.profileRequest.findMany({
-    where: { clientId: client.id },
-    include: {
-      talent: true,
-      interviews: { orderBy: { createdAt: "desc" } },
-      meetings: { orderBy: { createdAt: "desc" } },
-    },
-    orderBy: { updatedAt: "desc" },
-  });
+  // Fetch linked signature requests, engineer contracts & interview metadata in parallel
+  const reqIds = requests.map((r) => r.id);
+  const allInterviewIds = requests.flatMap((r) => r.interviews.map((iv) => iv.id));
+  const allMeetingIds = requests.flatMap((r) => r.meetings.map((m) => m.id));
+  const [initialSignatures, engineerContracts, interviewMetaMap, meetingMetaMap] = await Promise.all([
+    reqIds.length
+      ? prisma.signatureRequest.findMany({
+          where: { pipelineRequestId: { in: reqIds } },
+          include: { document: { select: { slug: true } } },
+          orderBy: { createdAt: "asc" },
+        })
+      : Promise.resolve([]),
+    reqIds.length
+      ? prisma.signatureRequest.findMany({
+          where: {
+            OR: reqIds.map((id) => ({
+              createdBy: { startsWith: `engineer-engagement:${id}:` },
+            })),
+          },
+          select: {
+            id: true,
+            status: true,
+            createdBy: true,
+            signedAt: true,
+          },
+          orderBy: { createdAt: "desc" },
+        })
+      : Promise.resolve([]),
+    listInterviewMetaMap(allInterviewIds),
+    listManagementMeetingMetaMap(allMeetingIds),
+  ]);
 
-  // Ensure pipelines that finished Step 4 (or reached CONTRACT/PAYMENT/HIRED) have all 3 canonical agreements (NDA, MSA, SOW)
-  for (const r of requests) {
-    const readyForContracts =
-      r.meetings.some((m) => m.status === "COMPLETED") ||
-      ["CONTRACT", "PAYMENT", "HIRED"].includes(r.stage);
-    if (readyForContracts) {
-      await ensurePipelineSignatureSuiteForRequest({ ...r, client }, client.email);
+  // Only backfill missing canonical agreements when a Step 4+/CONTRACT/PAYMENT/HIRED request has < 3 signatures
+  const sigCountByReq = new Map<string, number>();
+  for (const s of initialSignatures) {
+    if (s.pipelineRequestId) {
+      sigCountByReq.set(s.pipelineRequestId, (sigCountByReq.get(s.pipelineRequestId) ?? 0) + 1);
     }
   }
-
-  // Fetch linked signature requests ordered by agreement sequence (NDA -> MSA -> SOW)
-  const reqIds = requests.map((r) => r.id);
-  const rawSignatures = await prisma.signatureRequest.findMany({
-    where: { pipelineRequestId: { in: reqIds } },
-    include: { document: { select: { slug: true } } },
-    orderBy: { createdAt: "asc" },
-  });
+  const missingSuiteReqs = requests.filter(
+    (r) =>
+      (sigCountByReq.get(r.id) ?? 0) < 3 &&
+      (r.meetings.some((m) => m.status === "COMPLETED") ||
+        ["CONTRACT", "PAYMENT", "HIRED"].includes(r.stage))
+  );
+  let rawSignatures = initialSignatures;
+  if (missingSuiteReqs.length > 0) {
+    await Promise.all(
+      missingSuiteReqs.map((r) => ensurePipelineSignatureSuiteForRequest({ ...r, client }, client.email))
+    );
+    rawSignatures = await prisma.signatureRequest.findMany({
+      where: { pipelineRequestId: { in: reqIds } },
+      include: { document: { select: { slug: true } } },
+      orderBy: { createdAt: "asc" },
+    });
+  }
   const signatures = sortPipelineSignatureRequests(rawSignatures);
-
-  const engineerContracts = reqIds.length
-    ? await prisma.signatureRequest.findMany({
-        where: {
-          OR: reqIds.map((id) => ({
-            createdBy: { startsWith: `engineer-engagement:${id}:` },
-          })),
-        },
-        select: {
-          id: true,
-          status: true,
-          createdBy: true,
-          signedAt: true,
-        },
-        orderBy: { createdAt: "desc" },
-      })
-    : [];
-
-  const allInterviewIds = requests.flatMap((r) => r.interviews.map((iv) => iv.id));
-  const interviewMetaMap = await listInterviewMetaMap(allInterviewIds);
 
   return NextResponse.json({
     client: {
@@ -105,6 +128,10 @@ export async function GET() {
             interviewMode: m?.interviewMode || "AI",
             meetingCode: m?.meetingCode || null,
             meetingUrl: m?.meetingCode ? `/meeting/${m.meetingCode}` : null,
+            meetingPlatform: m?.meetingPlatform || (m?.interviewMode === "LIVE" ? "VIACODOS" : null),
+            externalMeetingUrl: m?.externalMeetingUrl || null,
+            externalMeetingId: m?.externalMeetingId || null,
+            externalMeetingPassword: m?.externalMeetingPassword || null,
             targetDriveFolderId: m?.targetDriveFolderId || null,
             driveFileUrl: m?.driveFileUrl || null,
             driveFileName: m?.driveFileName || null,
@@ -112,13 +139,25 @@ export async function GET() {
             driveUploadError: m?.driveUploadError || null,
           };
         }),
-        meetings: r.meetings,
+        meetings: r.meetings.map((mt) => {
+          const meta = meetingMetaMap.get(mt.id);
+          return {
+            ...mt,
+            meetingPlatform: meta?.meetingPlatform || null,
+            externalMeetingUrl:
+              meta?.externalMeetingUrl ||
+              (mt.meetingLink && /^https?:\/\//i.test(mt.meetingLink) ? mt.meetingLink : null),
+            externalMeetingId: meta?.externalMeetingId || null,
+            externalMeetingPassword: meta?.externalMeetingPassword || null,
+          };
+        }),
         signatureRequests: signatures.filter((s) => s.pipelineRequestId === r.id),
         engineerContractStatus: engContract ? engContract.status : "NOT_RELEASED",
         engineerContractSigned: engContract?.status === "SIGNED",
         engineerContractSignedAt: engContract?.signedAt || null,
       };
     }),
+    sharedRecordings,
   });
 }
 
@@ -138,6 +177,7 @@ export async function POST(req: NextRequest) {
       ? [String(body.talentId).trim()]
       : [];
   const requestedTalentIds = Array.from(new Set(rawIds));
+  const requestType = body.requestType === "FULL_CV" ? "FULL_CV" : "FULL_PROFILE";
   const requestNotes = body.requestNotes ? String(body.requestNotes).trim() : null;
 
   if (requestedTalentIds.length === 0) {
@@ -255,13 +295,14 @@ export async function POST(req: NextRequest) {
     .join(", ");
 
   const adminEmail = await lookupAdminNotifyEmail();
+  const isFullCvReq = requestType === "FULL_CV";
   await dispatchEmail({
     toEmail: adminEmail,
     subject:
       createdRequests.length === 1
-        ? `Profile Request [${createdRequests[0].profileCode}] from ${session.companyName}`
-        : `Multi-Engineer Request (${createdRequests.length}) from ${session.companyName}`,
-    bodyText: `Client ${session.name} (${session.companyName}) requested ${createdRequests.length} specialist(s):\n${summaryList}\n\nNotes: ${requestNotes || "None"}\n\nReview & manage in /admin.`,
+        ? `${isFullCvReq ? "Full CV Request" : "Profile Request"} [${createdRequests[0].profileCode}] from ${session.companyName}`
+        : `Multi-Engineer ${isFullCvReq ? "Full CV " : ""}Request (${createdRequests.length}) from ${session.companyName}`,
+    bodyText: `Client ${session.name} (${session.companyName}) ${isFullCvReq ? "requested the Full Anonymized CV for" : "requested"} ${createdRequests.length} specialist(s):\n${summaryList}\n\nNotes: ${requestNotes || "None"}\n\nReview & release CV in /admin.`,
     relatedEntity: `ProfileRequest:${createdRequests[0].id}`,
   });
 
@@ -270,9 +311,9 @@ export async function POST(req: NextRequest) {
       toEmail: session.email,
       subject:
         createdRequests.length === 1
-          ? `Profile Request Submitted: ${createdRequests[0].profileCode}`
-          : `${createdRequests.length} Profile Requests Submitted`,
-      bodyText: `Hello ${session.name},\n\nYour profile request for ${summaryList} has been submitted to Via Codos Management. You will receive an update once the full specialist dossier is reviewed and released to your Client Portal (/portal).\n\nVia Codos Delivery Team`,
+          ? `${isFullCvReq ? "Full CV" : "Profile"} Request Submitted: ${createdRequests[0].profileCode}`
+          : `${createdRequests.length} ${isFullCvReq ? "Full CV " : "Profile "}Requests Submitted`,
+      bodyText: `Hello ${session.name},\n\nYour ${isFullCvReq ? "Full CV" : "profile"} request for ${summaryList} has been submitted to Via Codos Management. You will receive an email & portal notification once the full anonymized CV dossier is approved and released to your Client Portal (/portal).\n\nVia Codos Delivery Team`,
       relatedEntity: `ProfileRequest:${createdRequests[0].id}`,
     });
   } catch (emailErr) {
@@ -286,9 +327,9 @@ export async function POST(req: NextRequest) {
       category: "PIPELINE",
       title:
         createdRequests.length === 1
-          ? `New Profile Request: ${createdRequests[0].profileCode}`
-          : `New Multi-Profile Request (${createdRequests.length})`,
-      message: `${session.companyName} (${session.name}) requested ${summaryList}.`,
+          ? `New ${isFullCvReq ? "Full CV" : "Profile"} Request: ${createdRequests[0].profileCode}`
+          : `New Multi-${isFullCvReq ? "Full CV" : "Profile"} Request (${createdRequests.length})`,
+      message: `${session.companyName} (${session.name}) requested ${isFullCvReq ? "Full CV for " : ""}${summaryList}.`,
       linkUrl: "/admin",
     },
     {
@@ -297,9 +338,9 @@ export async function POST(req: NextRequest) {
       category: "PIPELINE",
       title:
         createdRequests.length === 1
-          ? `Profile Request Submitted (${createdRequests[0].profileCode})`
-          : `${createdRequests.length} Profile Requests Submitted`,
-      message: `Your request for ${summaryList} is in review by Via Codos Management.`,
+          ? `${isFullCvReq ? "Full CV" : "Profile"} Request Submitted (${createdRequests[0].profileCode})`
+          : `${createdRequests.length} ${isFullCvReq ? "Full CV " : "Profile "}Requests Submitted`,
+      message: `Your ${isFullCvReq ? "Full CV " : ""}request for ${summaryList} is in review by Via Codos Management.`,
       linkUrl: "/portal",
     },
   ]);
@@ -310,5 +351,119 @@ export async function POST(req: NextRequest) {
     skippedProfileCodes,
     isReRequest: anyReRequest,
   });
+}
+
+export async function PATCH(req: NextRequest) {
+  const session = await getClientSession();
+  if (!session) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const body = await req.json().catch(() => ({}));
+  const pipelineRequestId = String(body.pipelineRequestId || "").trim();
+  const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+
+  if (!pipelineRequestId) {
+    return NextResponse.json({ error: "Pipeline request ID is required." }, { status: 400 });
+  }
+
+  const pipe = await prisma.profileRequest.findUnique({
+    where: { id: pipelineRequestId },
+    include: { talent: true, client: true },
+  });
+  if (!pipe || pipe.clientId !== session.clientId) {
+    return NextResponse.json({ error: "Pipeline request not found." }, { status: 404 });
+  }
+  if (pipe.stage === "REJECTED" || pipe.stage === "RELEASED") {
+    return NextResponse.json(
+      { error: "This engineer request has already been removed or released." },
+      { status: 409 }
+    );
+  }
+
+  const adminEmail = await lookupAdminNotifyEmail();
+  const lateStage = ["CONTRACT", "PAYMENT", "HIRED"].includes(pipe.stage);
+
+  if (!lateStage) {
+    const updated = await prisma.profileRequest.update({
+      where: { id: pipe.id },
+      data: {
+        stage: "RELEASED",
+        adminApprovalNotes: [
+          pipe.adminApprovalNotes,
+          `Removed by client (${session.email}) at ${new Date().toISOString()}${reason ? `: ${reason}` : ""}`,
+        ]
+          .filter(Boolean)
+          .join(" | "),
+      },
+    });
+
+    await Promise.all([
+      dispatchEmail({
+        toEmail: adminEmail,
+        subject: `Client Removed Engineer from Pipeline: ${pipe.talent.profileCode} (${pipe.client.companyName})`,
+        bodyText: `${pipe.client.name} (${pipe.client.companyName}) removed ${pipe.talent.profileCode} (${pipe.talent.roleTitle}) from Stage ${pipe.stage}.\nReason: ${reason || "Not specified"}\n\nThe profile has been released back to the available talent bench.`,
+        relatedEntity: `ProfileRequest:${pipe.id}`,
+      }),
+      createPortalNotifications([
+        {
+          recipientRole: "ADMIN",
+          recipientId: "ALL_ADMINS",
+          category: "PIPELINE",
+          title: `Client Removed Engineer: ${pipe.talent.profileCode}`,
+          message: `${pipe.client.companyName} removed ${pipe.talent.profileCode} at Stage ${pipe.stage}.${reason ? ` Reason: ${reason}` : ""}`,
+          linkUrl: "/admin?tab=PIPELINE",
+        },
+        {
+          recipientRole: "CLIENT",
+          recipientId: pipe.clientId,
+          category: "PIPELINE",
+          title: `Engineer Removed (${pipe.talent.profileCode})`,
+          message: `You removed ${pipe.talent.profileCode} (${pipe.talent.roleTitle}) from your active hiring pipeline.`,
+          linkUrl: "/portal",
+        },
+      ]),
+    ]);
+
+    return NextResponse.json({ ok: true, mode: "REMOVED", request: updated });
+  }
+
+  const removalNote = `[Client Removal Requested ${new Date().toISOString()}]${reason ? ` ${reason}` : " Client requested Via Codos Management review for engineer removal."}`;
+  const updated = await prisma.profileRequest.update({
+    where: { id: pipe.id },
+    data: {
+      adminApprovalNotes: [pipe.adminApprovalNotes, removalNote].filter(Boolean).join(" | "),
+    },
+  });
+
+  await Promise.all([
+    dispatchEmail({
+      toEmail: adminEmail,
+      ccEmail: pipe.client.email,
+      subject: `URGENT: Removal Request (${pipe.stage}) — ${pipe.talent.profileCode} (${pipe.client.companyName})`,
+      bodyText: `${pipe.client.name} (${pipe.client.companyName}) submitted an engineer removal request for ${pipe.talent.profileCode} (${pipe.talent.roleTitle}) at Stage ${pipe.stage}.\nReason: ${reason || "Not specified"}\n\nPlease review contractual & billing obligations in /admin and release the engineer to bench when cleared.`,
+      relatedEntity: `ProfileRequest:${pipe.id}`,
+    }),
+    createPortalNotifications([
+      {
+        recipientRole: "ADMIN",
+        recipientId: "ALL_ADMINS",
+        category: "PIPELINE",
+        title: `Removal Request (${pipe.stage}): ${pipe.talent.profileCode}`,
+        message: `${pipe.client.companyName} requested removal of ${pipe.talent.profileCode}.${reason ? ` Reason: ${reason}` : ""}`,
+        linkUrl: "/admin?tab=PIPELINE",
+      },
+      {
+        recipientRole: "CLIENT",
+        recipientId: pipe.clientId,
+        category: "PIPELINE",
+        title: `Removal Request Submitted (${pipe.talent.profileCode})`,
+        message: `Your removal request for ${pipe.talent.profileCode} has been sent to Via Codos Management for final contract/billing closure.`,
+        linkUrl: "/portal",
+      },
+    ]),
+  ]);
+
+  return NextResponse.json({ ok: true, mode: "REMOVAL_REQUESTED", request: updated });
 }
 

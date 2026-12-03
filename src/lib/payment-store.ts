@@ -207,6 +207,7 @@ const globalForPay = globalThis as unknown as {
   __vcPaymentSchemaReady?: Promise<void>;
   __vcPaymentSchemaVersion?: number;
   __vcLastAutoBillingSweepAt?: number;
+  __vcClientAutoSweepMap?: Map<string, number>;
 };
 
 function computeEndOfMonthIso(baseDate = new Date()): string {
@@ -569,33 +570,13 @@ export async function ensureCycleInvoiceForPlan(
   opts?: { forcePdfRegen?: boolean; emailOnCreate?: boolean }
 ): Promise<BillingInvoiceRow | null> {
   await ensurePaymentSchema();
-  const [client, talent] = await Promise.all([
-    prisma.clientUser.findUnique({ where: { id: plan.clientId } }),
-    prisma.talentProfile.findUnique({ where: { id: plan.talentId } }),
-  ]);
-  if (!client) return null;
-
   const due = getCycleDueDetails(plan);
   if (!due.priceConfigured || due.amountUsd <= 0) {
     return null;
   }
-  const exp = talent?.yearsExperience ?? 5;
-  const levelLabel = exp >= 7 ? "Principal (7-10+ yrs)" : exp >= 3 ? "Core (3-6 yrs)" : "Foundation (0-2 yrs)";
-  const domainName = talent?.domainName || "Software Engineering";
-  const sowReference = `SOW-${plan.pipelineRequestId.slice(-6).toUpperCase()}`;
-  const periodLabel = `${plan.nextDueDate} (${due.planType.replace("_", "-")})`;
-  const description = `${
-    due.planType === "WEEKLY"
-      ? "Weekly Engagement Fee"
-      : due.planType === "TASK_BASED"
-        ? "Task-Based Deliverable Fee"
-        : "Monthly Engagement Fee"
-  } — ${domainName} (${due.cycleLabel})`;
-  const engineerLabel = `${plan.profileCode} (${levelLabel})`;
+
   const cleanCode = plan.profileCode.replace(/[^A-Z0-9]/gi, "");
   const invoiceNo = `INV-${plan.nextDueDate.slice(0, 7)}-${cleanCode}-C${plan.currentCycleNumber}`;
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const now = new Date().toISOString();
 
   const existingRows = await prisma.$queryRaw<BillingInvoiceRow[]>`
     SELECT * FROM "BillingInvoice"
@@ -615,7 +596,31 @@ export async function ensureCycleInvoiceForPlan(
     if (!needsSync && existing.pdfPath) {
       return existing;
     }
+  }
 
+  const [client, talent] = await Promise.all([
+    prisma.clientUser.findUnique({ where: { id: plan.clientId } }),
+    prisma.talentProfile.findUnique({ where: { id: plan.talentId } }),
+  ]);
+  if (!client) return null;
+
+  const exp = talent?.yearsExperience ?? 5;
+  const levelLabel = exp >= 7 ? "Principal (7-10+ yrs)" : exp >= 3 ? "Core (3-6 yrs)" : "Foundation (0-2 yrs)";
+  const domainName = talent?.domainName || "Software Engineering";
+  const sowReference = `SOW-${plan.pipelineRequestId.slice(-6).toUpperCase()}`;
+  const periodLabel = `${plan.nextDueDate} (${due.planType.replace("_", "-")})`;
+  const description = `${
+    due.planType === "WEEKLY"
+      ? "Weekly Engagement Fee"
+      : due.planType === "TASK_BASED"
+        ? "Task-Based Deliverable Fee"
+        : "Monthly Engagement Fee"
+  } — ${domainName} (${due.cycleLabel})`;
+  const engineerLabel = `${plan.profileCode} (${levelLabel})`;
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const now = new Date().toISOString();
+
+  if (existing) {
     const finalInvoiceNo = existing.status === "OPEN" ? invoiceNo : existing.invoiceNo;
     const pdf = await generateMonthlyInvoicePdf({
       invoiceNo: finalInvoiceNo,
@@ -697,15 +702,38 @@ export async function ensureCycleInvoiceForPlan(
   `;
 
   if (opts?.emailOnCreate) {
+    const firstOrMonthlyLabel =
+      plan.currentCycleNumber === 0
+        ? "1st Payment Request (Initial Deposit)"
+        : `${due.planType === "WEEKLY" ? "Weekly" : due.planType === "TASK_BASED" ? "Task-Based" : "Monthly"} Payment Reachout`;
     await dispatchEmail({
       toEmail: client.email,
       ccEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
-      subject: `Invoice ${invoiceNo} (${due.cycleLabel} · Due ${plan.nextDueDate}) — ${plan.profileCode}`,
-      bodyText: `Dear ${client.name},\n\nAn automatic invoice has been generated for your upcoming billing cycle.\n\nInvoice No.: ${invoiceNo}\nInvoice Date: ${todayIso}\nDue Date: ${plan.nextDueDate}\nSOW Reference: ${sowReference}\nDescription: ${description}\nAmount Due: $${due.amountUsd.toLocaleString()}.00 USD\n\nPlease review the attached Invoice PDF and complete payment inside your Client Portal -> Payments tab.\n\nRegards,\nVia Codos Legal & Finance`,
+      subject: `${firstOrMonthlyLabel}: Invoice ${invoiceNo} (${due.cycleLabel} · Due ${plan.nextDueDate}) — ${plan.profileCode}`,
+      bodyText: `Dear ${client.name},\n\nAn automatic invoice (${firstOrMonthlyLabel}) has been generated for your billing cycle.\n\nInvoice No.: ${invoiceNo}\nInvoice Date: ${todayIso}\nDue Date: ${plan.nextDueDate}\nSOW Reference: ${sowReference}\nDescription: ${description}\nAmount Due: $${due.amountUsd.toLocaleString()}.00 USD\n\nPlease review the attached Invoice PDF and complete payment inside your Client Portal -> Payments tab.\n\nRegards,\nVia Codos Legal & Finance`,
       attachmentPath: pdf.absolutePath,
       attachmentName: `${invoiceNo}.pdf`,
       relatedEntity: `BillingInvoice:${id}`,
     });
+
+    await createPortalNotifications([
+      {
+        recipientRole: "CLIENT",
+        recipientId: client.id,
+        category: "PAYMENT",
+        title: `${firstOrMonthlyLabel}: ${plan.profileCode} ($${due.amountUsd.toLocaleString()} USD)`,
+        message: `Invoice ${invoiceNo} (${due.cycleLabel}) is ready. Due ${plan.nextDueDate} in Payments tab.`,
+        linkUrl: "/portal",
+      },
+      {
+        recipientRole: "ADMIN",
+        recipientId: "ALL_ADMINS",
+        category: "PAYMENT",
+        title: `Invoice Issued: ${invoiceNo} (${plan.profileCode})`,
+        message: `Sent ${firstOrMonthlyLabel} ($${due.amountUsd.toLocaleString()}) to ${client.companyName}.`,
+        linkUrl: "/admin",
+      },
+    ]);
   }
 
   const createdRows = await prisma.$queryRaw<BillingInvoiceRow[]>`
@@ -795,13 +823,20 @@ export async function processAutoDueBillingPlans(opts?: {
 }): Promise<number> {
   await ensurePaymentSchema();
   const nowMs = Date.now();
-  if (
-    !opts?.force &&
-    !opts?.clientId &&
-    globalForPay.__vcLastAutoBillingSweepAt &&
-    nowMs - globalForPay.__vcLastAutoBillingSweepAt < 5 * 60 * 1000
-  ) {
-    return 0;
+  if (!opts?.force) {
+    if (opts?.clientId) {
+      const clientMap = (globalForPay.__vcClientAutoSweepMap ??= new Map());
+      const prevAt = clientMap.get(opts.clientId) || 0;
+      if (nowMs - prevAt < 2 * 60 * 1000) {
+        return 0;
+      }
+      clientMap.set(opts.clientId, nowMs);
+    } else if (
+      globalForPay.__vcLastAutoBillingSweepAt &&
+      nowMs - globalForPay.__vcLastAutoBillingSweepAt < 5 * 60 * 1000
+    ) {
+      return 0;
+    }
   }
   if (!opts?.clientId) {
     globalForPay.__vcLastAutoBillingSweepAt = nowMs;
@@ -880,48 +915,92 @@ export async function processAutoDueBillingPlans(opts?: {
   return triggered;
 }
 
-export async function syncClientBillingPlans(clientId: string): Promise<MonthlyBillingPlanRow[]> {
+async function syncBillingPlansScope(clientId?: string): Promise<MonthlyBillingPlanRow[]> {
   await ensurePaymentSchema();
-  const activePipes = await prisma.profileRequest.findMany({
-    where: {
-      clientId,
-      stage: { in: ["CONTRACT", "PAYMENT", "HIRED"] },
-    },
-    include: {
-      talent: { select: { profileCode: true, roleTitle: true, monthlyRateUsd: true } },
-    },
+  const [activePipes, existingPlans, existingInvoices] = await Promise.all([
+    prisma.profileRequest.findMany({
+      where: {
+        ...(clientId ? { clientId } : {}),
+        stage: { in: ["CONTRACT", "PAYMENT", "HIRED"] },
+      },
+      include: {
+        talent: { select: { profileCode: true, roleTitle: true, monthlyRateUsd: true } },
+      },
+    }),
+    clientId
+      ? prisma.$queryRaw<MonthlyBillingPlanRow[]>`
+          SELECT * FROM "MonthlyBillingPlan"
+          WHERE "clientId" = ${clientId}
+          ORDER BY "nextDueDate" ASC, "createdAt" DESC
+        `
+      : prisma.$queryRaw<MonthlyBillingPlanRow[]>`
+          SELECT * FROM "MonthlyBillingPlan"
+          ORDER BY "nextDueDate" ASC, "createdAt" DESC
+        `,
+    clientId
+      ? prisma.$queryRaw<
+          Array<{ planId: string; cycleNumber: number; status: string; dueDate: string; amountUsd: number; pdfPath: string | null }>
+        >`
+          SELECT "planId", "cycleNumber", "status", "dueDate", "amountUsd", "pdfPath"
+          FROM "BillingInvoice"
+          WHERE "clientId" = ${clientId}
+        `
+      : prisma.$queryRaw<
+          Array<{ planId: string; cycleNumber: number; status: string; dueDate: string; amountUsd: number; pdfPath: string | null }>
+        >`
+          SELECT "planId", "cycleNumber", "status", "dueDate", "amountUsd", "pdfPath"
+          FROM "BillingInvoice"
+        `,
+  ]);
+
+  const existingByPipe = new Set(existingPlans.map((p) => p.pipelineRequestId));
+  const missingPipes = activePipes.filter((p) => !existingByPipe.has(p.id));
+  const createdPlans =
+    missingPipes.length > 0
+      ? await Promise.all(missingPipes.map((p) => ensureMonthlyBillingPlanForPipeline(p)))
+      : [];
+
+  const allPlans = createdPlans.length > 0 ? [...existingPlans, ...createdPlans] : existingPlans;
+  const invMap = new Map<string, (typeof existingInvoices)[number]>();
+  for (const inv of existingInvoices) {
+    invMap.set(`${inv.planId}:${inv.cycleNumber}`, inv);
+  }
+
+  const plansNeedingInvoice = allPlans.filter((pl) => {
+    const due = getCycleDueDetails(pl);
+    if (!due.priceConfigured || due.amountUsd <= 0) return false;
+    const inv = invMap.get(`${pl.id}:${pl.currentCycleNumber}`);
+    if (!inv || !inv.pdfPath) return true;
+    return inv.status === "OPEN" && (inv.dueDate !== pl.nextDueDate || inv.amountUsd !== due.amountUsd);
   });
 
-  const ensuredPlans = await Promise.all(activePipes.map((p) => ensureMonthlyBillingPlanForPipeline(p)));
-  await Promise.all(ensuredPlans.map((pl) => ensureCycleInvoiceForPlan(pl)));
-  await processAutoDueBillingPlans({ clientId });
+  if (plansNeedingInvoice.length > 0) {
+    await Promise.all(plansNeedingInvoice.map((pl) => ensureCycleInvoiceForPlan(pl)));
+  }
 
-  return prisma.$queryRaw<MonthlyBillingPlanRow[]>`
-    SELECT * FROM "MonthlyBillingPlan"
-    WHERE "clientId" = ${clientId}
-    ORDER BY "nextDueDate" ASC, "createdAt" DESC
-  `;
+  const triggered = await processAutoDueBillingPlans(clientId ? { clientId } : undefined);
+  if (createdPlans.length === 0 && triggered === 0) {
+    return existingPlans;
+  }
+
+  return clientId
+    ? prisma.$queryRaw<MonthlyBillingPlanRow[]>`
+        SELECT * FROM "MonthlyBillingPlan"
+        WHERE "clientId" = ${clientId}
+        ORDER BY "nextDueDate" ASC, "createdAt" DESC
+      `
+    : prisma.$queryRaw<MonthlyBillingPlanRow[]>`
+        SELECT * FROM "MonthlyBillingPlan"
+        ORDER BY "nextDueDate" ASC, "createdAt" DESC
+      `;
+}
+
+export async function syncClientBillingPlans(clientId: string): Promise<MonthlyBillingPlanRow[]> {
+  return syncBillingPlansScope(clientId);
 }
 
 export async function listAllBillingPlansForAdmin(): Promise<MonthlyBillingPlanRow[]> {
-  await ensurePaymentSchema();
-  const activePipes = await prisma.profileRequest.findMany({
-    where: {
-      stage: { in: ["CONTRACT", "PAYMENT", "HIRED"] },
-    },
-    include: {
-      talent: { select: { profileCode: true, roleTitle: true, monthlyRateUsd: true } },
-    },
-  });
-
-  const ensuredPlans = await Promise.all(activePipes.map((p) => ensureMonthlyBillingPlanForPipeline(p)));
-  await Promise.all(ensuredPlans.map((pl) => ensureCycleInvoiceForPlan(pl)));
-  await processAutoDueBillingPlans();
-
-  return prisma.$queryRaw<MonthlyBillingPlanRow[]>`
-    SELECT * FROM "MonthlyBillingPlan"
-    ORDER BY "nextDueDate" ASC, "createdAt" DESC
-  `;
+  return syncBillingPlansScope();
 }
 
 export async function getMonthlyBillingPlanByPipelineId(
@@ -1487,11 +1566,13 @@ export async function markPaymentTransactionPaid(
         WHERE "orderRef" = ${orderRef}
       `;
 
+      const stagePayLabel =
+        existing.purpose === "STAFF_ONBOARDING" ? "1st Payment" : "Monthly / Cycle Payment";
       await dispatchEmail({
         toEmail: client.email,
         ccEmail: await lookupAdminNotifyEmail(),
-        subject: `Monthly Payslip & Receipt [${orderRef}] — ${existing.itemLabel}`,
-        bodyText: `Dear ${client.name},\n\nThank you! Your ${cycleLabel} payment of $${existing.amountUsd.toLocaleString()} ${existing.currency} via ${existing.provider} (${orderRef}) has been confirmed.\n\nYour official PDF Monthly Payslip / Settlement Statement is attached and also available in your Client Portal -> Payments tab.${
+        subject: `${stagePayLabel} Confirmed & Payslip [${orderRef}] — ${existing.itemLabel}`,
+        bodyText: `Dear ${client.name},\n\nThank you! Your ${stagePayLabel} (${cycleLabel}) of $${existing.amountUsd.toLocaleString()} ${existing.currency} via ${existing.provider} (${orderRef}) has been confirmed.\n\nYour official PDF Monthly Payslip / Settlement Statement is attached and also available in your Client Portal -> Payments tab.${
           nextDueDate
             ? `\n\nNext Recurring Payment Due Date: ${nextDueDate}`
             : ""

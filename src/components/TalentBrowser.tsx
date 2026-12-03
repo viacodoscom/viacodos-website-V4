@@ -34,6 +34,10 @@ interface TalentBrowserProps {
   initialDomain?: string;
   isClientLoggedIn?: boolean;
   clientVerificationStatus?: string | null;
+  totalCount?: number;
+  categoryCounts?: { ALL: number; IT: number; MANAGEMENT: number };
+  initialIndustries?: string[];
+  pageSize?: number;
 }
 
 export function TalentBrowser({
@@ -42,7 +46,30 @@ export function TalentBrowser({
   initialDomain = "ALL",
   isClientLoggedIn = false,
   clientVerificationStatus = null,
+  totalCount,
+  categoryCounts,
+  initialIndustries,
+  pageSize = 24,
 }: TalentBrowserProps) {
+  const isServerPaginated = typeof totalCount === "number";
+  const [profiles, setProfiles] = useState<PublicTalentProfile[]>(initialProfiles);
+  const [totalProfiles, setTotalProfiles] = useState<number>(
+    typeof totalCount === "number" ? totalCount : initialProfiles.length
+  );
+  const [counts, setCounts] = useState<{ ALL: number; IT: number; MANAGEMENT: number }>(
+    categoryCounts ?? {
+      ALL: initialProfiles.length,
+      IT: initialProfiles.filter((p) => p.category === "IT").length,
+      MANAGEMENT: initialProfiles.filter((p) => p.category === "MANAGEMENT").length,
+    }
+  );
+  const [currentPage, setCurrentPage] = useState(1);
+  const [hasMore, setHasMore] = useState<boolean>(
+    isServerPaginated ? initialProfiles.length < (totalCount ?? 0) : false
+  );
+  const [loadingPage, setLoadingPage] = useState(false);
+  const hasMountedRef = React.useRef(false);
+
   const [category, setCategory] = useState<"ALL" | "IT" | "MANAGEMENT">(
     initialDomain !== "ALL"
       ? ((domains.find((d) => d.slug === initialDomain)?.category as "IT" | "MANAGEMENT") || "ALL")
@@ -64,27 +91,89 @@ export function TalentBrowser({
     text: string;
   } | null>(null);
 
-  // Request Full Profile state
+  // Request Full Profile / Full CV state
   const [requestNotes, setRequestNotes] = useState("");
   const [submittingRequest, setSubmittingRequest] = useState(false);
   const [requestStatusMsg, setRequestStatusMsg] = useState<{
     type: "success" | "error";
     text: string;
   } | null>(null);
+  const [requestPurpose, setRequestPurpose] = useState<"FULL_CV" | "FULL_PROFILE">("FULL_CV");
 
   const allIndustries = useMemo(() => {
+    if (Array.isArray(initialIndustries) && initialIndustries.length > 0) {
+      return initialIndustries;
+    }
     const set = new Set<string>();
-    initialProfiles.forEach((p) => p.industries.forEach((i) => set.add(i)));
+    profiles.forEach((p) => p.industries.forEach((i) => set.add(i)));
     return Array.from(set).sort();
-  }, [initialProfiles]);
+  }, [initialIndustries, profiles]);
 
   const filteredDomains = useMemo(() => {
     if (category === "ALL") return domains;
     return domains.filter((d) => d.category === category);
   }, [domains, category]);
 
+  const fetchFilteredPage = React.useCallback(
+    async (pageNum: number, append: boolean) => {
+      setLoadingPage(true);
+      try {
+        const params = new URLSearchParams({
+          page: String(pageNum),
+          limit: String(pageSize),
+        });
+        if (category !== "ALL") params.set("category", category);
+        if (domainSlug !== "ALL") params.set("domain", domainSlug);
+        if (skillQuery.trim()) params.set("skill", skillQuery.trim());
+        if (minExperience > 0) params.set("minExp", String(minExperience));
+        if (industryFilter !== "ALL") params.set("industry", industryFilter);
+        if (availabilityFilter !== "ALL") params.set("availability", availabilityFilter);
+        if (searchQuery.trim()) params.set("q", searchQuery.trim());
+
+        const res = await fetch(`/api/talent?${params.toString()}`, { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        const incoming = Array.isArray(data.profiles) ? data.profiles : [];
+        setProfiles((prev) => (append ? [...prev, ...incoming] : incoming));
+        setCurrentPage(pageNum);
+        setHasMore(Boolean(data.hasMore));
+        setTotalProfiles(Number(data.total ?? incoming.length));
+        if (data.categoryCounts) setCounts(data.categoryCounts);
+      } finally {
+        setLoadingPage(false);
+      }
+    },
+    [
+      availabilityFilter,
+      category,
+      domainSlug,
+      industryFilter,
+      minExperience,
+      pageSize,
+      searchQuery,
+      skillQuery,
+    ]
+  );
+
+  React.useEffect(() => {
+    if (!isServerPaginated) return;
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      if (initialDomain === "ALL") return;
+    }
+    const timer = setTimeout(() => {
+      void fetchFilteredPage(1, false);
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [
+    isServerPaginated,
+    initialDomain,
+    fetchFilteredPage,
+  ]);
+
   const filteredProfiles = useMemo(() => {
-    return initialProfiles.filter((p) => {
+    if (isServerPaginated) return profiles;
+    return profiles.filter((p) => {
       if (category !== "ALL" && p.category !== category) return false;
       if (domainSlug !== "ALL" && p.domainSlug !== domainSlug) return false;
       if (minExperience > 0 && p.yearsExperience < minExperience) return false;
@@ -108,7 +197,8 @@ export function TalentBrowser({
       return true;
     });
   }, [
-    initialProfiles,
+    isServerPaginated,
+    profiles,
     category,
     domainSlug,
     minExperience,
@@ -128,7 +218,11 @@ export function TalentBrowser({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           talentId: selectedProfile.id,
-          requestNotes,
+          requestType: requestPurpose,
+          requestNotes:
+            requestPurpose === "FULL_CV"
+              ? `[Full CV Request] ${requestNotes}`.trim()
+              : requestNotes,
         }),
       });
       const data = await res.json();
@@ -140,7 +234,10 @@ export function TalentBrowser({
       } else {
         setRequestStatusMsg({
           type: "success",
-          text: "Profile request submitted! It is now in your Client Portal pipeline awaiting Admin approval.",
+          text:
+            requestPurpose === "FULL_CV"
+              ? "Full CV request submitted! Via Codos Admin will release the full anonymized CV to your Client Portal shortly."
+              : "Profile request submitted! It is now in your Client Portal pipeline awaiting Admin approval.",
         });
         setRequestNotes("");
       }
@@ -212,18 +309,14 @@ export function TalentBrowser({
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="inline-flex rounded-full border border-slate-200 bg-slate-100 p-1">
           {[
-            { id: "ALL", label: `All Talent (${initialProfiles.length})` },
+            { id: "ALL", label: `All Talent (${counts.ALL})` },
             {
               id: "IT",
-              label: `IT & Legacy Engineering (${
-                initialProfiles.filter((p) => p.category === "IT").length
-              })`,
+              label: `IT & Legacy Engineering (${counts.IT})`,
             },
             {
               id: "MANAGEMENT",
-              label: `Management & Ops (${
-                initialProfiles.filter((p) => p.category === "MANAGEMENT").length
-              })`,
+              label: `Management & Ops (${counts.MANAGEMENT})`,
             },
           ].map((tab) => (
             <button
@@ -245,7 +338,9 @@ export function TalentBrowser({
         </div>
 
         <div className="text-xs font-semibold text-slate-500">
-          Showing <span className="text-[#0A0F1A]">{filteredProfiles.length}</span> profiles
+          Showing <span className="text-[#0A0F1A]">{filteredProfiles.length}</span> of{" "}
+          <span className="text-[#0A0F1A]">{totalProfiles}</span> profiles
+          {loadingPage ? " · Updating..." : ""}
         </div>
       </div>
 
@@ -403,7 +498,7 @@ export function TalentBrowser({
                 </div>
               </div>
             ) : (
-              <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between gap-2">
+              <div className="mt-5 pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
                 <button
                   type="button"
                   onClick={() => toggleShortlist(p.id)}
@@ -415,22 +510,53 @@ export function TalentBrowser({
                 >
                   {shortlistIds.includes(p.id) ? "✓ Selected" : "+ Select"}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedProfile(p);
-                    setRequestStatusMsg(null);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-[#0A192F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E3A8A] transition"
-                >
-                  Request Full Profile
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRequestPurpose("FULL_CV");
+                      setSelectedProfile(p);
+                      setRequestStatusMsg(null);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full border border-[#1D4ED8] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#1D4ED8] hover:bg-sky-50 transition"
+                  >
+                    <FileText className="h-3 w-3" />
+                    Request Full CV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRequestPurpose("FULL_PROFILE");
+                      setSelectedProfile(p);
+                      setRequestStatusMsg(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#0A192F] px-3.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#1E3A8A] transition"
+                  >
+                    Request Profile
+                    <ArrowRight className="h-3 w-3" />
+                  </button>
+                </div>
               </div>
             )}
           </div>
         ))}
       </div>
+
+      {hasMore && (
+        <div className="flex flex-col items-center gap-2 pt-2">
+          <div className="text-xs text-slate-500">
+            Loaded {filteredProfiles.length} of {totalProfiles} specialists
+          </div>
+          <button
+            type="button"
+            disabled={loadingPage}
+            onClick={() => void fetchFilteredPage(currentPage + 1, true)}
+            className="inline-flex items-center gap-2 rounded-full bg-[#0A192F] px-6 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-[#1D4ED8] disabled:opacity-50 transition"
+          >
+            {loadingPage ? "Loading more specialists..." : `Load More Engineers (${Math.min(pageSize, totalProfiles - filteredProfiles.length)} more) →`}
+          </button>
+        </div>
+      )}
 
       {/* Modal: Authentic A4 CV Sheet (Personal Info Blurred) + Request Full Profile */}
       {selectedProfile && (
@@ -714,14 +840,42 @@ export function TalentBrowser({
                         )}
                       </div>
                     )}
-                    <div className="flex items-center justify-end gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="inline-flex rounded-full border border-slate-200 bg-slate-100 p-0.5 text-[11px] font-semibold">
+                        <button
+                          type="button"
+                          onClick={() => setRequestPurpose("FULL_CV")}
+                          className={`rounded-full px-3 py-1 transition ${
+                            requestPurpose === "FULL_CV"
+                              ? "bg-[#1D4ED8] text-white"
+                              : "text-slate-600 hover:text-[#0A0F1A]"
+                          }`}
+                        >
+                          Request Full CV
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRequestPurpose("FULL_PROFILE")}
+                          className={`rounded-full px-3 py-1 transition ${
+                            requestPurpose === "FULL_PROFILE"
+                              ? "bg-[#0A192F] text-white"
+                              : "text-slate-600 hover:text-[#0A0F1A]"
+                          }`}
+                        >
+                          Request Full Profile &amp; Interview
+                        </button>
+                      </div>
                       <button
                         type="button"
                         onClick={handleRequestFullProfile}
                         disabled={submittingRequest}
                         className="inline-flex items-center gap-2 rounded-full bg-[#0A192F] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#1E3A8A] disabled:opacity-50"
                       >
-                        {submittingRequest ? "Submitting..." : "Confirm Request Full Profile"}
+                        {submittingRequest
+                          ? "Submitting..."
+                          : requestPurpose === "FULL_CV"
+                            ? "Confirm Request Full CV"
+                            : "Confirm Request Full Profile"}
                         <Sparkles className="h-3.5 w-3.5" />
                       </button>
                     </div>

@@ -18,10 +18,16 @@ export async function GET() {
   }
 
   const cfg = await getEffectiveGoogleDriveConfig();
+  const hasOAuthClient = Boolean(
+    (process.env.GOOGLE_DRIVE_OAUTH_CLIENT_ID?.trim() &&
+      process.env.GOOGLE_DRIVE_OAUTH_CLIENT_SECRET?.trim()) ||
+      (cfg.credentials?.oauthClientId?.trim() && cfg.credentials?.oauthClientSecret?.trim())
+  );
   return NextResponse.json({
     folderId: cfg.folderId,
     folderUrl: cfg.folderUrl,
     hasCredentials: Boolean(cfg.credentials),
+    hasOAuthClient,
     authMode: cfg.credentials?.authMode ?? "NONE",
     clientEmailHint: cfg.credentials?.clientEmail ?? null,
     source: cfg.source,

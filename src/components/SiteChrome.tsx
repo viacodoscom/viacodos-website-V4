@@ -2,39 +2,33 @@ import React from "react";
 import { prisma } from "@/lib/prisma";
 import { safeJsonParse } from "@/lib/sanitize";
 import { getAdminSession, getClientSession, getEngineerSession } from "@/lib/auth";
+import { getOrSetTtlCache } from "@/lib/ttl-cache";
 import { SiteHeader } from "./SiteHeader";
 import { SiteFooter } from "./SiteFooter";
 import { BackToTopButton } from "./ScrollAnimator";
 
-const CHROME_CACHE_TTL_MS = 10_000;
-const globalForChrome = globalThis as unknown as {
-  __vcChromeMenuCache?: {
-    expiresAt: number;
-    menus: Awaited<ReturnType<typeof prisma.menuItem.findMany>>;
-    brandJson: string | undefined;
-  };
-};
-
 async function getCachedChromeCms() {
-  const now = Date.now();
-  const cached = globalForChrome.__vcChromeMenuCache;
-  if (cached && cached.expiresAt > now) {
-    return cached;
+  try {
+    return await getOrSetTtlCache("chrome_cms", 120_000, async () => {
+      const [menus, brandSetting] = await Promise.all([
+        prisma.menuItem.findMany({
+          where: { isVisible: true },
+          orderBy: { sortOrder: "asc" },
+        }),
+        prisma.siteSetting.findUnique({ where: { key: "brand" } }),
+      ]);
+      return {
+        menus,
+        brandJson: brandSetting?.valueJson,
+      };
+    });
+  } catch (err) {
+    console.warn("SiteChrome fallback used after transient DB error:", err);
+    return {
+      menus: [] as Awaited<ReturnType<typeof prisma.menuItem.findMany>>,
+      brandJson: undefined,
+    };
   }
-  const [menus, brandSetting] = await Promise.all([
-    prisma.menuItem.findMany({
-      where: { isVisible: true },
-      orderBy: { sortOrder: "asc" },
-    }),
-    prisma.siteSetting.findUnique({ where: { key: "brand" } }),
-  ]);
-  const entry = {
-    expiresAt: now + CHROME_CACHE_TTL_MS,
-    menus,
-    brandJson: brandSetting?.valueJson,
-  };
-  globalForChrome.__vcChromeMenuCache = entry;
-  return entry;
 }
 
 export async function getSiteChromeData() {

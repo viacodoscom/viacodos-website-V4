@@ -15,7 +15,11 @@ import {
   upsertInterviewMeta,
 } from "@/lib/google-drive";
 import { validateAndScanUploadBuffer } from "@/lib/security";
-import { storeFileBytes } from "@/lib/storage";
+import {
+  assembleAndClearRecordingChunksDb,
+  storeFileBytes,
+  storeRecordingChunkDb,
+} from "@/lib/storage";
 
 export async function GET(
   _req: NextRequest,
@@ -123,6 +127,9 @@ export async function POST(
     let completeAiInterview = false;
     let transcriptStr = "[]";
     let recordingFile: File | null = null;
+    let chunkUploadId = "";
+    let chunkIndex = 0;
+    let totalChunks = 1;
 
     if (contentType.includes("application/json")) {
       const jsonBody = (await req.json().catch(() => ({}))) as {
@@ -157,6 +164,9 @@ export async function POST(
       recordingOnly = String(formData.get("recordingOnly") || "") === "1";
       completeAiInterview = String(formData.get("completeAiInterview") || "") === "1";
       transcriptStr = String(formData.get("transcriptJson") || "[]");
+      chunkUploadId = String(formData.get("uploadId") || "").trim();
+      chunkIndex = Math.max(0, Number(formData.get("chunkIndex") || "0") || 0);
+      totalChunks = Math.max(1, Number(formData.get("totalChunks") || "1") || 1);
       const rawFile = formData.get("recording");
       recordingFile =
         rawFile && typeof rawFile === "object" && "arrayBuffer" in rawFile
@@ -181,7 +191,30 @@ export async function POST(
     let updatedMeta = existingMeta;
 
     if (recordingFile && recordingFile.size > 0) {
-      const buffer = Buffer.from(await recordingFile.arrayBuffer());
+      const partBuffer = Buffer.from(await recordingFile.arrayBuffer());
+      if (totalChunks > 1) {
+        if (!chunkUploadId) {
+          return NextResponse.json(
+            { error: "uploadId is required for chunked recording upload." },
+            { status: 400 }
+          );
+        }
+        await storeRecordingChunkDb(chunkUploadId, chunkIndex, partBuffer);
+        if (chunkIndex < totalChunks - 1) {
+          return NextResponse.json({
+            ok: true,
+            partial: true,
+            chunkIndex,
+            totalChunks,
+          });
+        }
+      }
+
+      const buffer =
+        totalChunks > 1
+          ? await assembleAndClearRecordingChunksDb(chunkUploadId, totalChunks)
+          : partBuffer;
+
       const scan = await validateAndScanUploadBuffer(
         recordingFile.name || "recording.webm",
         recordingFile.type || "video/webm",
@@ -217,7 +250,8 @@ export async function POST(
           token: session.token,
           interviewMode,
           meetingCode: existingMeta?.meetingCode ?? null,
-          targetDriveFolderId: existingMeta?.targetDriveFolderId ?? null,
+          targetDriveFolderId:
+            existingMeta?.targetDriveFolderId ?? driveUpload.folderId ?? null,
           driveFileId: driveUpload.fileId ?? null,
           driveFileUrl: driveUpload.webViewLink ?? null,
           driveFileName: driveUpload.fileName,
@@ -235,6 +269,45 @@ export async function POST(
         where: { id: session.id },
         data: { recordingUrl },
       });
+      if (recordingUrl) {
+        const profileCode = session.pipelineRequest.talent.profileCode;
+        const companyName = session.pipelineRequest.client.companyName;
+        const clientEmail = session.pipelineRequest.client.email;
+        const clientId = session.pipelineRequest.client.id;
+        const adminEmail = await lookupAdminNotifyEmail();
+        const driveLine = updatedMeta?.driveFileUrl
+          ? `\nGoogle Drive Video: ${updatedMeta.driveFileUrl}`
+          : "";
+        try {
+          await dispatchEmail({
+            toEmail: clientEmail,
+            ccEmail: adminEmail,
+            subject: `Meeting / Interview Recording Saved: ${profileCode}`,
+            bodyText: `Hello ${session.pipelineRequest.client.name},\n\nThe video recording for your ${interviewMode === "LIVE" ? "Live Interview" : "AI Interview"} with ${profileCode} (${companyName}) has been archived and is ready to watch or download.\n\nWatch in Portal: /interview/${session.token}\nDirect Recording: ${recordingUrl}${driveLine}\n\nRegards,\nVia Codos Delivery Team`,
+            relatedEntity: `AiInterviewSession:${session.id}`,
+          });
+          await createPortalNotifications([
+            {
+              recipientRole: "CLIENT",
+              recipientId: clientId,
+              category: "INTERVIEW",
+              title: `Recording Ready: ${profileCode}`,
+              message: `Video recording for ${profileCode} is saved.${updatedMeta?.driveFileUrl ? " Uploaded to Google Drive." : " Ready in Client Portal."}`,
+              linkUrl: `/interview/${session.token}`,
+            },
+            {
+              recipientRole: "ADMIN",
+              recipientId: "ALL_ADMINS",
+              category: "INTERVIEW",
+              title: `Recording Archived: ${profileCode}`,
+              message: `${interviewMode} interview recording for ${companyName} -> ${profileCode} saved.${updatedMeta?.driveUploadStatus ? ` Drive: ${updatedMeta.driveUploadStatus}` : ""}`,
+              linkUrl: "/admin",
+            },
+          ]);
+        } catch (recNotifyErr) {
+          console.error("Recording notification warning:", recNotifyErr);
+        }
+      }
       return NextResponse.json({ interview: updated, meta: updatedMeta });
     }
 
@@ -277,8 +350,8 @@ export async function POST(
       await dispatchEmail({
         toEmail: clientEmail,
         ccEmail: adminEmail,
-        subject: `AI Interview Completed: ${profileCode} (Score: ${overallScore}/100)`,
-        bodyText: `Candidate ${profileCode} completed their AI Timed Interview for ${companyName}.\n\nOverall Score: ${overallScore}/100\nSummary: ${aiSummary}\n\nReview the transcript & recording in your Client Portal (/portal) or /interview/${session.token}.`,
+        subject: `AI Interview Completed & Recording Ready: ${profileCode} (Score: ${overallScore}/100)`,
+        bodyText: `Candidate ${profileCode} completed their AI Timed Interview for ${companyName}.\n\nOverall Score: ${overallScore}/100\nSummary: ${aiSummary}\n\nReview the transcript & recording in your Client Portal (/portal) or /interview/${session.token}.${recordingUrl ? `\nDirect Video Recording: ${recordingUrl}` : ""}${updatedMeta?.driveFileUrl ? `\nGoogle Drive Video: ${updatedMeta.driveFileUrl}` : ""}`,
         relatedEntity: `AiInterviewSession:${session.id}`,
       });
       if (engContact?.email) {

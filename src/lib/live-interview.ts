@@ -1,5 +1,8 @@
-// Real-time in-memory room hub backing WebRTC signaling, live draft transcript,
-// live frame preview fallback, and live presence for AI Interview sessions.
+// Real-time room hub backing WebRTC signaling, live draft transcript,
+// live frame preview fallback, and live presence for AI Interview sessions
+// (backed by database persistence for multi-instance serverless hosts like Vercel).
+import crypto from "node:crypto";
+import { prisma } from "@/lib/prisma";
 
 export interface LiveSignal {
   id: number;
@@ -301,14 +304,399 @@ export function readLiveSnapshot(
  * - AI interviews already IN_PROGRESS (started, then left/back-button pressed) cannot be restarted.
  * - Scheduled interviews (and ongoing Live calls while not COMPLETED) remain accessible.
  */
-export function canEngineerAttendInterview(input: {
-  status?: string | null;
-  interviewMode?: string | null;
-}): boolean {
-  const status = String(input.status || "SCHEDULED").toUpperCase();
-  if (status === "COMPLETED") return false;
-  const mode = String(input.interviewMode || "AI").toUpperCase();
-  if (mode === "AI" && status === "IN_PROGRESS") return false;
-  return true;
+export { canEngineerAttendInterview } from "@/lib/interview-policy";
+
+const globalForLiveDb = globalThis as unknown as {
+  __vcLiveInterviewDbReady?: Promise<void>;
+};
+
+async function initLiveInterviewTables(): Promise<void> {
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "LiveInterviewRoomDb" (
+      "token" TEXT NOT NULL PRIMARY KEY,
+      "questionsStarted" INTEGER NOT NULL DEFAULT 0,
+      "lastEngineerSeen" TEXT,
+      "lastClientSeen" TEXT,
+      "clientCoHostActive" INTEGER NOT NULL DEFAULT 0,
+      "isEngineerVideoActive" INTEGER NOT NULL DEFAULT 0,
+      "isEngineerScreenSharing" INTEGER NOT NULL DEFAULT 0,
+      "isClientVideoActive" INTEGER NOT NULL DEFAULT 0,
+      "isClientScreenSharing" INTEGER NOT NULL DEFAULT 0,
+      "activeQuestionIndex" INTEGER NOT NULL DEFAULT 0,
+      "liveDraftAnswer" TEXT NOT NULL DEFAULT '',
+      "liveFrameDataUrl" TEXT,
+      "clientScreenFrameDataUrl" TEXT,
+      "clientVideoFrameDataUrl" TEXT,
+      "updatedAt" TEXT NOT NULL
+    )
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "LiveInterviewSignalDb" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "token" TEXT NOT NULL,
+      "seq" INTEGER NOT NULL,
+      "fromRole" TEXT NOT NULL,
+      "kind" TEXT NOT NULL,
+      "payloadJson" TEXT NOT NULL,
+      "createdAt" TEXT NOT NULL
+    )
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "LiveInterviewAudioDb" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "token" TEXT NOT NULL,
+      "seq" INTEGER NOT NULL,
+      "fromRole" TEXT NOT NULL,
+      "dataUrl" TEXT NOT NULL,
+      "createdAt" TEXT NOT NULL
+    )
+  `);
+}
+
+export async function ensureLiveInterviewSchema(): Promise<void> {
+  if (!globalForLiveDb.__vcLiveInterviewDbReady) {
+    globalForLiveDb.__vcLiveInterviewDbReady = initLiveInterviewTables().catch((err) => {
+      globalForLiveDb.__vcLiveInterviewDbReady = undefined;
+      throw err;
+    });
+  }
+  await globalForLiveDb.__vcLiveInterviewDbReady;
+}
+
+async function ensureLiveInterviewRowDb(token: string): Promise<void> {
+  await ensureLiveInterviewSchema();
+  const nowIso = new Date().toISOString();
+  const rows = await prisma.$queryRaw<Array<{ token: string }>>`
+    SELECT "token" FROM "LiveInterviewRoomDb" WHERE "token" = ${token} LIMIT 1
+  `;
+  if (rows.length === 0) {
+    try {
+      await prisma.$executeRaw`
+        INSERT INTO "LiveInterviewRoomDb" ("token", "updatedAt")
+        VALUES (${token}, ${nowIso})
+      `;
+    } catch {
+      // Concurrent insert already succeeded
+    }
+  }
+}
+
+export async function markInterviewQuestionsStartedDb(token: string): Promise<void> {
+  markInterviewQuestionsStarted(token);
+  await ensureLiveInterviewRowDb(token);
+  const nowIso = new Date().toISOString();
+  await prisma.$executeRaw`
+    UPDATE "LiveInterviewRoomDb"
+    SET "questionsStarted" = ${1}, "updatedAt" = ${nowIso}
+    WHERE "token" = ${token}
+  `;
+}
+
+export async function touchEngineerPresenceDb(
+  token: string,
+  opts?: {
+    activeQuestionIndex?: number;
+    liveDraftAnswer?: string;
+    liveFrameDataUrl?: string | null;
+    isScreenSharing?: boolean;
+    isVideoActive?: boolean;
+  }
+): Promise<void> {
+  touchEngineerPresence(token, opts);
+  await ensureLiveInterviewRowDb(token);
+  const nowIso = new Date().toISOString();
+
+  const existingRows = await prisma.$queryRaw<
+    Array<{
+      isEngineerVideoActive: number;
+      isEngineerScreenSharing: number;
+      activeQuestionIndex: number;
+      liveDraftAnswer: string;
+      liveFrameDataUrl: string | null;
+    }>
+  >`
+    SELECT "isEngineerVideoActive", "isEngineerScreenSharing", "activeQuestionIndex", "liveDraftAnswer", "liveFrameDataUrl"
+    FROM "LiveInterviewRoomDb" WHERE "token" = ${token} LIMIT 1
+  `;
+  const cur = existingRows[0];
+  const isVideo =
+    typeof opts?.isVideoActive === "boolean"
+      ? opts.isVideoActive
+        ? 1
+        : 0
+      : (cur?.isEngineerVideoActive ?? 0);
+  const isScreen =
+    typeof opts?.isScreenSharing === "boolean"
+      ? opts.isScreenSharing
+        ? 1
+        : 0
+      : (cur?.isEngineerScreenSharing ?? 0);
+  const qIdx =
+    typeof opts?.activeQuestionIndex === "number" && opts.activeQuestionIndex >= 0
+      ? opts.activeQuestionIndex
+      : (cur?.activeQuestionIndex ?? 0);
+  const draft =
+    typeof opts?.liveDraftAnswer === "string"
+      ? opts.liveDraftAnswer.slice(0, 6000)
+      : (cur?.liveDraftAnswer ?? "");
+  let frame = cur?.liveFrameDataUrl ?? null;
+  if (opts?.isVideoActive === false) frame = null;
+  if (
+    opts?.liveFrameDataUrl &&
+    typeof opts.liveFrameDataUrl === "string" &&
+    /^data:image\/(webp|jpeg|png);base64,/i.test(opts.liveFrameDataUrl) &&
+    opts.liveFrameDataUrl.length <= 260_000
+  ) {
+    frame = opts.liveFrameDataUrl;
+  }
+
+  await prisma.$executeRaw`
+    UPDATE "LiveInterviewRoomDb"
+    SET "lastEngineerSeen" = ${nowIso},
+        "isEngineerVideoActive" = ${isVideo},
+        "isEngineerScreenSharing" = ${isScreen},
+        "activeQuestionIndex" = ${qIdx},
+        "liveDraftAnswer" = ${draft},
+        "liveFrameDataUrl" = ${frame},
+        "updatedAt" = ${nowIso}
+    WHERE "token" = ${token}
+  `;
+}
+
+export async function touchClientPresenceDb(
+  token: string,
+  coHostActive?: boolean,
+  opts?: {
+    isScreenSharing?: boolean;
+    screenFrameDataUrl?: string | null;
+    isVideoActive?: boolean;
+    videoFrameDataUrl?: string | null;
+  }
+): Promise<void> {
+  touchClientPresence(token, coHostActive, opts);
+  await ensureLiveInterviewRowDb(token);
+  const nowIso = new Date().toISOString();
+
+  const existingRows = await prisma.$queryRaw<
+    Array<{
+      clientCoHostActive: number;
+      isClientVideoActive: number;
+      isClientScreenSharing: number;
+      clientScreenFrameDataUrl: string | null;
+      clientVideoFrameDataUrl: string | null;
+    }>
+  >`
+    SELECT "clientCoHostActive", "isClientVideoActive", "isClientScreenSharing", "clientScreenFrameDataUrl", "clientVideoFrameDataUrl"
+    FROM "LiveInterviewRoomDb" WHERE "token" = ${token} LIMIT 1
+  `;
+  const cur = existingRows[0];
+  const coHost =
+    typeof coHostActive === "boolean"
+      ? coHostActive
+        ? 1
+        : 0
+      : (cur?.clientCoHostActive ?? 0);
+  const isVideo =
+    typeof opts?.isVideoActive === "boolean"
+      ? opts.isVideoActive
+        ? 1
+        : 0
+      : (cur?.isClientVideoActive ?? 0);
+  const isScreen =
+    typeof opts?.isScreenSharing === "boolean"
+      ? opts.isScreenSharing
+        ? 1
+        : 0
+      : (cur?.isClientScreenSharing ?? 0);
+
+  let videoFrame = cur?.clientVideoFrameDataUrl ?? null;
+  if (opts?.isVideoActive === false) videoFrame = null;
+  if (
+    opts?.videoFrameDataUrl &&
+    typeof opts.videoFrameDataUrl === "string" &&
+    /^data:image\/(webp|jpeg|png);base64,/i.test(opts.videoFrameDataUrl) &&
+    opts.videoFrameDataUrl.length <= 260_000
+  ) {
+    videoFrame = opts.videoFrameDataUrl;
+  }
+
+  let screenFrame = cur?.clientScreenFrameDataUrl ?? null;
+  if (opts?.isScreenSharing === false) screenFrame = null;
+  if (
+    opts?.screenFrameDataUrl &&
+    typeof opts.screenFrameDataUrl === "string" &&
+    /^data:image\/(webp|jpeg|png);base64,/i.test(opts.screenFrameDataUrl) &&
+    opts.screenFrameDataUrl.length <= 260_000
+  ) {
+    screenFrame = opts.screenFrameDataUrl;
+  }
+
+  await prisma.$executeRaw`
+    UPDATE "LiveInterviewRoomDb"
+    SET "lastClientSeen" = ${nowIso},
+        "clientCoHostActive" = ${coHost},
+        "isClientVideoActive" = ${isVideo},
+        "isClientScreenSharing" = ${isScreen},
+        "clientVideoFrameDataUrl" = ${videoFrame},
+        "clientScreenFrameDataUrl" = ${screenFrame},
+        "updatedAt" = ${nowIso}
+    WHERE "token" = ${token}
+  `;
+}
+
+export async function pushLiveSignalDb(
+  token: string,
+  from: "candidate" | "client",
+  kind: LiveSignal["kind"],
+  payload: unknown
+): Promise<LiveSignal> {
+  await ensureLiveInterviewSchema();
+  const seqRows = await prisma.$queryRaw<Array<{ maxSeq: number | bigint | null }>>`
+    SELECT COALESCE(MAX("seq"), 0) AS "maxSeq" FROM "LiveInterviewSignalDb" WHERE "token" = ${token}
+  `;
+  const nextSeq = Number(seqRows[0]?.maxSeq ?? 0) + 1;
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  const id = `${token}:${nextSeq}:${crypto.randomBytes(4).toString("hex")}`;
+  await prisma.$executeRaw`
+    INSERT INTO "LiveInterviewSignalDb" ("id", "token", "seq", "fromRole", "kind", "payloadJson", "createdAt")
+    VALUES (${id}, ${token}, ${nextSeq}, ${from}, ${kind}, ${JSON.stringify(payload ?? null)}, ${nowIso})
+  `;
+  return { id: nextSeq, from, kind, payload, createdAt: now };
+}
+
+export async function pushLiveAudioChunkDb(
+  token: string,
+  from: "candidate" | "client",
+  dataUrl: string
+): Promise<LiveAudioChunk | null> {
+  if (
+    typeof dataUrl !== "string" ||
+    !/^data:audio\/[a-z0-9.+-]+(?:;[^,]*)?;base64,/i.test(dataUrl) ||
+    dataUrl.length > 180_000
+  ) {
+    return null;
+  }
+  await ensureLiveInterviewSchema();
+  const seqRows = await prisma.$queryRaw<Array<{ maxSeq: number | bigint | null }>>`
+    SELECT COALESCE(MAX("seq"), 0) AS "maxSeq" FROM "LiveInterviewAudioDb" WHERE "token" = ${token}
+  `;
+  const nextSeq = Number(seqRows[0]?.maxSeq ?? 0) + 1;
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  const id = `${token}:${nextSeq}:${crypto.randomBytes(4).toString("hex")}`;
+  await prisma.$executeRaw`
+    INSERT INTO "LiveInterviewAudioDb" ("id", "token", "seq", "fromRole", "dataUrl", "createdAt")
+    VALUES (${id}, ${token}, ${nextSeq}, ${from}, ${dataUrl}, ${nowIso})
+  `;
+  const cutoffIso = new Date(now - 20_000).toISOString();
+  void prisma.$executeRaw`
+    DELETE FROM "LiveInterviewAudioDb" WHERE "token" = ${token} AND "createdAt" < ${cutoffIso} AND "seq" < ${nextSeq}
+  `.catch(() => {});
+  return { id: nextSeq, from, dataUrl, createdAt: now };
+}
+
+export async function readLiveSnapshotDb(
+  token: string,
+  forRole: "candidate" | "client",
+  sinceSignalId = 0,
+  sinceAudioId = 0
+) {
+  await ensureLiveInterviewSchema();
+  const now = Date.now();
+  const sigCutoffIso = new Date(now - SIGNAL_TTL_MS).toISOString();
+  const audCutoffIso = new Date(now - 20_000).toISOString();
+
+  const [roomRows, sigRows, audRows] = await Promise.all([
+    prisma.$queryRaw<
+      Array<{
+        questionsStarted: number;
+        lastEngineerSeen: string | null;
+        lastClientSeen: string | null;
+        clientCoHostActive: number;
+        isEngineerVideoActive: number;
+        isEngineerScreenSharing: number;
+        isClientVideoActive: number;
+        isClientScreenSharing: number;
+        activeQuestionIndex: number;
+        liveDraftAnswer: string;
+        liveFrameDataUrl: string | null;
+        clientScreenFrameDataUrl: string | null;
+        clientVideoFrameDataUrl: string | null;
+      }>
+    >`
+      SELECT "questionsStarted", "lastEngineerSeen", "lastClientSeen", "clientCoHostActive",
+             "isEngineerVideoActive", "isEngineerScreenSharing", "isClientVideoActive", "isClientScreenSharing",
+             "activeQuestionIndex", "liveDraftAnswer", "liveFrameDataUrl", "clientScreenFrameDataUrl", "clientVideoFrameDataUrl"
+      FROM "LiveInterviewRoomDb" WHERE "token" = ${token} LIMIT 1
+    `,
+    prisma.$queryRaw<Array<{ seq: number; fromRole: string; kind: string; payloadJson: string; createdAt: string }>>`
+      SELECT "seq", "fromRole", "kind", "payloadJson", "createdAt"
+      FROM "LiveInterviewSignalDb"
+      WHERE "token" = ${token} AND "seq" > ${sinceSignalId} AND "fromRole" != ${forRole} AND "createdAt" >= ${sigCutoffIso}
+      ORDER BY "seq" ASC
+    `,
+    prisma.$queryRaw<Array<{ seq: number; fromRole: string; dataUrl: string; createdAt: string }>>`
+      SELECT "seq", "fromRole", "dataUrl", "createdAt"
+      FROM "LiveInterviewAudioDb"
+      WHERE "token" = ${token} AND "seq" > ${sinceAudioId} AND "fromRole" != ${forRole} AND "createdAt" >= ${audCutoffIso}
+      ORDER BY "seq" ASC
+    `,
+  ]);
+
+  const r = roomRows[0];
+  const engSeenMs = r?.lastEngineerSeen ? Date.parse(r.lastEngineerSeen) : 0;
+  const cliSeenMs = r?.lastClientSeen ? Date.parse(r.lastClientSeen) : 0;
+  const isEngineerOnline = Boolean(engSeenMs && now - engSeenMs <= PRESENCE_TTL_MS);
+  const isClientWatching = Boolean(cliSeenMs && now - cliSeenMs <= PRESENCE_TTL_MS);
+
+  return {
+    questionsStarted: Boolean(r?.questionsStarted),
+    liveDraftAnswerFromDb: r?.liveDraftAnswer ?? "",
+    snapshot: {
+      isEngineerOnline,
+      isClientWatching,
+      clientCoHostActive: Boolean(isClientWatching && r?.clientCoHostActive),
+      isEngineerVideoActive: Boolean(isEngineerOnline && r?.isEngineerVideoActive),
+      isEngineerScreenSharing: Boolean(isEngineerOnline && r?.isEngineerScreenSharing),
+      isClientVideoActive: Boolean(isClientWatching && r?.isClientVideoActive),
+      isClientScreenSharing: Boolean(isClientWatching && r?.isClientScreenSharing),
+      activeQuestionIndex: Number(r?.activeQuestionIndex ?? 0),
+      liveDraftAnswer: forRole === "client" ? (r?.liveDraftAnswer ?? "") : undefined,
+      liveFrameDataUrl:
+        forRole === "client" && isEngineerOnline && r?.isEngineerVideoActive
+          ? r.liveFrameDataUrl
+          : null,
+      clientScreenFrameDataUrl:
+        forRole === "candidate" && isClientWatching && r?.isClientScreenSharing
+          ? r.clientScreenFrameDataUrl
+          : null,
+      clientVideoFrameDataUrl:
+        forRole === "candidate" && isClientWatching && r?.isClientVideoActive
+          ? r.clientVideoFrameDataUrl
+          : null,
+      signals: sigRows.map((s) => {
+        let payload: unknown = null;
+        try {
+          payload = JSON.parse(s.payloadJson);
+        } catch {
+          payload = null;
+        }
+        return {
+          id: Number(s.seq),
+          from: s.fromRole as "candidate" | "client",
+          kind: s.kind as LiveSignal["kind"],
+          payload,
+          createdAt: Date.parse(s.createdAt) || now,
+        };
+      }),
+      audioChunks: audRows.map((a) => ({
+        id: Number(a.seq),
+        from: a.fromRole as "candidate" | "client",
+        dataUrl: a.dataUrl,
+        createdAt: Date.parse(a.createdAt) || now,
+      })),
+    },
+  };
 }
 
