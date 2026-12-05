@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getAdminSession, hasAdminRole } from "@/lib/auth";
 import { dispatchEmail } from "@/lib/email";
 import { recordAuditLog } from "@/lib/audit";
-import { slugify } from "@/lib/sanitize";
+import { anonymizeTalentText, slugify } from "@/lib/sanitize";
 import { deleteApplicationCompletely } from "@/lib/admin-cleanup";
 import {
   listEngineerPortalAccounts,
@@ -269,10 +269,13 @@ export async function POST(req: NextRequest) {
         domainSlug: app.domainSlug,
         domainName: app.domainName,
         roleTitle: String(body.roleTitle || `${app.domainName} Specialist`),
-        summary: String(
-          body.anonymizedSummary ||
-            app.summary ||
-            `${app.yearsExperience}+ years vetted specialist in ${app.domainName}.`
+        summary: anonymizeTalentText(
+          String(
+            body.anonymizedSummary ||
+              app.summary ||
+              `${app.yearsExperience}+ years vetted specialist in ${app.domainName}.`
+          ),
+          { displayName: app.applicantName }
         ),
         skillsJson: app.skillsJson,
         yearsExperience: app.yearsExperience,

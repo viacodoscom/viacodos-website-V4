@@ -4511,29 +4511,23 @@ export function ClientPortalDashboard() {
                           <div className="text-[11px] text-slate-600">{gw.desc}</div>
                         </div>
                       </div>
-                      <span
-                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                          attemptsExhausted
-                            ? "bg-red-100 text-red-700"
-                            : isManual || st?.configured
-                              ? "bg-emerald-100 text-emerald-800"
+                      {(attemptsExhausted ||
+                        (isManual && failedCount > 0) ||
+                        (!isManual && st && !st.configured)) && (
+                        <span
+                          className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                            attemptsExhausted
+                              ? "bg-red-100 text-red-700"
                               : "bg-amber-100 text-amber-800"
-                        }`}
-                      >
-                        {attemptsExhausted
-                          ? `${failedCount}/${maxManualAttempts} Failed`
-                          : isManual
-                            ? failedCount > 0
+                          }`}
+                        >
+                          {attemptsExhausted
+                            ? `${failedCount}/${maxManualAttempts} Failed`
+                            : isManual
                               ? `Attempt ${failedCount + 1}/${maxManualAttempts}`
-                              : gw.id === "WESTERN_UNION"
-                                ? "Money Transfer"
-                                : gw.id === "BANK_DEPOSIT"
-                                  ? "4-Day Branch Deposit"
-                                  : "Direct Transfer"
-                            : st?.configured
-                              ? `Ready (${st.mode})`
                               : "Keys needed in .env"}
-                      </span>
+                        </span>
+                      )}
                     </button>
                   );
                 })}

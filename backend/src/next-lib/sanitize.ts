@@ -47,14 +47,272 @@ function uniqueStrings(values: string[]): string[] {
   return Array.from(new Set(values));
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+const NON_NAME_WORDS = new Set([
+  "a",
+  "an",
+  "administration",
+  "administrator",
+  "ai",
+  "analyst",
+  "anonymized",
+  "architect",
+  "assurance",
+  "audit",
+  "backend",
+  "bank",
+  "base",
+  "best",
+  "bill",
+  "black",
+  "brown",
+  "business",
+  "call",
+  "candidate",
+  "card",
+  "care",
+  "cash",
+  "certified",
+  "chain",
+  "chat",
+  "city",
+  "cloud",
+  "code",
+  "compliance",
+  "consultant",
+  "coordinator",
+  "core",
+  "cost",
+  "cybersecurity",
+  "data",
+  "database",
+  "dean",
+  "dedicated",
+  "developer",
+  "devops",
+  "director",
+  "east",
+  "edge",
+  "engineer",
+  "engineering",
+  "enterprise",
+  "executive",
+  "experienced",
+  "faith",
+  "fast",
+  "finance",
+  "financial",
+  "ford",
+  "form",
+  "free",
+  "frontend",
+  "full",
+  "fund",
+  "generative",
+  "gold",
+  "good",
+  "grace",
+  "gray",
+  "green",
+  "grid",
+  "hard",
+  "high",
+  "hill",
+  "hope",
+  "host",
+  "infrastructure",
+  "java",
+  "joy",
+  "junior",
+  "king",
+  "lake",
+  "lankan",
+  "law",
+  "lead",
+  "leader",
+  "line",
+  "link",
+  "list",
+  "llm",
+  "loan",
+  "logistics",
+  "long",
+  "mail",
+  "mainframe",
+  "management",
+  "manager",
+  "mark",
+  "meet",
+  "ml",
+  "mobile",
+  "nest",
+  "network",
+  "next",
+  "node",
+  "north",
+  "office",
+  "officer",
+  "open",
+  "operations",
+  "our",
+  "pack",
+  "page",
+  "park",
+  "paul",
+  "perl",
+  "plan",
+  "port",
+  "principal",
+  "procurement",
+  "product",
+  "profile",
+  "program",
+  "project",
+  "qa",
+  "quality",
+  "rate",
+  "react",
+  "read",
+  "real",
+  "risk",
+  "rock",
+  "role",
+  "rose",
+  "ruby",
+  "rule",
+  "rust",
+  "sale",
+  "scientist",
+  "seasoned",
+  "security",
+  "senior",
+  "shop",
+  "short",
+  "silver",
+  "soft",
+  "software",
+  "south",
+  "specialist",
+  "spring",
+  "sri",
+  "stack",
+  "staff",
+  "step",
+  "supply",
+  "swift",
+  "system",
+  "systems",
+  "talent",
+  "task",
+  "tax",
+  "team",
+  "technical",
+  "test",
+  "the",
+  "this",
+  "time",
+  "town",
+  "tree",
+  "unit",
+  "user",
+  "veteran",
+  "vetted",
+  "view",
+  "well",
+  "west",
+  "white",
+  "wood",
+  "work",
+  "young",
+  "zoom",
+]);
+
+function looksLikeCandidateNamePhrase(phrase: string): boolean {
+  const words = phrase
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length < 2 || words.length > 4) return false;
+  return words.every((w) => {
+    const clean = w.toLowerCase().replace(/[^a-z]/g, "");
+    if (!clean) return false;
+    if (clean === "de" || clean === "del" || clean === "da" || clean === "van" || clean === "von" || clean === "al") {
+      return true;
+    }
+    return !NON_NAME_WORDS.has(clean);
+  });
+}
+
+/**
+ * Redacts candidate personal names and raw email addresses from summary/project copy
+ * before exposing talent or management profiles publicly or pre-NDA.
+ */
+export function anonymizeTalentText(
+  rawText: string | null | undefined,
+  options?: { displayName?: string | null }
+): string {
+  let text = String(rawText ?? "").trim();
+  if (!text) return "";
+
+  text = text.replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "[redacted]");
+
+  const rawName = String(options?.displayName ?? "").trim();
+  const hasRealName =
+    rawName.length >= 2 &&
+    !/^VC-(?:IT|MG)-\d+/i.test(rawName) &&
+    !/^(?:candidate|specialist|engineer|unnamed|unknown)$/i.test(rawName);
+
+  if (hasRealName) {
+    const nameTokens = rawName.split(/\s+/).filter(Boolean);
+    const flexNamePattern = nameTokens.map(escapeRegExp).join("\\s+");
+    const fullNameRe = new RegExp(`(^|[.!?]\\s+|\\b)${flexNamePattern}(?:'s|’s)?\\b`, "gi");
+    text = text.replace(fullNameRe, (match, prefix = "", offset) => {
+      const hasPossessive = /(?:'s|’s)$/i.test(match);
+      const isSentenceStart = offset === 0 || /[.!?]\s+$/.test(prefix);
+      const base = isSentenceStart ? "This specialist" : "this specialist";
+      return `${prefix}${hasPossessive ? `${base}'s` : base}`;
+    });
+
+    for (const token of nameTokens) {
+      const cleanToken = token.replace(/[^a-zA-Z'’-]/g, "");
+      const alpha = cleanToken.toLowerCase().replace(/[^a-z]/g, "");
+      if (alpha.length < 4 || NON_NAME_WORDS.has(alpha)) continue;
+      const tokenRe = new RegExp(`(^|[.!?]\\s+|\\b)${escapeRegExp(cleanToken)}(?:'s|’s)?\\b`, "gi");
+      text = text.replace(tokenRe, (match, prefix = "", offset) => {
+        const hasPossessive = /(?:'s|’s)$/i.test(match);
+        const isSentenceStart = offset === 0 || /[.!?]\s+$/.test(prefix);
+        const base = isSentenceStart ? "This specialist" : "this specialist";
+        return `${prefix}${hasPossessive ? `${base}'s` : base}`;
+      });
+    }
+  }
+
+  // Fallback for seeded/imported bios that start with "<Full Name> is a/an ..." even if displayName was null or differs
+  const leadingMatch = text.match(
+    /^([A-Z][a-zA-Z'’-]{1,24}(?:\s+(?:(?:de|del|da|van|von|al)\s+)?[A-Z][a-zA-Z'’-]{1,24}){1,3})(\s+(?:is\s+(?:a|an)\b|has\s+\d|brings\s+|specializes\s+in\b|holds\s+))/
+  );
+  if (leadingMatch && looksLikeCandidateNamePhrase(leadingMatch[1])) {
+    text = `This specialist${leadingMatch[2]}${text.slice(leadingMatch[0].length)}`;
+  }
+
+  return text;
+}
+
 /**
  * Strips any internal/private candidate linkage and exposes only anonymized
  * engineering/management attributes under the public Profile ID.
  */
 export function anonymizeTalentProfile(p: TalentProfile): PublicTalentProfile {
+  const anonymizeOpts = { displayName: p.displayName };
   const projects = safeJsonParse<PublicTalentProfile["projects"]>(p.projectsJson, []).map(
     (proj) => ({
       ...proj,
+      title: anonymizeTalentText(proj.title, anonymizeOpts),
+      scope: anonymizeTalentText(proj.scope, anonymizeOpts),
+      outcome: anonymizeTalentText(proj.outcome, anonymizeOpts),
       stack: Array.isArray(proj.stack) ? uniqueStrings(proj.stack) : proj.stack,
     })
   );
@@ -65,8 +323,8 @@ export function anonymizeTalentProfile(p: TalentProfile): PublicTalentProfile {
     category: p.category,
     domainSlug: p.domainSlug,
     domainName: p.domainName,
-    roleTitle: p.roleTitle,
-    summary: p.summary,
+    roleTitle: anonymizeTalentText(p.roleTitle, anonymizeOpts),
+    summary: anonymizeTalentText(p.summary, anonymizeOpts),
     skills: uniqueStrings(safeJsonParse<string[]>(p.skillsJson, [])),
     yearsExperience: p.yearsExperience,
     projects,

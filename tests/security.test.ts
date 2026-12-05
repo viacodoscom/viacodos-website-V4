@@ -30,6 +30,7 @@ import {
 } from "../src/lib/security";
 import {
   anonymizeTalentProfile,
+  anonymizeTalentText,
   sanitizePhoneInput,
   sanitizeRichHtml,
   validateEmailAddress,
@@ -233,6 +234,82 @@ test("XSS & Anonymization: HTML sanitizer strips scripts/handlers and talent ano
   } as never);
   assert.equal(anon.displayName, null);
   assert.equal(anon.profileCode, "VC-IT-103");
+
+  // Verify IT & Management candidate names inside summaries/projects/emails are stripped
+  const anonIt = anonymizeTalentProfile({
+    id: "tal_it_1",
+    profileCode: "VC-IT-001",
+    displayName: "Amaya Perera",
+    category: "IT",
+    domainSlug: "senior-full-stack-software-engineer",
+    domainName: "Full-Stack Engineering",
+    roleTitle: "Senior Full-Stack Software Engineer",
+    summary:
+      "Amaya Perera is a Sri Lankan senior full-stack software engineer with 2 years of experience. Amaya led delivery at NSBM Green University. Reach amaya.perera@example.com for details.",
+    skillsJson: '["TypeScript","React"]',
+    yearsExperience: 2,
+    projectsJson: JSON.stringify([
+      {
+        title: "Order Portal by Amaya Perera",
+        scope: "Amaya Perera architected the API gateway.",
+        outcome: "Reduced manual work by 28%.",
+        stack: ["TypeScript"],
+      },
+    ]),
+    industriesJson: '["FinTech"]',
+    availability: "IMMEDIATE",
+    hourlyRateUsd: 25,
+    monthlyRateUsd: 4000,
+    visibilityFlag: "REAL",
+    placementStatus: "AVAILABLE",
+    status: "PUBLISHED",
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  } as never);
+  assert.ok(!/Amaya|Perera|example\.com/i.test(anonIt.summary));
+  assert.ok(anonIt.summary.startsWith("This specialist is a Sri Lankan senior full-stack software engineer"));
+  assert.ok(anonIt.summary.includes("NSBM Green University"));
+  assert.ok(!/Amaya|Perera/i.test(anonIt.projects[0].title));
+  assert.ok(!/Amaya|Perera/i.test(anonIt.projects[0].scope));
+
+  // Verify Management specialist (VC-MG-*) names are stripped even if displayName is null in DB
+  const anonMg = anonymizeTalentProfile({
+    id: "tal_mg_1",
+    profileCode: "VC-MG-100",
+    displayName: null,
+    category: "MANAGEMENT",
+    domainSlug: "office-administration-manager",
+    domainName: "Office & Administration",
+    roleTitle: "Office / Administration Manager",
+    summary:
+      "Sithum Karunaratne is a Sri Lankan office / administration manager with 5 years of experience supporting business operations.",
+    skillsJson: '["Office administration"]',
+    yearsExperience: 5,
+    projectsJson: "[]",
+    industriesJson: '["Logistics"]',
+    availability: "IMMEDIATE",
+    hourlyRateUsd: 20,
+    monthlyRateUsd: 3200,
+    visibilityFlag: "REAL",
+    placementStatus: "AVAILABLE",
+    status: "PUBLISHED",
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  } as never);
+  assert.ok(!/Sithum|Karunaratne/i.test(anonMg.summary));
+  assert.equal(
+    anonMg.summary,
+    "This specialist is a Sri Lankan office / administration manager with 5 years of experience supporting business operations."
+  );
+
+  // Legitimate anonymous summaries must remain untouched
+  assert.equal(
+    anonymizeTalentText(
+      "Senior Software Engineer with 9+ years experience in Java and Swift.",
+      { displayName: "Mark Green" }
+    ),
+    "Senior Software Engineer with 9+ years experience in Java and Swift."
+  );
 });
 
 test("Upload Security: blocks traversal, double extensions, magic mismatch, PE binaries, EICAR, active PDFs", async () => {

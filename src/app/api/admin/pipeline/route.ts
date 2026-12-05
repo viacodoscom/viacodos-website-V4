@@ -10,7 +10,7 @@ import {
   lookupAdminNotifyEmail,
   lookupEngineerNotificationContact,
 } from "@/lib/notifications";
-import { safeJsonParse, validateEmailAddress, validatePhoneNumber } from "@/lib/sanitize";
+import { anonymizeTalentText, safeJsonParse, validateEmailAddress, validatePhoneNumber } from "@/lib/sanitize";
 import { sanitizeRichHtml, validateAndScanUploadBuffer } from "@/lib/security";
 import { storeFileBytes } from "@/lib/storage";
 import type { CustomCvDossierData } from "@/lib/custom-cv-pdf";
@@ -344,6 +344,7 @@ async function releaseCustomCvForPipelineRequest(params: {
     talent: {
       id: string;
       profileCode: string;
+      displayName?: string | null;
       roleTitle: string;
       summary: string;
       yearsExperience: number;
@@ -392,7 +393,12 @@ async function releaseCustomCvForPipelineRequest(params: {
   const defaultSkills = safeJsonParse<string[]>(pipe.talent.skillsJson, []);
   const defaultProjects = safeJsonParse<
     Array<{ title: string; scope: string; outcome: string; stack?: string[] }>
-  >(pipe.talent.projectsJson, []);
+  >(pipe.talent.projectsJson, []).map((proj) => ({
+    ...proj,
+    title: anonymizeTalentText(proj.title, { displayName: pipe.talent.displayName }),
+    scope: anonymizeTalentText(proj.scope, { displayName: pipe.talent.displayName }),
+    outcome: anonymizeTalentText(proj.outcome, { displayName: pipe.talent.displayName }),
+  }));
   const defaultIndustries = safeJsonParse<string[]>(pipe.talent.industriesJson, []);
 
   const skillsList = Array.isArray(cvInput.architectureStrengths)
@@ -403,10 +409,24 @@ async function releaseCustomCvForPipelineRequest(params: {
     pipe.adminApprovalNotes ||
     "Approved for full anonymized CV dossier release and AI interview scheduling.";
 
+  const rawProjects =
+    Array.isArray(cvInput.projects) && cvInput.projects.length > 0 ? cvInput.projects : defaultProjects;
+  const sanitizedProjects = rawProjects.map((proj) => ({
+    ...proj,
+    title: anonymizeTalentText(proj.title, { displayName: pipe.talent.displayName }),
+    scope: anonymizeTalentText(proj.scope, { displayName: pipe.talent.displayName }),
+    outcome: anonymizeTalentText(proj.outcome, { displayName: pipe.talent.displayName }),
+  }));
+
   const dossier: CustomCvDossierData = {
     profileCode: pipe.talent.profileCode,
-    headline: String(cvInput.headline || pipe.talent.roleTitle).trim(),
-    executiveSummary: String(cvInput.executiveSummary || pipe.talent.summary).trim(),
+    headline: anonymizeTalentText(String(cvInput.headline || pipe.talent.roleTitle).trim(), {
+      displayName: pipe.talent.displayName,
+    }),
+    executiveSummary: anonymizeTalentText(
+      String(cvInput.executiveSummary || pipe.talent.summary).trim(),
+      { displayName: pipe.talent.displayName }
+    ),
     yearsExperience: Number(cvInput.yearsExperience || pipe.talent.yearsExperience || 5),
     architectureStrengths: skillsList.length > 0 ? skillsList : defaultSkills.slice(0, 6),
     timezoneOverlap:
@@ -421,8 +441,7 @@ async function releaseCustomCvForPipelineRequest(params: {
       systemDesign: "93/100",
       communication: "96/100",
     },
-    projects:
-      Array.isArray(cvInput.projects) && cvInput.projects.length > 0 ? cvInput.projects : defaultProjects,
+    projects: sanitizedProjects,
     educationAndCertifications: cvInput.educationAndCertifications
       ? String(cvInput.educationAndCertifications).trim()
       : undefined,
