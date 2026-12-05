@@ -4,6 +4,53 @@ import nodemailer from "nodemailer";
 import { prisma } from "./prisma";
 import { readFileBytes, type StorageBucket } from "./storage";
 
+const globalForEmail = globalThis as unknown as {
+  __vcRecentEmailDispatches?: Map<string, number>;
+};
+
+function getRecentEmailMap(): Map<string, number> {
+  if (!globalForEmail.__vcRecentEmailDispatches) {
+    globalForEmail.__vcRecentEmailDispatches = new Map();
+  }
+  return globalForEmail.__vcRecentEmailDispatches;
+}
+
+export function markRecentEmailDispatched(email: string, atMs = Date.now()): void {
+  const key = String(email || "").trim().toLowerCase();
+  if (!key) return;
+  const map = getRecentEmailMap();
+  if (map.size > 500) {
+    const cutoff = atMs - 30_000;
+    for (const [k, ts] of map.entries()) {
+      if (ts < cutoff) map.delete(k);
+    }
+  }
+  map.set(key, atMs);
+}
+
+export function wasEmailDispatchedRecently(
+  email: string,
+  windowMs = 8_000,
+  nowMs = Date.now()
+): boolean {
+  const key = String(email || "").trim().toLowerCase();
+  if (!key) return false;
+  const ts = getRecentEmailMap().get(key);
+  return typeof ts === "number" && nowMs - ts >= 0 && nowMs - ts <= windowMs;
+}
+
+export function isEmailJsConfigured(): boolean {
+  return Boolean(
+    process.env.EMAILJS_SERVICE_ID?.trim() &&
+      process.env.EMAILJS_TEMPLATE_ID?.trim() &&
+      process.env.EMAILJS_PUBLIC_KEY?.trim()
+  );
+}
+
+export function isSmtpConfigured(): boolean {
+  return Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
+}
+
 interface SendEmailParams {
   toEmail: string;
   ccEmail?: string;
@@ -15,6 +62,13 @@ interface SendEmailParams {
 }
 
 export async function dispatchEmail(params: SendEmailParams) {
+  markRecentEmailDispatched(params.toEmail);
+  if (params.ccEmail) {
+    for (const cc of params.ccEmail.split(",")) {
+      markRecentEmailDispatched(cc);
+    }
+  }
+
   const host = process.env.SMTP_HOST;
   const user = process.env.SMTP_USER;
   const pass = process.env.SMTP_PASS;
@@ -74,6 +128,43 @@ export async function dispatchEmail(params: SendEmailParams) {
     } catch (err) {
       status = "FAILED";
       errorMessage = err instanceof Error ? err.message : "SMTP send error";
+    }
+  } else if (isEmailJsConfigured()) {
+    try {
+      const payload: Record<string, unknown> = {
+        service_id: process.env.EMAILJS_SERVICE_ID!.trim(),
+        template_id: process.env.EMAILJS_TEMPLATE_ID!.trim(),
+        user_id: process.env.EMAILJS_PUBLIC_KEY!.trim(),
+        template_params: {
+          to_email: params.toEmail,
+          cc_email: params.ccEmail || "",
+          subject: params.subject,
+          message: params.bodyText,
+          body_text: params.bodyText,
+          from_name: "Via Codos",
+          reply_to: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
+        },
+      };
+      const privateKey = process.env.EMAILJS_PRIVATE_KEY?.trim();
+      if (privateKey) {
+        payload.accessToken = privateKey;
+      }
+
+      const res = await fetch("https://api.emailjs.com/api/v1.0/email/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        status = "SENT";
+      } else {
+        const errText = await res.text().catch(() => "");
+        status = "FAILED";
+        errorMessage = `EmailJS HTTP ${res.status}${errText ? `: ${errText.slice(0, 200)}` : ""}`;
+      }
+    } catch (err) {
+      status = "FAILED";
+      errorMessage = err instanceof Error ? err.message : "EmailJS send error";
     }
   }
 

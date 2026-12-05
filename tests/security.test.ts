@@ -42,6 +42,7 @@ import {
   sanitizeTeamImageUrl,
 } from "../src/lib/sanitize";
 import { createPayHereCheckoutPayload, verifyPayHereNotifySignature } from "../src/lib/payments";
+import { markRecentEmailDispatched, wasEmailDispatchedRecently } from "../src/lib/email";
 import { parseAllowedClientIds } from "../src/lib/management-store";
 import { isNotificationVisibleToActor } from "../src/lib/notifications";
 import {
@@ -1002,6 +1003,15 @@ test("Step 3 Live Meeting Policy: enforces start time + 30 min lock, real-time r
   assert.equal(getLiveMeetingPlatformLabel("TEAMS", "https://teams.microsoft.com/l/meetup"), "Microsoft Teams");
   assert.equal(getLiveMeetingPlatformLabel("GOOGLE_CLASSROOM", "https://classroom.google.com/c/1"), "Google Classroom");
   assert.equal(getLiveMeetingPlatformLabel("THIRD_PARTY", "https://meet.google.com/abc-defg-hij"), "Google Meet");
+});
+
+test("Notification Email Mirror Deduplication: suppresses duplicate email within window without blocking distinct recipients", () => {
+  const t0 = 1_700_000_000_000;
+  markRecentEmailDispatched("Client@Acme.com", t0);
+
+  assert.equal(wasEmailDispatchedRecently("client@acme.com", 8_000, t0 + 1_500), true);
+  assert.equal(wasEmailDispatchedRecently("other@acme.com", 8_000, t0 + 1_500), false);
+  assert.equal(wasEmailDispatchedRecently("client@acme.com", 8_000, t0 + 9_000), false);
 });
 
 

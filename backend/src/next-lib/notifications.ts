@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { prisma } from "./prisma";
+import { dispatchEmail, wasEmailDispatchedRecently } from "./email";
 
 export type NotificationRecipientRole = "ADMIN" | "CLIENT" | "ENGINEER";
 
@@ -38,6 +39,7 @@ export interface CreatePortalNotificationInput {
   title: string;
   message: string;
   linkUrl?: string | null;
+  sendEmail?: boolean;
 }
 
 const globalForNotif = globalThis as unknown as {
@@ -100,13 +102,57 @@ export function isNotificationVisibleToActor(
   return false;
 }
 
+async function resolveRecipientEmail(
+  role: NotificationRecipientRole,
+  recipientId: string,
+  cache: Map<string, string | null>
+): Promise<string | null> {
+  const key = `${role}:${recipientId}`;
+  if (cache.has(key)) return cache.get(key) ?? null;
+
+  let email: string | null = null;
+  try {
+    if (role === "ADMIN") {
+      email = await lookupAdminNotifyEmail();
+    } else if (role === "CLIENT") {
+      const client = await prisma.clientUser.findUnique({
+        where: { id: recipientId },
+        select: { email: true },
+      });
+      email = client?.email ?? null;
+    } else if (role === "ENGINEER") {
+      const eng = await lookupEngineerNotificationContact(recipientId);
+      email = eng?.email ?? null;
+    }
+  } catch {
+    email = null;
+  }
+
+  cache.set(key, email);
+  return email;
+}
+
+function formatNotificationEmailLink(linkUrl?: string | null): string {
+  const clean = String(linkUrl || "").trim();
+  if (!clean) return "";
+  if (/^https?:\/\//i.test(clean)) return `\n\nOpen Link: ${clean}`;
+  const baseUrl = String(process.env.NEXT_PUBLIC_SITE_URL || "").trim().replace(/\/+$/, "");
+  if (clean.startsWith("/") && baseUrl && /^https?:\/\//i.test(baseUrl)) {
+    return `\n\nOpen Link: ${baseUrl}${clean}`;
+  }
+  return clean.startsWith("/") ? `\n\nPortal Path: ${clean}` : "";
+}
+
 export async function createPortalNotifications(
   items: CreatePortalNotificationInput[],
+  options?: { sendEmail?: boolean }
 ): Promise<void> {
   if (!items || items.length === 0) return;
   try {
     await ensureNotificationSchema();
     const now = new Date().toISOString();
+    const emailCache = new Map<string, string | null>();
+
     for (const item of items) {
       if (!item.recipientId || !item.title || !item.message) continue;
       const id = `notif_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
@@ -122,6 +168,27 @@ export async function createPortalNotifications(
         item.linkUrl ?? null,
         now,
       );
+
+      if (options?.sendEmail !== false && item.sendEmail !== false) {
+        try {
+          const toEmail = await resolveRecipientEmail(
+            item.recipientRole,
+            item.recipientId,
+            emailCache
+          );
+          if (toEmail && !wasEmailDispatchedRecently(toEmail, 8_000)) {
+            const linkLine = formatNotificationEmailLink(item.linkUrl);
+            await dispatchEmail({
+              toEmail,
+              subject: `[Via Codos · ${item.category}] ${item.title.slice(0, 180)}`,
+              bodyText: `${item.title}\n\n${item.message}${linkLine}\n\nRegards,\nVia Codos Delivery Team`,
+              relatedEntity: `PortalNotification:${id}`,
+            });
+          }
+        } catch (emailErr) {
+          console.error("Notification email mirror warning:", emailErr);
+        }
+      }
     }
   } catch (error) {
     console.error("Failed to persist portal notifications:", error);

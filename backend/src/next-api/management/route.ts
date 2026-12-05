@@ -54,7 +54,7 @@ async function requireActiveAdmin() {
   return { ...session, email: record.email, name: record.name, role: record.role };
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   const admin = await requireActiveAdmin();
   if (!admin) {
     return NextResponse.json(
@@ -62,6 +62,8 @@ export async function GET() {
       { status: 401 }
     );
   }
+
+  const summaryMode = req.nextUrl.searchParams.get("summary") === "1";
 
   const [
     clients,
@@ -76,7 +78,7 @@ export async function GET() {
       select: { id: true, name: true, email: true, companyName: true, verificationStatus: true },
       orderBy: { createdAt: "desc" },
     }),
-    listAllEngineerAccounts(),
+    summaryMode ? Promise.resolve([]) : listAllEngineerAccounts(),
     prisma.managementMeeting.findMany({
       include: {
         pipelineRequest: {
@@ -87,7 +89,7 @@ export async function GET() {
         },
       },
       orderBy: { createdAt: "desc" },
-      take: 100,
+      take: summaryMode ? 25 : 100,
     }),
     prisma.aiInterviewSession.findMany({
       where: {
@@ -102,11 +104,11 @@ export async function GET() {
         },
       },
       orderBy: { createdAt: "desc" },
-      take: 100,
+      take: summaryMode ? 25 : 100,
     }),
     listManagementPortalRooms(),
-    listAllManagerMessages(),
-    listAllEngineerManagerMessages(),
+    summaryMode ? Promise.resolve([]) : listAllManagerMessages(),
+    summaryMode ? Promise.resolve([]) : listAllEngineerManagerMessages(),
   ]);
 
   const engTalentIds = Array.from(new Set(engineerAccounts.map((acc) => acc.talentId).filter(Boolean)));
