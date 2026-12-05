@@ -18,7 +18,7 @@ import { buildPageMetadata } from "@/lib/seo";
 export const metadata = buildPageMetadata({
   title: "Codos Console | Unified SaaS Product Platform",
   description:
-    "Launch and manage SkyBeak, Thumbs Up APIs, and Call Colleague inside the unified Codos Console platform by Via Codos.",
+    "Launch and manage SkyBeak and AI Colleague inside the unified Codos Console platform by Via Codos.",
   path: "/codos-console",
 });
 
@@ -30,9 +30,9 @@ export default async function CodosConsolePage({
   searchParams: Promise<{ product?: string }>;
 }) {
   const { product } = await searchParams;
-  const products = await getOrSetTtlCache("public:saas_products", 120_000, () =>
+  const products = await getOrSetTtlCache("public:saas_products:v2", 120_000, () =>
     prisma.saasProduct.findMany({
-      where: { status: "PUBLISHED" },
+      where: { status: "PUBLISHED", slug: { not: "thumbs-up-apis" } },
       orderBy: { sortOrder: "asc" },
     })
   );
@@ -54,7 +54,7 @@ export default async function CodosConsolePage({
               Codos Console Workspace
             </h1>
             <p className="mt-2 text-sm text-slate-300 max-w-2xl">
-              Connected seamlessly to Via Codos Corporate — manage SkyBeak online RAG AI assistants, Thumbs Up APIs keys, and Call Colleague AI voice agents under one unified identity.
+              Connected seamlessly to Via Codos Corporate — manage SkyBeak online RAG AI assistants and AI Colleague voice agents under one unified identity.
             </p>
           </div>
 
@@ -142,14 +142,6 @@ export default async function CodosConsolePage({
                           <img
                             src="/assets/skybeak-logo.png"
                             alt="Skybeak"
-                            className="h-6 w-auto object-contain"
-                          />
-                        </span>
-                      ) : activeProduct.slug === "thumbs-up-apis" ? (
-                        <span className="inline-flex items-center justify-center rounded-lg bg-white px-1.5 py-1">
-                          <img
-                            src="/assets/thumbs-up-api-logo.png"
-                            alt="Thumbs Up APIs"
                             className="h-6 w-auto object-contain"
                           />
                         </span>

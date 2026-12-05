@@ -11,16 +11,16 @@ import { buildPageMetadata } from "@/lib/seo";
 export const metadata = buildPageMetadata({
   title: "SaaS Products & Vertical Platforms",
   description:
-    "Discover Via Codos flagship SaaS products—SkyBeak, Thumbs Up APIs, and Call Colleague—built for enterprise scale on Codos Console.",
+    "Discover Via Codos flagship SaaS products—SkyBeak and AI Colleague—built for enterprise scale on Codos Console.",
   path: "/saas",
 });
 
 export const dynamic = "force-dynamic";
 
 export default async function SaasIndexPage() {
-  const products = await getOrSetTtlCache("public:saas_products", 120_000, () =>
+  const products = await getOrSetTtlCache("public:saas_products:v2", 120_000, () =>
     prisma.saasProduct.findMany({
-      where: { status: "PUBLISHED" },
+      where: { status: "PUBLISHED", slug: { not: "thumbs-up-apis" } },
       orderBy: { sortOrder: "asc" },
     })
   );
@@ -31,12 +31,16 @@ export default async function SaasIndexPage() {
         crumbs={[{ label: "SaaS Products" }]}
         eyebrow="Codos Console Ecosystem"
         title="Via Codos SaaS Products"
-        subtitle="Skybeak, Thumbs Up APIs, and Call Colleague — three CMS-managed cloud platforms unified under Codos Console."
+        subtitle="SkyBeak and AI Colleague — CMS-managed cloud platforms unified under Codos Console."
       />
 
       <section className="py-16 bg-white">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-7">
+          <div
+            className={`grid grid-cols-1 ${
+              products.length === 2 ? "md:grid-cols-2" : "md:grid-cols-3"
+            } gap-7`}
+          >
             {products.map((p) => {
               const metrics = safeJsonParse<Array<{ value: string; label: string }>>(
                 p.metricsJson,
@@ -75,13 +79,6 @@ export default async function SaasIndexPage() {
                           <img
                             src="/assets/skybeak-logo.png"
                             alt="Skybeak logo"
-                            className="h-9 w-auto object-contain"
-                          />
-                        )}
-                        {p.slug === "thumbs-up-apis" && (
-                          <img
-                            src="/assets/thumbs-up-api-logo.png"
-                            alt="Thumbs Up APIs logo"
                             className="h-9 w-auto object-contain"
                           />
                         )}

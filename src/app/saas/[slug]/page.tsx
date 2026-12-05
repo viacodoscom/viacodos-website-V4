@@ -19,6 +19,7 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
+  if (slug === "thumbs-up-apis") return {};
   const product = await prisma.saasProduct.findUnique({ where: { slug } });
   if (!product || product.status !== "PUBLISHED") return {};
   return buildPageMetadata({
@@ -35,6 +36,9 @@ export default async function SaasDetailPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
+  if (slug === "thumbs-up-apis") {
+    notFound();
+  }
   const product = await prisma.saasProduct.findUnique({ where: { slug } });
   if (!product || product.status !== "PUBLISHED") {
     notFound();

@@ -94,7 +94,9 @@ export function SiteFooter({
               Codos Console &amp; SaaS
             </h4>
             <ul className="space-y-2.5 text-sm">
-              {resourceLinks.map((l) => (
+              {resourceLinks
+                .filter((l) => l.href !== "/saas/thumbs-up-apis")
+                .map((l) => (
                 <li key={l.id}>
                   <Link href={l.href} prefetch={false} className="text-slate-400 hover:text-white transition">
                     {l.label}

@@ -34,7 +34,7 @@ const PILLARS = [
     id: "console",
     dotColor: "#1D4ED8",
     title: "Codos Console SaaS",
-    caption: "Skybeak · Thumbs Up APIs · Call Colleague",
+    caption: "SkyBeak · AI Colleague",
     href: "/codos-console",
   },
   {
@@ -57,7 +57,7 @@ export function ParallaxLogoHero({
   secondaryCtaHref = "/codos-console",
   callouts = [
     { label: "Top 1% Vetted Bench", detail: "IT, Legacy COBOL/AS400 & Management" },
-    { label: "Codos Console SaaS", detail: "Skybeak · Thumbs Up APIs · Call Colleague" },
+    { label: "Codos Console SaaS", detail: "SkyBeak · AI Colleague" },
     { label: "NDA-First & E-Sign", detail: "Instant Stamped PDF Governance" },
   ],
 }: HeroProps) {

@@ -60,7 +60,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
           select: { slug: true, updatedAt: true },
         }),
         prisma.saasProduct.findMany({
-          where: { status: "PUBLISHED" },
+          where: { status: "PUBLISHED", slug: { not: "thumbs-up-apis" } },
           select: { slug: true, updatedAt: true },
         }),
         prisma.insightArticle.findMany({
