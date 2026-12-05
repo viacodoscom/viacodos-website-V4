@@ -341,6 +341,15 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    const fwdHost = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+    const fwdProto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || "https";
+    const reqOriginHeader = req.headers.get("origin")?.trim().replace(/\/+$/, "");
+    const resolvedSiteBaseUrl = fwdHost
+      ? `${fwdProto}://${fwdHost}`
+      : reqOriginHeader && /^https?:\/\//i.test(reqOriginHeader)
+        ? reqOriginHeader
+        : req.nextUrl?.origin || undefined;
+
     const payhere = createPayHereCheckoutPayload({
       orderRef: tx.orderRef,
       amountUsd,
@@ -351,6 +360,7 @@ export async function POST(req: NextRequest) {
       customerPhone: client.phone,
       customerCompany: client.companyName,
       customerCountry: client.companyCountry,
+      siteBaseUrl: resolvedSiteBaseUrl,
     });
 
     return NextResponse.json({

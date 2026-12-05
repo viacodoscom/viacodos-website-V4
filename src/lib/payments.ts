@@ -13,13 +13,13 @@ export function getSiteBaseUrl(): string {
 
 export function getPaymentProvidersStatus(): Record<PaymentProvider, ProviderStatus> {
   const payhereMissing: string[] = [];
-  if (!process.env.PAYHERE_MERCHANT_ID) payhereMissing.push("PAYHERE_MERCHANT_ID");
-  if (!process.env.PAYHERE_MERCHANT_SECRET) payhereMissing.push("PAYHERE_MERCHANT_SECRET");
+  if (!process.env.PAYHERE_MERCHANT_ID?.trim()) payhereMissing.push("PAYHERE_MERCHANT_ID");
+  if (!process.env.PAYHERE_MERCHANT_SECRET?.trim()) payhereMissing.push("PAYHERE_MERCHANT_SECRET");
 
   return {
     PAYHERE: {
       configured: payhereMissing.length === 0,
-      mode: process.env.PAYHERE_SANDBOX === "false" ? "live" : "sandbox",
+      mode: process.env.PAYHERE_SANDBOX?.trim() === "false" ? "live" : "sandbox",
       missingEnv: payhereMissing,
     },
     BANK_TRANSFER: {
@@ -89,19 +89,20 @@ export function createPayHereCheckoutPayload(params: {
   customerPhone?: string | null;
   customerCompany?: string | null;
   customerCountry?: string | null;
+  siteBaseUrl?: string;
 }): {
   actionUrl: string;
   fields: Record<string, string>;
 } {
-  const merchantId = process.env.PAYHERE_MERCHANT_ID || "";
-  const merchantSecret = process.env.PAYHERE_MERCHANT_SECRET || "";
+  const merchantId = (process.env.PAYHERE_MERCHANT_ID || "").trim();
+  const merchantSecret = (process.env.PAYHERE_MERCHANT_SECRET || "").trim();
   if (!merchantId || !merchantSecret) {
     throw new Error(
       "PayHere API credentials are not configured in .env (PAYHERE_MERCHANT_ID, PAYHERE_MERCHANT_SECRET)."
     );
   }
 
-  const sandbox = process.env.PAYHERE_SANDBOX !== "false";
+  const sandbox = (process.env.PAYHERE_SANDBOX || "").trim() !== "false";
   const actionUrl = sandbox
     ? "https://sandbox.payhere.lk/pay/checkout"
     : "https://www.payhere.lk/pay/checkout";
@@ -116,7 +117,7 @@ export function createPayHereCheckoutPayload(params: {
   const nameParts = params.customerName.trim().split(/\s+/);
   const firstName = nameParts[0] || "Client";
   const lastName = nameParts.slice(1).join(" ") || "Representative";
-  const baseUrl = getSiteBaseUrl();
+  const baseUrl = (params.siteBaseUrl || getSiteBaseUrl()).replace(/\/+$/, "");
 
   return {
     actionUrl,
@@ -149,10 +150,10 @@ export function verifyPayHereNotifySignature(params: {
   statusCode: string;
   md5sig: string;
 }): boolean {
-  const configuredMerchantId = process.env.PAYHERE_MERCHANT_ID || "";
-  const merchantSecret = process.env.PAYHERE_MERCHANT_SECRET || "";
+  const configuredMerchantId = (process.env.PAYHERE_MERCHANT_ID || "").trim();
+  const merchantSecret = (process.env.PAYHERE_MERCHANT_SECRET || "").trim();
   if (!configuredMerchantId || !merchantSecret) return false;
-  if (params.merchantId !== configuredMerchantId) return false;
+  if (params.merchantId.trim() !== configuredMerchantId) return false;
 
   const expected = md5Upper(
     `${params.merchantId}${params.orderId}${params.payhereAmount}${params.payhereCurrency}${params.statusCode}${md5Upper(merchantSecret)}`
