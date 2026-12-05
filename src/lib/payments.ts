@@ -11,6 +11,15 @@ export function getSiteBaseUrl(): string {
   return (process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000").replace(/\/+$/, "");
 }
 
+function isPayHereSandbox(): boolean {
+  const raw = (process.env.PAYHERE_SANDBOX || "")
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .trim()
+    .toLowerCase();
+  return raw !== "false";
+}
+
 export function getPaymentProvidersStatus(): Record<PaymentProvider, ProviderStatus> {
   const payhereMissing: string[] = [];
   if (!process.env.PAYHERE_MERCHANT_ID?.trim()) payhereMissing.push("PAYHERE_MERCHANT_ID");
@@ -19,7 +28,7 @@ export function getPaymentProvidersStatus(): Record<PaymentProvider, ProviderSta
   return {
     PAYHERE: {
       configured: payhereMissing.length === 0,
-      mode: process.env.PAYHERE_SANDBOX?.trim() === "false" ? "live" : "sandbox",
+      mode: isPayHereSandbox() ? "sandbox" : "live",
       missingEnv: payhereMissing,
     },
     BANK_TRANSFER: {
@@ -102,7 +111,7 @@ export function createPayHereCheckoutPayload(params: {
     );
   }
 
-  const sandbox = (process.env.PAYHERE_SANDBOX || "").trim() !== "false";
+  const sandbox = isPayHereSandbox();
   const actionUrl = sandbox
     ? "https://sandbox.payhere.lk/pay/checkout"
     : "https://www.payhere.lk/pay/checkout";
