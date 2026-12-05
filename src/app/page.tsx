@@ -42,7 +42,7 @@ export default async function HomePage() {
     saasProducts,
     talentCounts,
     teamMembers,
-  } = await getOrSetTtlCache("public:home", 120_000, async () => {
+  } = await getOrSetTtlCache("public:home:v2", 120_000, async () => {
     const [
       heroSetting,
       teamSectionSetting,
@@ -71,7 +71,7 @@ export default async function HomePage() {
         select: { id: true, slug: true, name: true, sector: true, headline: true, clientDesc: true, imageUrl: true },
       }),
       prisma.saasProduct.findMany({
-        where: { status: "PUBLISHED" },
+        where: { status: "PUBLISHED", slug: { not: "thumbs-up-apis" } },
         orderBy: { sortOrder: "asc" },
         select: { id: true, slug: true, name: true, tagline: true, summary: true, metricsJson: true },
       }),
@@ -209,7 +209,7 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {/* 4. Codos Console SaaS Products Section (Skybeak, Thumbs Up APIs, Call Colleague) */}
+      {/* 4. Codos Console SaaS Products Section */}
       <section className="py-20 bg-[#F8FAFC] border-b border-slate-200 overflow-hidden">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <Reveal>
@@ -223,7 +223,7 @@ export default async function HomePage() {
                   Enterprise Cloud Software, Unified in Codos Console
                 </h2>
                 <p className="mt-3 text-slate-600 max-w-2xl">
-                  Explore our proprietary SaaS products built for observability, API infrastructure, and 24/7 conversational AI — each launching directly into Codos Console.
+                  Explore our proprietary SaaS products built for custom AI knowledge retrieval and 24/7 conversational AI — each launching directly into Codos Console.
                 </p>
               </div>
               <Link
@@ -236,7 +236,11 @@ export default async function HomePage() {
             </div>
           </Reveal>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div
+            className={`grid grid-cols-1 ${
+              saasProducts.length === 2 ? "md:grid-cols-2" : "md:grid-cols-3"
+            } gap-6`}
+          >
             {saasProducts.map((product, idx) => {
               const metrics = safeJsonParse<Array<{ value: string; label: string }>>(
                 product.metricsJson,
@@ -254,14 +258,6 @@ export default async function HomePage() {
                           <img
                             src="/assets/skybeak-logo.png"
                             alt="Skybeak logo"
-                            loading="lazy"
-                            decoding="async"
-                            className="h-11 w-auto object-contain"
-                          />
-                        ) : product.slug === "thumbs-up-apis" ? (
-                          <img
-                            src="/assets/thumbs-up-api-logo.png"
-                            alt="Thumbs Up APIs logo"
                             loading="lazy"
                             decoding="async"
                             className="h-11 w-auto object-contain"
