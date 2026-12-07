@@ -45,7 +45,10 @@ import {
 import { createPayHereCheckoutPayload, verifyPayHereNotifySignature } from "../src/lib/payments";
 import { markRecentEmailDispatched, wasEmailDispatchedRecently } from "../src/lib/email";
 import { parseAllowedClientIds } from "../src/lib/management-store";
-import { isNotificationVisibleToActor } from "../src/lib/notifications";
+import {
+  isNotificationVisibleToActor,
+  shouldMirrorNotificationEmail,
+} from "../src/lib/notifications";
 import {
   advanceDateByOneWeek,
   computeBillingBreakdown,
@@ -619,6 +622,15 @@ test("Custom Anonymized CV PDF: generates a valid branded PDF buffer from dossie
     ],
     educationAndCertifications: "B.Sc. Computer Science · AWS Certified Data Engineer",
     customHighlights: "Tailored for NorthStar Aerospace & Logistics.",
+    projectPlan: {
+      isProjectBased: true,
+      planTitle: "Telemetry Lakehouse Rollout",
+      deadline: "2027-02-15",
+      targetCountry: "United Kingdom",
+      costSavingExpectation: "40% - 50% vs Local Market",
+      expertiseLevel: "Principal / Architect",
+      planDescription: "Phase 1 ingestion pipeline by Jan 15; full QA & production handover by Feb 15.",
+    },
   });
 
   assert.ok(bytes.length > 1000, "Generated PDF must not be empty");
@@ -917,6 +929,8 @@ test("Single-Attempt Interview Policy: engineers cannot re-attend Completed or s
   assert.equal(canEngineerAttendInterview({ status: "SCHEDULED", interviewMode: "LIVE" }), true);
   assert.equal(canEngineerAttendInterview({ status: "IN_PROGRESS", interviewMode: "LIVE" }), true);
   assert.equal(canEngineerAttendInterview({ status: "COMPLETED", interviewMode: "LIVE" }), false);
+  assert.equal(canEngineerAttendInterview({ status: "SCHEDULED", interviewMode: "AGENT" }), false);
+  assert.equal(canEngineerAttendInterview({ status: "COMPLETED", interviewMode: "AGENT" }), false);
 });
 
 test("Forgot Password OTP: 6-digit OTP generation, salted SHA-256 verification, and role normalization", () => {
@@ -1089,6 +1103,17 @@ test("Notification Email Mirror Deduplication: suppresses duplicate email within
   assert.equal(wasEmailDispatchedRecently("client@acme.com", 8_000, t0 + 1_500), true);
   assert.equal(wasEmailDispatchedRecently("other@acme.com", 8_000, t0 + 1_500), false);
   assert.equal(wasEmailDispatchedRecently("client@acme.com", 8_000, t0 + 9_000), false);
+});
+
+test("Notification Email Mirror Gate: blocks ADMIN and ENGINEER hiring/bell-mirror emails by default while preserving CLIENT mirrors", () => {
+  assert.equal(shouldMirrorNotificationEmail({ recipientRole: "ADMIN" }), false);
+  assert.equal(shouldMirrorNotificationEmail({ recipientRole: "ADMIN", sendEmail: false }), false);
+  assert.equal(shouldMirrorNotificationEmail({ recipientRole: "ADMIN", sendEmail: true }), true);
+  assert.equal(shouldMirrorNotificationEmail({ recipientRole: "ENGINEER" }), false);
+  assert.equal(shouldMirrorNotificationEmail({ recipientRole: "ENGINEER", sendEmail: false }), false);
+  assert.equal(shouldMirrorNotificationEmail({ recipientRole: "ENGINEER", sendEmail: true }), true);
+  assert.equal(shouldMirrorNotificationEmail({ recipientRole: "CLIENT" }), true);
+  assert.equal(shouldMirrorNotificationEmail({ recipientRole: "CLIENT" }, { sendEmail: false }), false);
 });
 
 

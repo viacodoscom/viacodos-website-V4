@@ -7,6 +7,16 @@ export interface CustomCvProjectItem {
   stack?: string[];
 }
 
+export interface CustomCvProjectPlanData {
+  isProjectBased?: boolean;
+  planTitle?: string;
+  deadline?: string;
+  targetCountry?: string;
+  costSavingExpectation?: string;
+  expertiseLevel?: string;
+  planDescription?: string;
+}
+
 export interface CustomCvDossierData {
   profileCode: string;
   headline?: string;
@@ -20,6 +30,7 @@ export interface CustomCvDossierData {
   projects?: CustomCvProjectItem[];
   educationAndCertifications?: string;
   customHighlights?: string;
+  projectPlan?: CustomCvProjectPlanData;
   adminNotes?: string;
   uploadedCustomCvPath?: string | null;
   uploadedCustomCvName?: string | null;
@@ -364,6 +375,34 @@ export async function generateAnonymizedCustomCvPdf(
   if (cv.customHighlights) {
     await drawSectionTitle("Additional Qualifications & Highlights");
     await drawParagraph(cv.customHighlights);
+    y -= 6;
+  }
+
+  if (
+    cv.projectPlan &&
+    (cv.projectPlan.planDescription ||
+      cv.projectPlan.deadline ||
+      cv.projectPlan.planTitle)
+  ) {
+    await drawSectionTitle(
+      cv.projectPlan.planTitle
+        ? `Project Delivery Plan: ${cv.projectPlan.planTitle}`
+        : "Project Delivery Plan & Deadline Scope"
+    );
+    const metaParts: string[] = [];
+    if (cv.projectPlan.deadline) metaParts.push(`Target Deadline: ${cv.projectPlan.deadline}`);
+    if (cv.projectPlan.expertiseLevel)
+      metaParts.push(`Expertise Level: ${cv.projectPlan.expertiseLevel}`);
+    if (cv.projectPlan.targetCountry)
+      metaParts.push(`Market / Country: ${cv.projectPlan.targetCountry}`);
+    if (cv.projectPlan.costSavingExpectation)
+      metaParts.push(`Cost Saving Target: ${cv.projectPlan.costSavingExpectation}`);
+    if (metaParts.length > 0) {
+      await drawParagraph(metaParts.join("  |  "), { bold: true, color: navy });
+    }
+    if (cv.projectPlan.planDescription) {
+      await drawParagraph(cv.projectPlan.planDescription);
+    }
     y -= 6;
   }
 

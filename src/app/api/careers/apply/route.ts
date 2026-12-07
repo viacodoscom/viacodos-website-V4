@@ -10,7 +10,6 @@ import {
   validateRequiredHttpUrl,
 } from "@/lib/sanitize";
 import { ENGINEER_COOKIE, SESSION_MAX_AGE_SECONDS, signEngineerToken } from "@/lib/auth";
-import { dispatchEmail } from "@/lib/email";
 import { recordAuditLog } from "@/lib/audit";
 import {
   createRegisteredEngineerAccount,
@@ -265,13 +264,6 @@ export async function POST(req: NextRequest) {
       name: applicantName,
       password,
       status: "PENDING",
-    });
-
-    await dispatchEmail({
-      toEmail: applicantEmail.toLowerCase(),
-      subject: "Via Codos Employer / Engineer Portal Account Created (Pending Review)",
-      bodyText: `Dear ${applicantName},\n\nThank you for registering with Via Codos (${finalDomainName}).\n\nYour Employer / Engineer Portal account (${tempCode}) has been created and is currently in a PENDING state awaiting Via Codos Admin approval.\n\nOnce an administrator approves your application request, your Employer / Engineer Portal access (/engineer) unlocks immediately for interviews and client meetings.\n\nFollowing your client meeting with Management, Management will release your Contract of Employment inside the portal for electronic signature.\n\nRegards,\nVia Codos Talent & Operations`,
-      relatedEntity: `JobApplication:${application.id}`,
     });
 
     await recordAuditLog({

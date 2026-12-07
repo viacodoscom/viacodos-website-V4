@@ -2,11 +2,7 @@ import { NextRequest, NextResponse } from "../../../../shims/next-server";
 import { prisma } from "../../../../next-lib/prisma";
 import { recordAuditLog } from "../../../../next-lib/audit";
 import { dispatchEmail } from "../../../../next-lib/email";
-import {
-  createPortalNotifications,
-  lookupAdminNotifyEmail,
-  lookupEngineerNotificationContact,
-} from "../../../../next-lib/notifications";
+import { createPortalNotifications } from "../../../../next-lib/notifications";
 import { authorizeMeetingRoomParticipant } from "../../../../next-lib/meeting-auth";
 import {
   createManagementMessage,
@@ -316,26 +312,13 @@ export async function POST(
           include: { client: true, talent: true },
         });
         if (pipe) {
-          const [adminEmail, engContact] = await Promise.all([
-            lookupAdminNotifyEmail(),
-            lookupEngineerNotificationContact(pipe.talentId),
-          ]);
           try {
             await dispatchEmail({
               toEmail: pipe.client.email,
-              ccEmail: adminEmail,
               subject: `Step 4 Done Meeting Confirmed — Proceed to Contracts [${pipe.talent.profileCode}]`,
               bodyText: `Dear ${pipe.client.name},\n\nVia Codos Management marked your 3-way session (${code}) as Done Meeting for ${pipe.talent.profileCode}.\n\nStep 5 (Legal Contracts & E-Sign) is now unlocked in your Client Portal (/portal).\n\nVia Codos Management`,
               relatedEntity: `ProfileRequest:${pipe.id}`,
             });
-            if (engContact?.email) {
-              await dispatchEmail({
-                toEmail: engContact.email,
-                subject: `3-Way Alignment Meeting Completed — ${pipe.client.companyName} (${pipe.talent.profileCode})`,
-                bodyText: `Hello ${engContact.name},\n\nYour 3-way alignment meeting (${code}) with ${pipe.client.companyName} is marked completed. Watch your Engineer Portal (/engineer) for contract steps.\n\nVia Codos Management`,
-                relatedEntity: `ProfileRequest:${pipe.id}`,
-              });
-            }
           } catch (emailErr) {
             console.error("Live room completion email warning:", emailErr);
           }
@@ -375,26 +358,13 @@ export async function POST(
           });
           if (ivSession) {
             const p = ivSession.pipelineRequest;
-            const [adminEmail, engContact] = await Promise.all([
-              lookupAdminNotifyEmail(),
-              lookupEngineerNotificationContact(p.talentId),
-            ]);
             try {
               await dispatchEmail({
                 toEmail: p.client.email,
-                ccEmail: adminEmail,
                 subject: `Live Client Interview Completed: ${p.talent.profileCode}`,
                 bodyText: `Dear ${p.client.name},\n\nYour live video interview with ${p.talent.profileCode} (${p.talent.roleTitle}) has been marked completed. You can now proceed to Step 4 (Book 3-Way Call with Management) inside /portal.\n\nVia Codos Delivery Team`,
                 relatedEntity: `AiInterviewSession:${ivSession.id}`,
               });
-              if (engContact?.email) {
-                await dispatchEmail({
-                  toEmail: engContact.email,
-                  subject: `Live Interview Completed (${p.talent.profileCode})`,
-                  bodyText: `Hello ${engContact.name},\n\nYour live interview with ${p.client.companyName} is marked completed. Watch your Engineer Portal (/engineer) for next steps.\n\nVia Codos Delivery Team`,
-                  relatedEntity: `AiInterviewSession:${ivSession.id}`,
-                });
-              }
             } catch (emailErr) {
               console.error("Live interview room completion email warning:", emailErr);
             }

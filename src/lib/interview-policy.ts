@@ -114,7 +114,8 @@ export function canEngineerAttendInterview(input: {
 }): boolean {
   const status = String(input.status || "SCHEDULED").toUpperCase();
   if (status === "COMPLETED") return false;
-  const mode = String(input.interviewMode || "AI").toUpperCase();
+  const mode = String(input.interviewMode || "AGENT").toUpperCase();
+  if (mode === "AGENT") return false;
   if (mode === "AI" && status === "IN_PROGRESS") return false;
   return true;
 }

@@ -44,7 +44,7 @@ export default async function TalentPage() {
     getClientSession(),
     getOrSetTtlCache("public:active_pipeline_talent_ids", 15_000, () =>
       prisma.profileRequest.findMany({
-        where: { stage: { notIn: ["REJECTED", "RELEASED"] } },
+        where: { stage: { in: ["CONTRACT", "PAYMENT", "HIRED"] } },
         select: { talentId: true },
         distinct: ["talentId"],
       })
@@ -76,9 +76,21 @@ export default async function TalentPage() {
   const allIndustries = Array.from(industrySet).sort();
 
   let verificationStatus: string | null = null;
+  let clientRequestedTalentIds: string[] = [];
   if (session) {
-    const client = await prisma.clientUser.findUnique({ where: { id: session.clientId } });
+    const [client, clientOpenReqs] = await Promise.all([
+      prisma.clientUser.findUnique({ where: { id: session.clientId } }),
+      prisma.profileRequest.findMany({
+        where: {
+          clientId: session.clientId,
+          stage: { notIn: ["REJECTED", "RELEASED"] },
+        },
+        select: { talentId: true },
+        distinct: ["talentId"],
+      }),
+    ]);
     verificationStatus = client?.verificationStatus ?? null;
+    clientRequestedTalentIds = clientOpenReqs.map((r) => r.talentId);
   }
 
   return (
@@ -103,6 +115,7 @@ export default async function TalentPage() {
             pageSize={INITIAL_TALENT_PAGE_SIZE}
             isClientLoggedIn={Boolean(session)}
             clientVerificationStatus={verificationStatus}
+            clientRequestedTalentIds={clientRequestedTalentIds}
           />
         </div>
       </section>

@@ -3,7 +3,6 @@ import { getEngineerSession } from "@/lib/auth";
 import { dispatchEmail } from "@/lib/email";
 import {
   createPortalNotifications,
-  lookupAdminNotifyEmail,
   type CreatePortalNotificationInput,
 } from "@/lib/notifications";
 import { prisma } from "@/lib/prisma";
@@ -107,7 +106,6 @@ export async function PATCH(req: NextRequest) {
         if (client?.email) {
           await dispatchEmail({
             toEmail: client.email,
-            ccEmail: await lookupAdminNotifyEmail(),
             subject: `Task Update [${session.profileCode}]: ${updated.title} -> ${statusLabel}`,
             bodyText: `Dear ${client.name},\n\nSpecialist ${session.profileCode} updated the assigned task "${updated.title}" to status: ${statusLabel}.${updated.progressNotes ? `\nProgress notes: ${updated.progressNotes}` : ""}\n\nView details inside your Client Portal (/portal).\n\nVia Codos Delivery Team`,
             relatedEntity: `EngineerTask:${updated.id}`,

@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { getAdminSession, getClientSession } from "@/lib/auth";
 import { readFileBytes } from "@/lib/storage";
 import { dispatchEmail } from "@/lib/email";
-import { createPortalNotifications, lookupAdminNotifyEmail } from "@/lib/notifications";
+import { createPortalNotifications } from "@/lib/notifications";
 import {
   DEFAULT_GOOGLE_DRIVE_FOLDER_ID,
   buildInterviewRecordingFilename,
@@ -135,17 +135,20 @@ export async function POST(
   try {
     const profileCode = session.pipelineRequest.talent.profileCode;
     const client = session.pipelineRequest.client;
-    const adminEmail = await lookupAdminNotifyEmail();
+    const clientEmail = (
+      await prisma.clientUser.findUnique({ where: { id: client.id }, select: { email: true } })
+    )?.email;
     await Promise.all([
-      dispatchEmail({
-        toEmail:
-          (await prisma.clientUser.findUnique({ where: { id: client.id }, select: { email: true } }))
-            ?.email || adminEmail,
-        ccEmail: adminEmail,
-        subject: `Interview Video Uploaded to Drive: ${profileCode}`,
-        bodyText: `Hello ${client.name},\n\nYour interview recording for ${profileCode} is ready.\n\nGoogle Drive Link: ${upload.webViewLink || "Available in portal"}\nPortal Link: /interview/${session.token}`,
-        relatedEntity: `AiInterviewSession:${session.id}`,
-      }),
+      ...(clientEmail
+        ? [
+            dispatchEmail({
+              toEmail: clientEmail,
+              subject: `Interview Video Uploaded to Drive: ${profileCode}`,
+              bodyText: `Hello ${client.name},\n\nYour interview recording for ${profileCode} is ready.\n\nGoogle Drive Link: ${upload.webViewLink || "Available in portal"}\nPortal Link: /interview/${session.token}`,
+              relatedEntity: `AiInterviewSession:${session.id}`,
+            }),
+          ]
+        : []),
       createPortalNotifications([
         {
           recipientRole: "CLIENT",

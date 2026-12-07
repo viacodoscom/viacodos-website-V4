@@ -136,11 +136,13 @@ export async function GET() {
     const sharedList = sharedBySourceKey.get(iv.id) || [];
     for (const s of sharedList) matchedSharedIds.add(s.id);
 
-    const mode = meta?.interviewMode === "LIVE" ? "LIVE" : "AI";
+    const mode = meta?.interviewMode === "LIVE" ? "LIVE" : meta?.interviewMode === "AGENT" ? "AGENT" : "AI";
     const platformLabel =
       mode === "LIVE"
         ? getLiveMeetingPlatformLabel(meta?.meetingPlatform, meta?.externalMeetingUrl)
-        : "AI Voice/Video Interview";
+        : mode === "AGENT"
+          ? "Via Codos Agent Interview"
+          : "AI Voice/Video Interview";
 
     const roleTitle = iv.pipelineRequest.talent.roleTitle;
     const profileCode = iv.pipelineRequest.talent.profileCode;
@@ -150,7 +152,7 @@ export async function GET() {
       sourceType: mode === "LIVE" ? "LIVE_MEETING" : "AI_INTERVIEW",
       sourceId: iv.id,
       interviewToken: iv.token,
-      title: `${mode === "LIVE" ? "Live Interview" : "AI Interview"} — ${profileCode} (${roleTitle})`,
+      title: `${mode === "LIVE" ? "Live Interview" : mode === "AGENT" ? "Agent Interview" : "AI Interview"} — ${profileCode} (${roleTitle})`,
       recordingUrl: primaryUrl,
       driveFileUrl: driveUrl,
       driveUploadStatus: meta?.driveUploadStatus || (driveUrl ? "UPLOADED" : "NOT_STARTED"),

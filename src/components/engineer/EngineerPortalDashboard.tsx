@@ -62,7 +62,7 @@ interface TaskItem {
 interface InterviewItem {
   id: string;
   token: string;
-  interviewMode?: "AI" | "LIVE";
+  interviewMode?: "AI" | "LIVE" | "AGENT";
   meetingCode?: string | null;
   meetingUrl?: string | null;
   meetingPlatform?: string | null;
@@ -947,7 +947,9 @@ export function EngineerPortalDashboard() {
                                     iv.externalMeetingUrl
                                   ).toUpperCase()
                                 : "LIVE INTERVIEW MEETING"
-                              : "AI INTERVIEW (1-MIN VOICE & VIDEO)"}
+                              : iv.interviewMode === "AGENT"
+                                ? "VIA CODOS AGENT INTERVIEW"
+                                : "AI INTERVIEW (1-MIN VOICE & VIDEO)"}
                           </span>
                           <span className="text-base font-bold text-[#0A192F]">
                             {iv.engagement.client.companyName}
@@ -965,7 +967,44 @@ export function EngineerPortalDashboard() {
                       </div>
 
                       <div className="flex flex-wrap gap-2.5">
-                        {!canEngineerAttendInterview({
+                        {iv.interviewMode === "AGENT" ? (
+                          iv.status === "COMPLETED" ? (
+                            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-5 py-2.5 text-sm font-bold text-emerald-800">
+                              <CheckCircle2 className="h-4 w-4" />
+                              Via Codos Agent Interview Completed
+                            </span>
+                          ) : iv.externalMeetingUrl ? (
+                            <a
+                              href={iv.externalMeetingUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-2 rounded-full bg-[#1D4ED8] px-6 py-2.5 text-sm font-bold text-white hover:bg-[#0A192F] transition"
+                            >
+                              <Video className="h-4 w-4" />
+                              Join Agent Interview (
+                              {getLiveMeetingPlatformLabel(
+                                iv.meetingPlatform,
+                                iv.externalMeetingUrl
+                              )}
+                              )
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </a>
+                          ) : iv.meetingUrl ? (
+                            <a
+                              href={iv.meetingUrl.replace(/^\/meeting\//, "/engineer/meeting/")}
+                              className="inline-flex items-center gap-2 rounded-full bg-[#1D4ED8] px-6 py-2.5 text-sm font-bold text-white hover:bg-[#0A192F] transition"
+                            >
+                              <Video className="h-4 w-4" />
+                              Open Agent Meeting Room
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </a>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-5 py-2.5 text-sm font-bold text-indigo-900">
+                              <CheckCircle2 className="h-4 w-4 text-indigo-700" />
+                              Via Codos Agent Interview — Awaiting Admin Meeting Link
+                            </span>
+                          )
+                        ) : !canEngineerAttendInterview({
                           status: iv.status,
                           interviewMode: iv.interviewMode || "AI",
                         }) ? (
@@ -1018,7 +1057,8 @@ export function EngineerPortalDashboard() {
                       </div>
                     )}
 
-                    {iv.interviewMode === "LIVE" && iv.externalMeetingUrl && (
+                    {(iv.interviewMode === "LIVE" || iv.interviewMode === "AGENT") &&
+                      iv.externalMeetingUrl && (
                       <div className="rounded-xl border border-sky-200 bg-sky-50/70 px-5 py-4 text-sm text-slate-700 space-y-2">
                         <div>
                           <strong>Platform:</strong>{" "}
@@ -1062,14 +1102,21 @@ export function EngineerPortalDashboard() {
                           </div>
                         )}
                         <div>
-                          {iv.interviewMode === "LIVE"
+                          {iv.interviewMode === "AGENT"
                             ? iv.externalMeetingUrl
-                              ? `This is a Scheduled Live Client Interview via ${getLiveMeetingPlatformLabel(
+                              ? `This is a Via Codos Agent Interview with Via Codos Admin via ${getLiveMeetingPlatformLabel(
                                   iv.meetingPlatform,
                                   iv.externalMeetingUrl
-                                )}. Use the Meeting Link, ID, and Password above at the scheduled time.`
-                              : "This is a Live Interview conducted in real time. Click Open Meeting Room at the scheduled time (or when live)."
-                            : "Turn ON both your Camera and Voice (Microphone) before clicking Start Interview. Each question gives 1 minute to answer using voice while your video is recorded."}
+                                )}. Use the Meeting Link, Meeting ID, and Password above at the scheduled time to join.`
+                              : "This is a Via Codos Agent Interview. Via Codos Admin will send the Meeting Link, Meeting ID, and Password here shortly."
+                            : iv.interviewMode === "LIVE"
+                              ? iv.externalMeetingUrl
+                                ? `This is a Scheduled Live Client Interview via ${getLiveMeetingPlatformLabel(
+                                    iv.meetingPlatform,
+                                    iv.externalMeetingUrl
+                                  )}. Use the Meeting Link, ID, and Password above at the scheduled time.`
+                                : "This is a Live Interview conducted in real time. Click Open Meeting Room at the scheduled time (or when live)."
+                              : "Turn ON both your Camera and Voice (Microphone) before clicking Start Interview. Each question gives 1 minute to answer using voice while your video is recorded."}
                         </div>
                       </div>
                     )}

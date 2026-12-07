@@ -2,12 +2,7 @@ import { NextRequest, NextResponse } from "../../../shims/next-server";
 import { prisma } from "../../../next-lib/prisma";
 import { getAdminSession, hasAdminRole } from "../../../next-lib/auth";
 import { recordAuditLog } from "../../../next-lib/audit";
-import { dispatchEmail } from "../../../next-lib/email";
-import {
-  createPortalNotifications,
-  lookupAdminNotifyEmail,
-  lookupEngineerNotificationContact,
-} from "../../../next-lib/notifications";
+import { createPortalNotifications } from "../../../next-lib/notifications";
 import {
   deleteEngineerCompletely,
   releaseEngineerToAvailableBench,
@@ -286,20 +281,6 @@ export async function POST(req: NextRequest) {
       }
       const releasedTalent = await releaseEngineerToAvailableBench(talentId);
       await pauseActiveBillingPlansForTalent(talentId);
-      const engContact = await lookupEngineerNotificationContact(talentId);
-      if (engContact?.email) {
-        try {
-          await dispatchEmail({
-            toEmail: engContact.email,
-            ccEmail: await lookupAdminNotifyEmail(),
-            subject: `Available on Talent Bench [${releasedTalent.profileCode}] — Via Codos`,
-            bodyText: `Hello ${engContact.name},\n\nVia Codos Management has released your profile (${releasedTalent.profileCode}) back to the Available Talent Bench for new client opportunities.\n\nVia Codos Management`,
-            relatedEntity: `TalentProfile:${releasedTalent.id}`,
-          });
-        } catch (emailErr) {
-          console.error("Engineer bench release email warning:", emailErr);
-        }
-      }
       await createPortalNotifications([
         {
           recipientRole: "ENGINEER",

@@ -33,6 +33,11 @@ export async function POST(req: NextRequest) {
       timezoneOverlap,
       message,
       ndaRequired,
+      projectTitle,
+      projectDeadline,
+      targetCountry,
+      costSavingExpectation,
+      expertiseLevel,
     } = body;
 
     if (!name || String(name).trim().length < 2 || !message || String(message).trim().length < 10) {
@@ -52,6 +57,39 @@ export async function POST(req: NextRequest) {
     }
 
     const referenceCode = `VC-REQ-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+    const isProjectQuote = String(engagementModel || "").toUpperCase() === "PROJECT_BASED";
+    const resolvedRole = isProjectQuote
+      ? [expertiseLevel, projectTitle].filter(Boolean).join(" — ") || roleNeeded || "Project-Based Engineering Team"
+      : roleNeeded;
+    const resolvedTimeline = isProjectQuote
+      ? [projectDeadline ? `Deadline: ${projectDeadline}` : null, timeline]
+          .filter(Boolean)
+          .join(" · ") || null
+      : timeline;
+    const resolvedMarketOverlap = isProjectQuote
+      ? [
+          targetCountry ? `Country: ${targetCountry}` : null,
+          costSavingExpectation ? `Target Savings: ${costSavingExpectation}` : null,
+        ]
+          .filter(Boolean)
+          .join(" | ") || timezoneOverlap
+      : timezoneOverlap;
+
+    const finalMessage = isProjectQuote
+      ? [
+          projectTitle ? `Project: ${String(projectTitle).trim()}` : null,
+          projectDeadline ? `Deadline: ${String(projectDeadline).trim()}` : null,
+          targetCountry ? `Country Market: ${String(targetCountry).trim()}` : null,
+          costSavingExpectation
+            ? `Cost Saving Expectation: ${String(costSavingExpectation).trim()}`
+            : null,
+          expertiseLevel ? `Expertise Level: ${String(expertiseLevel).trim()}` : null,
+          "",
+          String(message).trim(),
+        ]
+          .filter((x) => x !== null)
+          .join("\n")
+      : String(message);
 
     const inquiry = await prisma.staffingInquiry.create({
       data: {
@@ -60,15 +98,20 @@ export async function POST(req: NextRequest) {
         email: emailCheck.normalized,
         company: company ? String(company).trim() : null,
         phone: phoneCheck.normalized || null,
-        serviceLine: String(serviceLine || "IT Outsourcing & Staff Augmentation"),
-        roleNeeded: roleNeeded ? String(roleNeeded) : null,
+        serviceLine: String(
+          serviceLine ||
+            (isProjectQuote
+              ? "Project-Based Software & Engineering Delivery"
+              : "IT Outsourcing & Staff Augmentation")
+        ),
+        roleNeeded: resolvedRole ? String(resolvedRole) : null,
         domain: domain ? String(domain) : null,
         skillsText: skillsText ? String(skillsText) : null,
         headcount: Number(headcount || 1),
         engagementModel: engagementModel ? String(engagementModel) : null,
-        timeline: timeline ? String(timeline) : null,
-        timezoneOverlap: timezoneOverlap ? String(timezoneOverlap) : null,
-        message: String(message),
+        timeline: resolvedTimeline ? String(resolvedTimeline) : null,
+        timezoneOverlap: resolvedMarketOverlap ? String(resolvedMarketOverlap) : null,
+        message: finalMessage,
         ndaRequired: Boolean(ndaRequired ?? true),
       },
     });

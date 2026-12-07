@@ -14,7 +14,7 @@ export type GoogleDriveUploadStatus =
 export interface InterviewMetaRow {
   interviewId: string;
   token: string;
-  interviewMode: "AI" | "LIVE";
+  interviewMode: "AI" | "LIVE" | "AGENT";
   meetingCode: string | null;
   targetDriveFolderId: string | null;
   driveFileId: string | null;
@@ -204,7 +204,7 @@ export function buildInterviewRecordingFilename(input: {
 export async function upsertInterviewMeta(input: {
   interviewId: string;
   token: string;
-  interviewMode?: "AI" | "LIVE";
+  interviewMode?: "AI" | "LIVE" | "AGENT";
   meetingCode?: string | null;
   targetDriveFolderId?: string | null;
   driveFileId?: string | null;

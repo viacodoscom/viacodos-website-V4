@@ -77,7 +77,6 @@ export async function POST(req: NextRequest) {
 
       await dispatchEmail({
         toEmail: session.email,
-        ccEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
         subject: `Task-Unit Payment Confirmed [${updated.paymentRef}] — ${updated.projectName}`,
         bodyText: `Hello ${session.name},\n\nYour project-only task-unit settlement (${updated.paymentRef}) of $${updated.totalAmountUsd} USD for "${updated.title}" under "${updated.projectName}" has been confirmed.\n\nBilling Model: Pay Per Task Unit (No Staff Augmentation retainer)\n\nRegards,\nVia Codos Legal & Operations`,
         relatedEntity: `ProjectTaskUnit:${updated.id}`,

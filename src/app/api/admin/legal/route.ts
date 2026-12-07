@@ -201,12 +201,14 @@ export async function POST(req: NextRequest) {
 
       const signUrl = `/sign/${token}`;
 
-      await dispatchEmail({
-        toEmail: targetEmail,
-        subject: `Signature Requested [${recipientKind === "ENGINEER" ? "Engineer Agreement" : "Client Agreement"}]: ${finalTitle} — Via Codos`,
-        bodyText: `Dear ${targetName},\n\nPlease review and electronically sign "${finalTitle}" (v${doc.version}) at:\n${process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000"}${signUrl}\n\nRegards,\nVia Codos Legal`,
-        relatedEntity: `SignatureRequest:${sigReq.id}`,
-      });
+      if (recipientKind === "CLIENT") {
+        await dispatchEmail({
+          toEmail: targetEmail,
+          subject: `Signature Requested [Client Agreement]: ${finalTitle} — Via Codos`,
+          bodyText: `Dear ${targetName},\n\nPlease review and electronically sign "${finalTitle}" (v${doc.version}) at:\n${process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000"}${signUrl}\n\nRegards,\nVia Codos Legal`,
+          relatedEntity: `SignatureRequest:${sigReq.id}`,
+        });
+      }
 
       if (recipientKind === "ENGINEER" && body.talentId) {
         await createPortalNotifications([
@@ -277,7 +279,7 @@ export async function POST(req: NextRequest) {
         },
       });
 
-      if (body.resendEmail) {
+      if (body.resendEmail && !keepEngineerTag) {
         const signUrl = `/sign/${updated.token}`;
         await dispatchEmail({
           toEmail: updated.clientEmail,

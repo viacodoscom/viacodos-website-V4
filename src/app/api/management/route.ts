@@ -5,7 +5,6 @@ import { dispatchEmail } from "@/lib/email";
 import {
   createPortalNotifications,
   lookupAdminNotifyEmail,
-  lookupEngineerNotificationContact,
 } from "@/lib/notifications";
 import { recordAuditLog } from "@/lib/audit";
 import { listAllEngineerAccounts } from "@/lib/engineer-store";
@@ -331,25 +330,10 @@ export async function POST(req: NextRequest) {
 
       await dispatchEmail({
         toEmail: pipe.client.email,
-        ccEmail: await lookupAdminNotifyEmail(),
         subject: `Step 4 Done Meeting Confirmed — Proceed to Contracts [${pipe.talent.profileCode}]`,
         bodyText: `Dear ${pipe.client.name},\n\nVia Codos Management has marked your Step 4 session as Done Meeting for ${pipe.talent.profileCode} (${pipe.talent.roleTitle}).\n\nStep 5 (Legal Contracts & E-Sign) is now unlocked in your Client Portal (/portal).\n\nRegards,\nVia Codos Management`,
         relatedEntity: `ProfileRequest:${pipe.id}`,
       });
-
-      const engStep4 = await lookupEngineerNotificationContact(pipe.talentId);
-      if (engStep4?.email) {
-        try {
-          await dispatchEmail({
-            toEmail: engStep4.email,
-            subject: `3-Way Alignment Meeting Completed — ${pipe.client.companyName} (${pipe.talent.profileCode})`,
-            bodyText: `Hello ${engStep4.name},\n\nVia Codos Management has marked your 3-way session with ${pipe.client.companyName} as completed. Management will release your Employment Agreement in your Engineer Portal (/engineer).\n\nRegards,\nVia Codos Management`,
-            relatedEntity: `ProfileRequest:${pipe.id}`,
-          });
-        } catch (emailErr) {
-          console.error("Management done meeting engineer email warning:", emailErr);
-        }
-      }
 
       await createPortalNotifications([
         {
@@ -580,12 +564,6 @@ export async function POST(req: NextRequest) {
         const adminEmail = await lookupAdminNotifyEmail();
 
         await Promise.all([
-          dispatchEmail({
-            toEmail: eng.email,
-            subject: `Employer / Engineer Meeting Scheduled (${platformLabel}): ${title}`,
-            bodyText: `${managerName} scheduled a meeting for you in the Employer Portal.\n\nTopic: ${title}\n${credentialsLines}\nSri Lanka (LK) Time: ${times.lkTimeLabel}\nScheduled Time (${times.clientTimezone}): ${times.clientTimeLabel}\nUTC Time: ${times.utcTimeLabel}`,
-            relatedEntity: `ManagementPortalRoom:${room.id}`,
-          }),
           dispatchEmail({
             toEmail: adminEmail,
             subject: `Via Codos Employer Meeting Confirmed (${platformLabel}): ${title} (${times.lkTimeLabel})`,

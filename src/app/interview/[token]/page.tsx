@@ -183,7 +183,7 @@ export default async function InterviewPage({
             profileCode={session.pipelineRequest.talent.profileCode}
             roleTitle={session.pipelineRequest.talent.roleTitle}
             companyName={session.pipelineRequest.client.companyName}
-            interviewMode={meta?.interviewMode || "AI"}
+            interviewMode={meta?.interviewMode === "LIVE" ? "LIVE" : "AI"}
             initialDriveInfo={{
               driveFileUrl: meta?.driveFileUrl ?? null,
               driveFileName: meta?.driveFileName ?? null,

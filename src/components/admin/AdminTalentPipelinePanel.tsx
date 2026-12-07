@@ -84,6 +84,13 @@ export function AdminTalentPipelinePanel({
   const [cvScoreTech, setCvScoreTech] = useState("95/100");
   const [cvScoreDesign, setCvScoreDesign] = useState("93/100");
   const [cvScoreComm, setCvScoreComm] = useState("96/100");
+  const [cvIsProjectBased, setCvIsProjectBased] = useState(false);
+  const [cvPlanTitle, setCvPlanTitle] = useState("");
+  const [cvPlanDeadline, setCvPlanDeadline] = useState("");
+  const [cvPlanCountry, setCvPlanCountry] = useState("");
+  const [cvPlanSavings, setCvPlanSavings] = useState("");
+  const [cvPlanExpertise, setCvPlanExpertise] = useState("");
+  const [cvPlanDescription, setCvPlanDescription] = useState("");
   const [cvNotes, setCvNotes] = useState("");
   const [cvPdfFile, setCvPdfFile] = useState<File | null>(null);
   const [cvSubmitting, setCvSubmitting] = useState(false);
@@ -93,6 +100,16 @@ export function AdminTalentPipelinePanel({
     requestId: string;
     label: string;
   } | null>(null);
+
+  // Step 3 Via Codos Agent Interview Done + Send Recording Link modal state
+  const [agentDoneModal, setAgentDoneModal] = useState<{
+    requestId: string;
+    interviewId?: string;
+    label: string;
+    recordingUrl: string;
+    notes: string;
+  } | null>(null);
+  const [savingAgentDone, setSavingAgentDone] = useState(false);
 
   // Admin Pre-Send / Unsigned Contract Editor Modals (Client NDA/MSA/SOW + Engineer Employment Agreement)
   const [engContractModal, setEngContractModal] = useState<{
@@ -250,8 +267,38 @@ export function AdminTalentPipelinePanel({
     setCvScoreTech("95/100");
     setCvScoreDesign("93/100");
     setCvScoreComm("96/100");
+    const isProjectQuote = String(inq?.engagementModel || "").toUpperCase() === "PROJECT_BASED";
+    setCvIsProjectBased(isProjectQuote);
+    if (isProjectQuote) {
+      const msgText = String(inq?.message || "");
+      const readField = (prefix: string) => {
+        const line = msgText
+          .split(/\r?\n/)
+          .find((l) => l.trim().toLowerCase().startsWith(prefix.toLowerCase()));
+        return line ? line.slice(line.indexOf(":") + 1).trim() : "";
+      };
+      const splitIdx = msgText.indexOf("\n\n");
+      const scopeBody = splitIdx >= 0 ? msgText.slice(splitIdx + 2).trim() : msgText.trim();
+      setCvPlanTitle(readField("Project:") || inq?.roleNeeded || "Project-Based Delivery Plan");
+      setCvPlanDeadline(
+        readField("Deadline:") || String(inq?.timeline || "").replace(/^Deadline:\s*/i, "").trim()
+      );
+      setCvPlanCountry(readField("Country Market:"));
+      setCvPlanSavings(readField("Cost Saving Expectation:"));
+      setCvPlanExpertise(readField("Expertise Level:") || inq?.roleNeeded || "");
+      setCvPlanDescription(scopeBody);
+    } else {
+      setCvPlanTitle("");
+      setCvPlanDeadline("");
+      setCvPlanCountry("");
+      setCvPlanSavings("");
+      setCvPlanExpertise("");
+      setCvPlanDescription("");
+    }
     setCvNotes(
-      `Custom CV matched & tailored from request ${inq?.referenceCode || ""} for AI interview & 6-stage pipeline.`
+      isProjectQuote
+        ? `Project Quote ${inq?.referenceCode || ""} approved — anonymized CV + Project Plan & Deadline interface attached for Step 2.`
+        : `Custom CV matched & tailored from request ${inq?.referenceCode || ""} for AI interview & 6-stage pipeline.`
     );
   };
 
@@ -350,6 +397,14 @@ export function AdminTalentPipelinePanel({
     setCvScoreTech(released?.vettingScores?.technicalScreening || "95/100");
     setCvScoreDesign(released?.vettingScores?.systemDesign || "93/100");
     setCvScoreComm(released?.vettingScores?.communication || "96/100");
+    const plan = released?.projectPlan;
+    setCvIsProjectBased(Boolean(plan?.isProjectBased));
+    setCvPlanTitle(plan?.planTitle || "");
+    setCvPlanDeadline(plan?.deadline || "");
+    setCvPlanCountry(plan?.targetCountry || "");
+    setCvPlanSavings(plan?.costSavingExpectation || "");
+    setCvPlanExpertise(plan?.expertiseLevel || "");
+    setCvPlanDescription(plan?.planDescription || "");
     setCvNotes(
       r.adminApprovalNotes ||
         "Approved for full anonymized Custom CV release and AI interview scheduling."
@@ -410,6 +465,17 @@ export function AdminTalentPipelinePanel({
             systemDesign: cvScoreDesign.trim() || "93/100",
             communication: cvScoreComm.trim() || "96/100",
           },
+          projectPlan: cvIsProjectBased
+            ? {
+                isProjectBased: true,
+                planTitle: cvPlanTitle.trim(),
+                deadline: cvPlanDeadline.trim(),
+                targetCountry: cvPlanCountry.trim(),
+                costSavingExpectation: cvPlanSavings.trim(),
+                expertiseLevel: cvPlanExpertise.trim(),
+                planDescription: cvPlanDescription.trim(),
+              }
+            : { isProjectBased: false },
           adminNotes: cvNotes.trim(),
         },
       };
@@ -1243,6 +1309,86 @@ export function AdminTalentPipelinePanel({
                     </div>
                   );
                 })()}
+                {(() => {
+                  const agentIv = r.interviews?.find((iv: any) => iv.interviewMode === "AGENT");
+                  if (!agentIv) return null;
+                  const agentQuestions = safeParseArray<string>(agentIv.questionsJson, [])
+                    .map((q) => String(q || "").trim())
+                    .filter(Boolean);
+                  const recLink = agentIv.recordingUrl || agentIv.driveFileUrl || "";
+                  return (
+                    <div className="mt-2 rounded-xl border border-indigo-200 bg-indigo-50/50 p-3 text-xs space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-full bg-[#0A192F] text-sky-200 px-2.5 py-0.5 text-[10px] font-bold uppercase">
+                            Step 3: Via Codos Agent Interview
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              agentIv.status === "COMPLETED"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-white border border-indigo-200 text-[#1D4ED8]"
+                            }`}
+                          >
+                            {agentIv.status}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAgentDoneModal({
+                              requestId: r.id,
+                              interviewId: agentIv.id,
+                              label: `${r.client.companyName} / ${r.talent.profileCode}`,
+                              recordingUrl: recLink,
+                              notes: agentIv.aiSummary || "",
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-full bg-emerald-700 px-3.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-800 transition"
+                        >
+                          <CheckCircle2 className="h-3 w-3" />
+                          {agentIv.status === "COMPLETED"
+                            ? "Update Recording Link"
+                            : "Done & Send Recording Link"}
+                        </button>
+                      </div>
+                      <MeetingTimeWithAllTimezones
+                        scheduledSlot={agentIv.scheduledSlot}
+                        timezone={agentIv.timezone}
+                      />
+                      <div className="rounded-lg border border-indigo-100 bg-white px-2.5 py-2 text-[11px] text-slate-700">
+                        <div className="font-bold text-[#0A0F1A] mb-0.5">
+                          Client Optional Interview Questions:
+                        </div>
+                        {agentQuestions.length > 0 ? (
+                          <ul className="list-disc pl-4 space-y-0.5">
+                            {agentQuestions.map((q, qi) => (
+                              <li key={qi}>{q}</li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <span className="text-slate-500">
+                            No custom questions submitted — conduct standard Via Codos screening.
+                          </span>
+                        )}
+                      </div>
+                      {recLink && (
+                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                          <strong className="text-emerald-900">Shared Recording Link:</strong>
+                          <a
+                            href={recLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-bold text-emerald-700 underline break-all"
+                          >
+                            {recLink}
+                            <ExternalLink className="h-3 w-3 shrink-0" />
+                          </a>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {r.stage === "REQUESTED" ? (
@@ -1280,6 +1426,27 @@ export function AdminTalentPipelinePanel({
                     )}
                   </>
                 ) : null}
+                {r.stage !== "REQUESTED" &&
+                  r.stage !== "REJECTED" &&
+                  !["CONTRACT", "PAYMENT", "HIRED"].includes(r.stage) &&
+                  !r.interviews?.some((iv: any) => iv.status === "COMPLETED") && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const existingIv = r.interviews?.[0];
+                        setAgentDoneModal({
+                          requestId: r.id,
+                          interviewId: existingIv?.id,
+                          label: `${r.client.companyName} / ${r.talent.profileCode}`,
+                          recordingUrl: existingIv?.recordingUrl || existingIv?.driveFileUrl || "",
+                          notes: existingIv?.aiSummary || "",
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 rounded-full border border-[#1D4ED8] bg-white px-3.5 py-1.5 font-bold text-[#1D4ED8] hover:bg-sky-50 transition"
+                    >
+                      <Video className="h-3.5 w-3.5" /> Done Agent Interview &amp; Send Recording
+                    </button>
+                  )}
                 {r.stage !== "REQUESTED" &&
                   r.stage !== "REJECTED" &&
                   !["CONTRACT", "PAYMENT", "HIRED"].includes(r.stage) &&
@@ -1839,6 +2006,111 @@ export function AdminTalentPipelinePanel({
         />
       )}
 
+      {/* Modal: Complete Via Codos Agent Interview & Send Recording Link to Client */}
+      {agentDoneModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!agentDoneModal.recordingUrl.trim() || savingAgentDone) return;
+              setSavingAgentDone(true);
+              try {
+                const res = await fetch("/api/admin/pipeline", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    action: "COMPLETE_AGENT_INTERVIEW",
+                    requestId: agentDoneModal.requestId,
+                    interviewId: agentDoneModal.interviewId,
+                    recordingUrl: agentDoneModal.recordingUrl.trim(),
+                    notes: agentDoneModal.notes.trim() || undefined,
+                  }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok) {
+                  notify(`Agent Interview marked Done & recording link sent to client (${agentDoneModal.label}).`);
+                  setAgentDoneModal(null);
+                  onReload();
+                } else {
+                  notify(data.error || "Failed to send recording link.");
+                }
+              } finally {
+                setSavingAgentDone(false);
+              }
+            }}
+            className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl space-y-4 text-xs"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider text-[#1D4ED8]">
+                  Step 3 · Via Codos Agent Interview
+                </div>
+                <h3 className="font-heading text-base font-extrabold text-[#0A0F1A]">
+                  Done Meeting &amp; Send Recording Link — {agentDoneModal.label}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAgentDoneModal(null)}
+                className="rounded-full border border-slate-300 px-3 py-1 font-semibold text-slate-600"
+              >
+                Close
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-[#0A0F1A] mb-1">
+                Meeting Recording Link (URL) *
+              </label>
+              <input
+                type="url"
+                required
+                placeholder="https://drive.google.com/file/d/... or https://zoom.us/rec/..."
+                value={agentDoneModal.recordingUrl}
+                onChange={(e) =>
+                  setAgentDoneModal({ ...agentDoneModal, recordingUrl: e.target.value })
+                }
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+              <p className="mt-1 text-[11px] text-slate-500">
+                Appears immediately in Step 3 of the Client Portal with &ldquo;Agent Meeting is Done&rdquo; and is emailed to the client.
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-[#0A0F1A] mb-1">
+                Interviewer Notes / Summary (optional)
+              </label>
+              <textarea
+                rows={3}
+                placeholder="Optional feedback from the Via Codos Agent interview..."
+                value={agentDoneModal.notes}
+                onChange={(e) => setAgentDoneModal({ ...agentDoneModal, notes: e.target.value })}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={savingAgentDone}
+                onClick={() => setAgentDoneModal(null)}
+                className="rounded-full border border-slate-300 px-4 py-2 font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingAgentDone}
+                className="rounded-full bg-emerald-700 px-5 py-2 font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+              >
+                {savingAgentDone ? "Sending..." : "Mark Done & Send Recording Link"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Modal: Approve Profile Release & Create / Edit Custom CV (also promotes Custom Client Requests) */}
       {(cvModalReq || cvModalInquiry) && (() => {
         const activeTalent = cvModalInquiry
@@ -2247,6 +2519,108 @@ export function AdminTalentPipelinePanel({
                   className="w-full rounded-xl border border-slate-300 px-3 py-1.5 text-xs"
                 />
               </div>
+            </div>
+
+            <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-extrabold text-[#0A0F1A]">
+                    Project Plan &amp; Deadline Interface (Project-Based Client)
+                  </div>
+                  <p className="text-[11px] text-slate-600">
+                    Appears alongside the anonymized CV in Step 2 and inside the generated Custom CV PDF.
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-[#0A0F1A] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={cvIsProjectBased}
+                    onChange={(e) => setCvIsProjectBased(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-[#1D4ED8]"
+                  />
+                  Enable Project Plan Interface
+                </label>
+              </div>
+              {cvIsProjectBased && (
+                <div className="space-y-3 pt-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Project / Plan Title
+                      </label>
+                      <input
+                        type="text"
+                        value={cvPlanTitle}
+                        onChange={(e) => setCvPlanTitle(e.target.value)}
+                        placeholder="e.g. FinTech Core API & Portal MVP"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Target Deadline / Delivery Window
+                      </label>
+                      <input
+                        type="text"
+                        value={cvPlanDeadline}
+                        onChange={(e) => setCvPlanDeadline(e.target.value)}
+                        placeholder="e.g. 2026-08-30 or 12 Weeks"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Target Country / Market
+                      </label>
+                      <input
+                        type="text"
+                        value={cvPlanCountry}
+                        onChange={(e) => setCvPlanCountry(e.target.value)}
+                        placeholder="e.g. United Kingdom"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Cost Saving Expectations
+                      </label>
+                      <input
+                        type="text"
+                        value={cvPlanSavings}
+                        onChange={(e) => setCvPlanSavings(e.target.value)}
+                        placeholder="e.g. 40% - 50% vs Local Market"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Expertise Level
+                      </label>
+                      <input
+                        type="text"
+                        value={cvPlanExpertise}
+                        onChange={(e) => setCvPlanExpertise(e.target.value)}
+                        placeholder="e.g. Senior / Tech Lead"
+                        className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Project Plan &amp; Milestone Deadline Description (Shown Alongside CV)
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={cvPlanDescription}
+                      onChange={(e) => setCvPlanDescription(e.target.value)}
+                      placeholder="Outline delivery phases, milestone deadlines, architecture deliverables, and handover schedule..."
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

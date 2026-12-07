@@ -37,7 +37,7 @@ export async function GET(req: NextRequest) {
     canDbPaginate ? prisma.talentProfile.count({ where }) : Promise.resolve(0),
     getOrSetTtlCache("public:active_pipeline_talent_ids", 15_000, () =>
       prisma.profileRequest.findMany({
-        where: { stage: { notIn: ["REJECTED", "RELEASED"] } },
+        where: { stage: { in: ["CONTRACT", "PAYMENT", "HIRED"] } },
         select: { talentId: true },
         distinct: ["talentId"],
       })

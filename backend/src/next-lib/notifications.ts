@@ -143,6 +143,22 @@ function formatNotificationEmailLink(linkUrl?: string | null): string {
   return clean.startsWith("/") ? `\n\nPortal Path: ${clean}` : "";
 }
 
+/**
+ * Pure email-mirroring gate: Client portal notifications mirror to email unless
+ * opted out, whereas Admin and Engineer/Employee bell notifications stay
+ * in-app only unless explicitly opted in with `sendEmail: true`.
+ */
+export function shouldMirrorNotificationEmail(
+  item: Pick<CreatePortalNotificationInput, "recipientRole" | "sendEmail">,
+  options?: { sendEmail?: boolean }
+): boolean {
+  if (options?.sendEmail === false || item.sendEmail === false) return false;
+  if (item.recipientRole === "ADMIN" || item.recipientRole === "ENGINEER") {
+    return item.sendEmail === true;
+  }
+  return true;
+}
+
 export async function createPortalNotifications(
   items: CreatePortalNotificationInput[],
   options?: { sendEmail?: boolean }
@@ -169,7 +185,7 @@ export async function createPortalNotifications(
         now,
       );
 
-      if (options?.sendEmail !== false && item.sendEmail !== false) {
+      if (shouldMirrorNotificationEmail(item, options)) {
         try {
           const toEmail = await resolveRecipientEmail(
             item.recipientRole,

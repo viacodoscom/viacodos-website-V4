@@ -1,11 +1,7 @@
 import crypto from "node:crypto";
 import { prisma } from "./prisma";
 import { dispatchEmail } from "./email";
-import {
-  createPortalNotifications,
-  lookupAdminNotifyEmail,
-  lookupEngineerNotificationContact,
-} from "./notifications";
+import { createPortalNotifications } from "./notifications";
 import { payProjectTaskUnit } from "./project-task-store";
 import { generateMonthlyPayslipPdf } from "./payslip-pdf";
 import { generateMonthlyInvoicePdf } from "./invoice-pdf";
@@ -708,7 +704,6 @@ export async function ensureCycleInvoiceForPlan(
         : `${due.planType === "WEEKLY" ? "Weekly" : due.planType === "TASK_BASED" ? "Task-Based" : "Monthly"} Payment Reachout`;
     await dispatchEmail({
       toEmail: client.email,
-      ccEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
       subject: `${firstOrMonthlyLabel}: Invoice ${invoiceNo} (${due.cycleLabel} · Due ${plan.nextDueDate}) — ${plan.profileCode}`,
       bodyText: `Dear ${client.name},\n\nAn automatic invoice (${firstOrMonthlyLabel}) has been generated for your billing cycle.\n\nInvoice No.: ${invoiceNo}\nInvoice Date: ${todayIso}\nDue Date: ${plan.nextDueDate}\nSOW Reference: ${sowReference}\nDescription: ${description}\nAmount Due: $${due.amountUsd.toLocaleString()}.00 USD\n\nPlease review the attached Invoice PDF and complete payment inside your Client Portal -> Payments tab.\n\nRegards,\nVia Codos Legal & Finance`,
       attachmentPath: pdf.absolutePath,
@@ -881,7 +876,6 @@ export async function processAutoDueBillingPlans(opts?: {
       try {
         await dispatchEmail({
           toEmail: client.email,
-          ccEmail: await lookupAdminNotifyEmail(),
           subject: `Auto-Billing Due [${planLabel}] (${plan.nextDueDate}) — ${plan.profileCode}`,
           bodyText: `Dear ${client.name},\n\nYour ${planLabel} billing cycle (${due.cycleLabel}) for ${plan.profileCode} is now due on ${plan.nextDueDate}.\n\nAmount Due: $${due.amountUsd.toLocaleString()} USD\nInvoice: ${inv?.invoiceNo || "Auto-Generated"}\n\nPlease pay inside your Client Portal (/portal -> Payments tab). Until payment is completed, task assignment and direct engineer messaging are paused (Via Codos Management remains open).\n\nRegards,\nVia Codos Finance`,
           relatedEntity: `MonthlyBillingPlan:${plan.id}`,
@@ -1509,21 +1503,7 @@ export async function markPaymentTransactionPaid(
         });
       }
 
-      // Inform the assigned engineer of engagement activation WITHOUT disclosing client commercial pricing
       if (existing.purpose === "STAFF_ONBOARDING") {
-        const engContact = await lookupEngineerNotificationContact(pipe.talentId);
-        if (engContact?.email) {
-          try {
-            await dispatchEmail({
-              toEmail: engContact.email,
-              subject: `Engagement Activated (${pipe.talent.profileCode}) — Welcome Aboard`,
-              bodyText: `Hello ${engContact.name},\n\nOnboarding for your placement (${pipe.talent.profileCode} — ${pipe.talent.roleTitle}) has been finalized. You are now active on the engagement and can collaborate & receive tasks inside your Engineer Portal (/engineer).\n\nVia Codos Delivery Team`,
-              relatedEntity: `ProfileRequest:${pipe.id}`,
-            });
-          } catch (emailErr) {
-            console.error("Engineer engagement activation email warning:", emailErr);
-          }
-        }
         await createPortalNotifications([
           {
             recipientRole: "ENGINEER",
@@ -1570,7 +1550,6 @@ export async function markPaymentTransactionPaid(
         existing.purpose === "STAFF_ONBOARDING" ? "1st Payment" : "Monthly / Cycle Payment";
       await dispatchEmail({
         toEmail: client.email,
-        ccEmail: await lookupAdminNotifyEmail(),
         subject: `${stagePayLabel} Confirmed & Payslip [${orderRef}] — ${existing.itemLabel}`,
         bodyText: `Dear ${client.name},\n\nThank you! Your ${stagePayLabel} (${cycleLabel}) of $${existing.amountUsd.toLocaleString()} ${existing.currency} via ${existing.provider} (${orderRef}) has been confirmed.\n\nYour official PDF Monthly Payslip / Settlement Statement is attached and also available in your Client Portal -> Payments tab.${
           nextDueDate

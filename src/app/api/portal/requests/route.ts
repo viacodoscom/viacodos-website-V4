@@ -208,7 +208,7 @@ export async function POST(req: NextRequest) {
   const activeAnywhere = await prisma.profileRequest.findMany({
     where: {
       talentId: { in: talents.map((t) => t.id) },
-      stage: { notIn: ["REJECTED", "RELEASED"] },
+      stage: { in: ["CONTRACT", "PAYMENT", "HIRED"] },
     },
     select: { talentId: true, clientId: true },
   });

@@ -2,11 +2,7 @@ import { NextRequest, NextResponse } from "../../../shims/next-server";
 import { prisma } from "../../../next-lib/prisma";
 import { getClientSession, getEngineerSession } from "../../../next-lib/auth";
 import { dispatchEmail } from "../../../next-lib/email";
-import {
-  createPortalNotifications,
-  lookupAdminNotifyEmail,
-  lookupEngineerNotificationContact,
-} from "../../../next-lib/notifications";
+import { createPortalNotifications } from "../../../next-lib/notifications";
 import { evaluateInterviewTranscript } from "../../../next-lib/interview-scoring";
 import {
   buildInterviewRecordingFilename,
@@ -274,14 +270,12 @@ export async function POST(
         const companyName = session.pipelineRequest.client.companyName;
         const clientEmail = session.pipelineRequest.client.email;
         const clientId = session.pipelineRequest.client.id;
-        const adminEmail = await lookupAdminNotifyEmail();
         const driveLine = updatedMeta?.driveFileUrl
           ? `\nGoogle Drive Video: ${updatedMeta.driveFileUrl}`
           : "";
         try {
           await dispatchEmail({
             toEmail: clientEmail,
-            ccEmail: adminEmail,
             subject: `Meeting / Interview Recording Saved: ${profileCode}`,
             bodyText: `Hello ${session.pipelineRequest.client.name},\n\nThe video recording for your ${interviewMode === "LIVE" ? "Live Interview" : "AI Interview"} with ${profileCode} (${companyName}) has been archived and is ready to watch or download.\n\nWatch in Portal: /interview/${session.token}\nDirect Recording: ${recordingUrl}${driveLine}\n\nRegards,\nVia Codos Delivery Team`,
             relatedEntity: `AiInterviewSession:${session.id}`,
@@ -341,27 +335,14 @@ export async function POST(
     const clientEmail = session.pipelineRequest.client.email;
     const talentId = session.pipelineRequest.talent.id;
     const clientId = session.pipelineRequest.client.id;
-    const [adminEmail, engContact] = await Promise.all([
-      lookupAdminNotifyEmail(),
-      lookupEngineerNotificationContact(talentId),
-    ]);
 
     try {
       await dispatchEmail({
         toEmail: clientEmail,
-        ccEmail: adminEmail,
         subject: `AI Interview Completed & Recording Ready: ${profileCode} (Score: ${overallScore}/100)`,
         bodyText: `Candidate ${profileCode} completed their AI Timed Interview for ${companyName}.\n\nOverall Score: ${overallScore}/100\nSummary: ${aiSummary}\n\nReview the transcript & recording in your Client Portal (/portal) or /interview/${session.token}.${recordingUrl ? `\nDirect Video Recording: ${recordingUrl}` : ""}${updatedMeta?.driveFileUrl ? `\nGoogle Drive Video: ${updatedMeta.driveFileUrl}` : ""}`,
         relatedEntity: `AiInterviewSession:${session.id}`,
       });
-      if (engContact?.email) {
-        await dispatchEmail({
-          toEmail: engContact.email,
-          subject: `Interview Submission Received (${profileCode})`,
-          bodyText: `Hello ${engContact.name},\n\nThank you for completing your AI Interview with ${companyName}. Your submission is now with the client and Via Codos Management for Step 4 review.\n\nVia Codos Delivery Team`,
-          relatedEntity: `AiInterviewSession:${session.id}`,
-        });
-      }
     } catch (emailErr) {
       console.error("AI interview completion email warning:", emailErr);
     }

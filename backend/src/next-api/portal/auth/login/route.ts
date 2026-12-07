@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "../../../../shims/next-server";
 import { prisma } from "../../../../next-lib/prisma";
 import { verifyPassword, signClientToken, CLIENT_COOKIE, SESSION_MAX_AGE_SECONDS } from "../../../../next-lib/auth";
-import { dispatchEmail } from "../../../../next-lib/email";
-import { createPortalNotifications, lookupAdminNotifyEmail } from "../../../../next-lib/notifications";
+import { createPortalNotifications } from "../../../../next-lib/notifications";
 import { formatInstantInTimezone, SRI_LANKA_TIMEZONE } from "../../../../next-lib/timezone";
 import {
   checkLoginLockout,
@@ -47,33 +46,23 @@ export async function POST(req: NextRequest) {
     clearLoginFailures(lockKey);
 
     try {
-      const [adminEmail, activePipes] = await Promise.all([
-        lookupAdminNotifyEmail(),
-        prisma.profileRequest.findMany({
-          where: {
-            clientId: client.id,
-            stage: { notIn: ["REJECTED", "RELEASED"] },
-          },
-          select: {
-            stage: true,
-            talent: { select: { profileCode: true } },
-          },
-          take: 10,
-          orderBy: { updatedAt: "desc" },
-        }),
-      ]);
+      const activePipes = await prisma.profileRequest.findMany({
+        where: {
+          clientId: client.id,
+          stage: { notIn: ["REJECTED", "RELEASED"] },
+        },
+        select: {
+          stage: true,
+          talent: { select: { profileCode: true } },
+        },
+        take: 10,
+        orderBy: { updatedAt: "desc" },
+      });
       const lkTime = formatInstantInTimezone(new Date(), SRI_LANKA_TIMEZONE);
       const pipeSummary =
         activePipes.length > 0
           ? activePipes.map((p) => `${p.talent.profileCode} (${p.stage})`).join(", ")
           : "No active pipeline requests yet";
-
-      await dispatchEmail({
-        toEmail: adminEmail,
-        subject: `Client Portal Login: ${client.companyName} (${client.name})`,
-        bodyText: `A client signed in to the Via Codos Client Portal / Pipeline.\n\nClient: ${client.name} (${client.email})\nCompany: ${client.companyName}\nVerification Status: ${client.verificationStatus}\nActive Pipeline: ${pipeSummary}\nLogin Time (Sri Lanka / LK): ${lkTime} (Asia/Colombo)\nIP Address: ${ip}\n\nOpen /admin?tab=PIPELINE to view their pipeline.`,
-        relatedEntity: `ClientUser:${client.id}`,
-      });
 
       await createPortalNotifications([
         {

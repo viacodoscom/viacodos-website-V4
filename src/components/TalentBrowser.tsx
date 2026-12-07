@@ -21,6 +21,7 @@ import {
   FileText,
 } from "lucide-react";
 import type { PublicTalentProfile } from "@/lib/sanitize";
+import { ProjectQuotePipelineModal } from "@/components/ProjectQuotePipelineModal";
 
 interface DomainItem {
   slug: string;
@@ -34,6 +35,7 @@ interface TalentBrowserProps {
   initialDomain?: string;
   isClientLoggedIn?: boolean;
   clientVerificationStatus?: string | null;
+  clientRequestedTalentIds?: string[];
   totalCount?: number;
   categoryCounts?: { ALL: number; IT: number; MANAGEMENT: number };
   initialIndustries?: string[];
@@ -46,6 +48,7 @@ export function TalentBrowser({
   initialDomain = "ALL",
   isClientLoggedIn = false,
   clientVerificationStatus = null,
+  clientRequestedTalentIds = [],
   totalCount,
   categoryCounts,
   initialIndustries,
@@ -83,7 +86,9 @@ export function TalentBrowser({
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedProfile, setSelectedProfile] = useState<PublicTalentProfile | null>(null);
   const [shortlistIds, setShortlistIds] = useState<string[]>([]);
+  const [requestedTalentIds, setRequestedTalentIds] = useState<string[]>(clientRequestedTalentIds);
   const [batchModalOpen, setBatchModalOpen] = useState(false);
+  const [projectQuoteOpen, setProjectQuoteOpen] = useState(false);
   const [batchNotes, setBatchNotes] = useState("");
   const [submittingBatch, setSubmittingBatch] = useState(false);
   const [batchStatusMsg, setBatchStatusMsg] = useState<{
@@ -240,6 +245,9 @@ export function TalentBrowser({
               : "Profile request submitted! It is now in your Client Portal pipeline awaiting Admin approval.",
         });
         setRequestNotes("");
+        setRequestedTalentIds((prev) =>
+          prev.includes(selectedProfile.id) ? prev : [...prev, selectedProfile.id]
+        );
       }
     } catch {
       setRequestStatusMsg({ type: "error", text: "Network error submitting request." });
@@ -285,6 +293,7 @@ export function TalentBrowser({
         });
         setShortlistIds([]);
         setBatchNotes("");
+        setRequestedTalentIds((prev) => Array.from(new Set([...prev, ...shortlistIds])));
       }
     } catch {
       setBatchStatusMsg({ type: "error", text: "Network error submitting request." });
@@ -295,8 +304,16 @@ export function TalentBrowser({
 
   return (
     <div className="space-y-8">
-      {/* Custom Request Action */}
-      <div className="flex justify-end">
+      {/* Custom Request & Project Quote Pipeline Actions */}
+      <div className="flex flex-wrap items-center justify-end gap-2.5">
+        <button
+          type="button"
+          onClick={() => setProjectQuoteOpen(true)}
+          className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] px-5 py-2 text-xs font-bold text-white shadow-sm hover:bg-[#0A192F] transition cursor-pointer"
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          Let Us Know Your Project &amp; Get Quote →
+        </button>
         <Link
           href="/contact"
           className="rounded-full bg-[#0A192F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E3A8A] transition"
@@ -430,12 +447,16 @@ export function TalentBrowser({
                 <span className="text-xs font-bold text-white bg-[#0A192F] px-3 py-1 rounded-md">
                   {p.profileCode}
                 </span>
-                {(p.placementStatus === "PLACED" || p.inActivePipeline) && (
+                {p.placementStatus === "PLACED" || p.inActivePipeline ? (
                   <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase text-red-600">
                     <Lock className="h-2.5 w-2.5" />
                     Already Assigned
                   </span>
-                )}
+                ) : requestedTalentIds.includes(p.id) ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 border border-amber-200 px-2.5 py-0.5 text-[10px] font-bold text-amber-900">
+                    In Your Pipeline
+                  </span>
+                ) : null}
               </div>
 
               <div className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-[#1D4ED8]">
@@ -965,7 +986,7 @@ export function TalentBrowser({
               </button>
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {initialProfiles
+              {profiles
                 .filter((p) => shortlistIds.includes(p.id))
                 .map((p) => (
                   <span
@@ -1055,6 +1076,10 @@ export function TalentBrowser({
           </div>
         </div>
       )}
+      <ProjectQuotePipelineModal
+        open={projectQuoteOpen}
+        onClose={() => setProjectQuoteOpen(false)}
+      />
     </div>
   );
 }

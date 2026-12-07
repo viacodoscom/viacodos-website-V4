@@ -3,16 +3,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getClientSession } from "@/lib/auth";
 import { dispatchEmail } from "@/lib/email";
-import { createPortalNotifications, lookupAdminNotifyEmail, lookupEngineerNotificationContact } from "@/lib/notifications";
+import { createPortalNotifications, lookupAdminNotifyEmail } from "@/lib/notifications";
 import {
   createManagementPortalRoom,
   updateManagementPortalRoomSchedule,
 } from "@/lib/management-store";
 import {
-  DEFAULT_GOOGLE_DRIVE_FOLDER_ID,
   deleteExternalInterviewMeeting,
-  extractGoogleDriveFolderId,
-  getEffectiveGoogleDriveConfig,
   listInterviewMetaMap,
   upsertExternalInterviewMeeting,
   upsertInterviewMeta,
@@ -39,7 +36,7 @@ export async function POST(req: NextRequest) {
 
     const body = await req.json();
     const pipelineRequestId = String(body.pipelineRequestId || "").trim();
-    const interviewMode = body.interviewMode === "LIVE" ? "LIVE" : "AI";
+    const interviewMode: "LIVE" | "AGENT" = body.interviewMode === "LIVE" ? "LIVE" : "AGENT";
     const startNow = Boolean(body.startNow);
     const rawSlot = body.scheduledSlot ? String(body.scheduledSlot) : "";
     const timezone = body.timezone ? String(body.timezone) : "UTC";
@@ -47,7 +44,6 @@ export async function POST(req: NextRequest) {
     const questions = Array.isArray(body.questions)
       ? body.questions.map((q: unknown) => String(q || "").trim()).filter(Boolean)
       : [];
-    const driveFolderUrlRaw = body.driveFolderUrl ? String(body.driveFolderUrl).trim() : "";
     const meetingPlatform =
       interviewMode === "LIVE"
         ? normalizeLiveMeetingPlatform(body.meetingPlatform)
@@ -72,12 +68,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Pipeline request is required." }, { status: 400 });
     }
 
-    if (interviewMode === "AI") {
-      if (!rawSlot || questions.length === 0) {
+    if (interviewMode === "AGENT") {
+      if (!rawSlot) {
         return NextResponse.json(
           {
-            error:
-              "AI Interview requires a scheduled time slot and at least one interview question.",
+            error: "Please select a preferred date and time for the Via Codos Agent Interview.",
           },
           { status: 400 }
         );
@@ -102,20 +97,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-  let extractedDriveFolderId: string | null = null;
-  if (driveFolderUrlRaw) {
-    extractedDriveFolderId = extractGoogleDriveFolderId(driveFolderUrlRaw);
-    if (!extractedDriveFolderId) {
-      return NextResponse.json(
-        {
-          error:
-            "Invalid Google Drive folder URL or ID. Paste a link like https://drive.google.com/drive/folders/...",
-        },
-        { status: 400 }
-      );
-    }
-  }
-
   const pipe = await prisma.profileRequest.findUnique({
     where: { id: pipelineRequestId },
     include: { talent: true, interviews: { select: { id: true, status: true } } },
@@ -133,16 +114,16 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "Only one Step 3 meeting or interview can be assigned per pipeline. Click Edit to update date/time or switch between Live & AI before it is Done.",
+          "Only one Step 3 meeting or interview can be assigned per pipeline. Click Edit to update date/time or switch between Live Meeting & Via Codos Agent Interview before it is Done.",
       },
       { status: 409 }
     );
   }
 
   const safeTz = isValidIanaTimezone(timezone) ? timezone.trim() : "UTC";
-  const effectiveStartNow = startNow && !isExternalLive;
+  const effectiveStartNow = startNow && interviewMode === "LIVE" && !isExternalLive;
   const slotIso = effectiveStartNow ? new Date().toISOString() : localSlotToUtcIso(rawSlot, safeTz);
-  const token = `${interviewMode === "LIVE" ? "live" : "ai"}-${crypto.randomBytes(8).toString("hex")}`;
+  const token = `${interviewMode === "LIVE" ? "live" : "agent"}-${crypto.randomBytes(8).toString("hex")}`;
 
   let meetingCode: string | null = null;
   if (interviewMode === "LIVE" && !isExternalLive) {
@@ -184,17 +165,12 @@ export async function POST(req: NextRequest) {
     },
   });
 
-  const defaultDriveFolderId =
-    interviewMode === "AI" && !extractedDriveFolderId
-      ? (await getEffectiveGoogleDriveConfig()).folderId || DEFAULT_GOOGLE_DRIVE_FOLDER_ID
-      : null;
-
   const meta = await upsertInterviewMeta({
     interviewId: interview.id,
     token: interview.token,
     interviewMode,
     meetingCode,
-    targetDriveFolderId: extractedDriveFolderId || defaultDriveFolderId,
+    targetDriveFolderId: null,
   });
 
   if (isExternalLive && externalMeetingUrl) {
@@ -214,20 +190,10 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  let engineerEmail: string | null = null;
-  try {
-    const accRows = await prisma.$queryRaw<Array<{ email: string }>>`
-      SELECT "email" FROM "EngineerAccount" WHERE "talentId" = ${pipe.talentId} LIMIT 1
-    `;
-    engineerEmail = accRows[0]?.email ?? null;
-  } catch {
-    // Ignore if EngineerAccount table uninitialized
-  }
-
   const platformLabel =
     interviewMode === "LIVE"
       ? getLiveMeetingPlatformLabel(meetingPlatform, externalMeetingUrl)
-      : "AI Timed Voice & Video Interview";
+      : "Via Codos Agent Interview";
   const joinPath = isExternalLive
     ? externalMeetingUrl!
     : meetingCode
@@ -237,38 +203,41 @@ export async function POST(req: NextRequest) {
     ? "/engineer?tab=meetings"
     : meetingCode
       ? `/engineer/meeting/${meetingCode}`
-      : `/interview/${token}`;
+      : "/engineer?tab=meetings";
   const modeLabel =
     interviewMode === "LIVE"
       ? `Live Real-Time Interview (${platformLabel})`
-      : "AI Timed Voice & Video Interview (1 min per question)";
-  const externalCredsBlock = isExternalLive
-    ? `\nPlatform: ${platformLabel}\nMeeting Link: ${externalMeetingUrl}${externalMeetingId ? `\nMeeting ID: ${externalMeetingId}` : ""}${externalMeetingPassword ? `\nPassword / Passcode: ${externalMeetingPassword}` : ""}`
-    : `\nJoin Link: ${engineerJoinPath}`;
+      : "Via Codos Agent Interview (Conducted & Recorded by Admin)";
 
     const times = formatMeetingScheduleSummary(slotIso, safeTz);
-    const adminNotify = await lookupAdminNotifyEmail();
     try {
-      await Promise.all([
-        dispatchEmail({
-          toEmail: engineerEmail || adminNotify,
-          subject: `New ${interviewMode === "LIVE" ? platformLabel : "AI Interview"} Scheduled: ${pipe.talent.profileCode} with ${session.companyName}`,
-          bodyText: `${session.companyName} scheduled a ${modeLabel}.\n\nSri Lanka Time (LK): ${times.lkTimeLabel}\nClient Time (${times.clientTimezone}): ${times.clientTimeLabel}\nUTC: ${times.utcTimeLabel}${externalCredsBlock}\n\nOpen your Employer / Engineer Portal (/engineer → Meetings tab) for full details.`,
-          relatedEntity: `AiInterviewSession:${interview.id}`,
-        }),
-        dispatchEmail({
+      if (interviewMode === "AGENT") {
+        const questionsBlock =
+          questions.length > 0
+            ? `\n\nOptional Client Interview Questions:\n${questions.map((q: string, idx: number) => `${idx + 1}. ${q}`).join("\n")}`
+            : "\n\nOptional Client Interview Questions: None provided (conduct standard screening).";
+        await Promise.all([
+          dispatchEmail({
+            toEmail: await lookupAdminNotifyEmail(),
+            subject: `New Via Codos Agent Interview Request [${pipe.talent.profileCode}] — ${session.companyName}`,
+            bodyText: `${session.companyName} (${session.name}) requested a Via Codos Agent Interview for ${pipe.talent.profileCode} (${pipe.talent.roleTitle}).\n\nRequested Sri Lanka (LK) Time: ${times.lkTimeLabel}\nClient Time (${times.clientTimezone}): ${times.clientTimeLabel}\nUTC: ${times.utcTimeLabel}${questionsBlock}\n\nOpen /admin?tab=AGENT_INTERVIEWS to send the meeting link, ID, and password to the engineer, and paste the recording link when Done.`,
+            relatedEntity: `AiInterviewSession:${interview.id}`,
+          }),
+          dispatchEmail({
+            toEmail: session.email,
+            subject: `Via Codos Agent Interview Requested: ${pipe.talent.profileCode} (${times.clientTimeLabel})`,
+            bodyText: `Dear ${session.name},\n\nWe received your Via Codos Agent Interview request for ${pipe.talent.profileCode} (${pipe.talent.roleTitle}).\n\nPreferred Time (${times.clientTimezone}): ${times.clientTimeLabel}\nSri Lanka (LK) Time: ${times.lkTimeLabel}${questionsBlock}\n\nOur Via Codos interviewer will conduct the session and share the meeting recording link in Step 3 of your Client Portal (/portal).\n\nRegards,\nVia Codos Delivery Team`,
+            relatedEntity: `AiInterviewSession:${interview.id}`,
+          }),
+        ]);
+      } else {
+        await dispatchEmail({
           toEmail: session.email,
-          subject: `${interviewMode === "LIVE" ? platformLabel : "AI Interview"} Scheduled: ${pipe.talent.profileCode} (${times.clientTimeLabel})`,
+          subject: `${platformLabel} Scheduled: ${pipe.talent.profileCode} (${times.clientTimeLabel})`,
           bodyText: `Dear ${session.name},\n\nYour ${modeLabel} with ${pipe.talent.profileCode} (${pipe.talent.roleTitle}) is confirmed.\n\nScheduled Time (${times.clientTimezone}): ${times.clientTimeLabel}\nSri Lanka (LK) Time: ${times.lkTimeLabel}\nJoin Link: ${joinPath}${isExternalLive && externalMeetingId ? `\nMeeting ID: ${externalMeetingId}` : ""}${isExternalLive && externalMeetingPassword ? `\nPasscode: ${externalMeetingPassword}` : ""}`,
           relatedEntity: `AiInterviewSession:${interview.id}`,
-        }),
-        dispatchEmail({
-          toEmail: adminNotify,
-          subject: `Client Scheduled ${interviewMode} (${platformLabel}) [${pipe.talent.profileCode}] (${times.lkTimeLabel})`,
-          bodyText: `${session.companyName} (${session.name}) scheduled ${pipe.talent.profileCode} for a ${modeLabel}.\n\nVia Codos (LK Time): ${times.lkTimeLabel}\nClient Time Zone (${times.clientTimezone}): ${times.clientTimeLabel}\nJoin Link: ${joinPath}${isExternalLive && externalMeetingId ? `\nMeeting ID: ${externalMeetingId}` : ""}${isExternalLive && externalMeetingPassword ? `\nPasscode: ${externalMeetingPassword}` : ""}`,
-          relatedEntity: `AiInterviewSession:${interview.id}`,
-        }),
-      ]);
+        });
+      }
     } catch (emailErr) {
       console.error("Interview invite email dispatch warning:", emailErr);
     }
@@ -278,29 +247,36 @@ export async function POST(req: NextRequest) {
       : ` for ${times.lkTimeLabel} (Client: ${times.clientTimeLabel}).`;
 
     await createPortalNotifications([
-      {
-        recipientRole: "ENGINEER",
-        recipientId: pipe.talentId,
-        category: "INTERVIEW",
-        title: `${interviewMode === "LIVE" ? platformLabel : "AI Interview"} Scheduled`,
-        message: `${session.companyName} scheduled a ${interviewMode === "LIVE" ? "Live Interview" : "Timed AI Interview"}${engNotifDetails}`,
-        linkUrl: engineerJoinPath,
-      },
+      ...(interviewMode === "LIVE"
+        ? [
+            {
+              recipientRole: "ENGINEER" as const,
+              recipientId: pipe.talentId,
+              category: "INTERVIEW" as const,
+              title: `${platformLabel} Scheduled`,
+              message: `${session.companyName} scheduled a Live Interview${engNotifDetails}`,
+              linkUrl: engineerJoinPath,
+            },
+          ]
+        : []),
       {
         recipientRole: "CLIENT",
         recipientId: session.clientId,
         category: "INTERVIEW",
-        title: `${interviewMode === "LIVE" ? platformLabel : "AI Interview"} Confirmed (${pipe.talent.profileCode})`,
-        message: `Scheduled ${pipe.talent.profileCode} (${pipe.talent.roleTitle}) for ${times.clientTimeLabel}.`,
+        title: `${platformLabel} ${interviewMode === "AGENT" ? "Requested" : "Confirmed"} (${pipe.talent.profileCode})`,
+        message:
+          interviewMode === "AGENT"
+            ? `Sent date/time (${times.clientTimeLabel}) to Via Codos Admin for ${pipe.talent.profileCode}. Recording link will appear in Step 3 once complete.`
+            : `Scheduled ${pipe.talent.profileCode} (${pipe.talent.roleTitle}) for ${times.clientTimeLabel}.`,
         linkUrl: "/portal",
       },
       {
         recipientRole: "ADMIN",
         recipientId: "ALL_ADMINS",
         category: "INTERVIEW",
-        title: `Client Scheduled ${interviewMode} Interview (${pipe.talent.profileCode})`,
-        message: `${session.companyName} scheduled ${pipe.talent.profileCode} (${platformLabel}) for ${times.lkTimeLabel} (Client: ${times.clientTimeLabel}).`,
-        linkUrl: "/admin",
+        title: `Client Requested ${platformLabel} (${pipe.talent.profileCode})`,
+        message: `${session.companyName} scheduled ${pipe.talent.profileCode} (${platformLabel}) for ${times.lkTimeLabel} (Client: ${times.clientTimeLabel})${interviewMode === "AGENT" && questions.length > 0 ? ` with ${questions.length} optional question(s)` : ""}.`,
+        linkUrl: interviewMode === "AGENT" ? "/admin?tab=AGENT_INTERVIEWS" : "/admin?tab=PIPELINE",
       },
     ]);
 
@@ -400,27 +376,6 @@ export async function PATCH(req: NextRequest) {
       }
 
       try {
-        const [engContact, adminNotify] = await Promise.all([
-          lookupEngineerNotificationContact(existing.pipelineRequest.talentId),
-          lookupAdminNotifyEmail(),
-        ]);
-        const platformLabel = prevMeta?.externalMeetingUrl
-          ? getLiveMeetingPlatformLabel(prevMeta.meetingPlatform, prevMeta.externalMeetingUrl)
-          : "Via Codos Live Meeting";
-        await Promise.all([
-          dispatchEmail({
-            toEmail: engContact?.email || adminNotify,
-            subject: `Step 3 Live Meeting Done: ${existing.pipelineRequest.talent.profileCode} with ${session.companyName}`,
-            bodyText: `${session.companyName} marked the Step 3 ${platformLabel} session for ${existing.pipelineRequest.talent.profileCode} as Done.\n\nThe pipeline has now moved to Step 4 (Meet via Codos Management).`,
-            relatedEntity: `AiInterviewSession:${existing.id}`,
-          }),
-          dispatchEmail({
-            toEmail: adminNotify,
-            subject: `Client Completed Step 3 Live Meeting [${existing.pipelineRequest.talent.profileCode}]`,
-            bodyText: `${session.companyName} marked Step 3 Live Meeting (${platformLabel}) as Done for ${existing.pipelineRequest.talent.profileCode} and advanced to Step 4.`,
-            relatedEntity: `AiInterviewSession:${existing.id}`,
-          }),
-        ]);
         await createPortalNotifications([
           {
             recipientRole: "ENGINEER",
@@ -460,7 +415,7 @@ export async function PATCH(req: NextRequest) {
       });
     }
 
-    const interviewMode = body.interviewMode === "LIVE" ? "LIVE" : "AI";
+    const interviewMode: "LIVE" | "AGENT" = body.interviewMode === "LIVE" ? "LIVE" : "AGENT";
     const startNow = Boolean(body.startNow);
     const rawSlot = body.scheduledSlot ? String(body.scheduledSlot) : "";
     const timezone = body.timezone ? String(body.timezone) : "UTC";
@@ -468,7 +423,6 @@ export async function PATCH(req: NextRequest) {
     const questions = Array.isArray(body.questions)
       ? body.questions.map((q: unknown) => String(q || "").trim()).filter(Boolean)
       : [];
-    const driveFolderUrlRaw = body.driveFolderUrl ? String(body.driveFolderUrl).trim() : "";
     const meetingPlatform =
       interviewMode === "LIVE"
         ? normalizeLiveMeetingPlatform(body.meetingPlatform)
@@ -503,10 +457,10 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    if (interviewMode === "AI" && (!rawSlot || questions.length === 0)) {
+    if (interviewMode === "AGENT" && !rawSlot) {
       return NextResponse.json(
         {
-          error: "AI Interview requires a scheduled date/time and at least one question.",
+          error: "Please select a preferred date and time for the Via Codos Agent Interview.",
         },
         { status: 400 }
       );
@@ -529,20 +483,6 @@ export async function PATCH(req: NextRequest) {
         { error: "Pick a date/time or choose Start Meeting Now." },
         { status: 400 }
       );
-    }
-
-    let extractedDriveFolderId: string | null = null;
-    if (driveFolderUrlRaw) {
-      extractedDriveFolderId = extractGoogleDriveFolderId(driveFolderUrlRaw);
-      if (!extractedDriveFolderId) {
-        return NextResponse.json(
-          {
-            error:
-              "Invalid Google Drive folder URL or ID. Paste a link like https://drive.google.com/drive/folders/...",
-          },
-          { status: 400 }
-        );
-      }
     }
 
     const safeTz = isValidIanaTimezone(timezone) ? timezone.trim() : "UTC";
@@ -601,19 +541,12 @@ export async function PATCH(req: NextRequest) {
       },
     });
 
-    const defaultEditDriveFolderId =
-      interviewMode === "AI" && !extractedDriveFolderId && !prevMeta?.targetDriveFolderId
-        ? (await getEffectiveGoogleDriveConfig()).folderId || DEFAULT_GOOGLE_DRIVE_FOLDER_ID
-        : null;
-
     const meta = await upsertInterviewMeta({
       interviewId: updated.id,
       token: updated.token,
       interviewMode,
       meetingCode,
-      targetDriveFolderId: driveFolderUrlRaw
-        ? extractedDriveFolderId
-        : prevMeta?.targetDriveFolderId ?? defaultEditDriveFolderId,
+      targetDriveFolderId: prevMeta?.targetDriveFolderId ?? null,
     });
 
     if (isExternalLive && externalMeetingUrl) {
@@ -624,24 +557,14 @@ export async function PATCH(req: NextRequest) {
         meetingCodeId: externalMeetingId || null,
         passcode: externalMeetingPassword || null,
       });
-    } else {
+    } else if (interviewMode === "LIVE") {
       await deleteExternalInterviewMeeting(updated.id);
-    }
-
-    let engineerEmail: string | null = null;
-    try {
-      const accRows = await prisma.$queryRaw<Array<{ email: string }>>`
-        SELECT "email" FROM "EngineerAccount" WHERE "talentId" = ${existing.pipelineRequest.talentId} LIMIT 1
-      `;
-      engineerEmail = accRows[0]?.email ?? null;
-    } catch {
-      // Ignore if EngineerAccount table uninitialized
     }
 
     const platformLabel =
       interviewMode === "LIVE"
         ? getLiveMeetingPlatformLabel(meetingPlatform, externalMeetingUrl)
-        : "AI Timed Voice & Video Interview";
+        : "Via Codos Agent Interview";
     const joinPath = isExternalLive
       ? externalMeetingUrl!
       : meetingCode
@@ -651,34 +574,37 @@ export async function PATCH(req: NextRequest) {
       ? "/engineer?tab=meetings"
       : meetingCode
         ? `/engineer/meeting/${meetingCode}`
-        : `/interview/${updated.token}`;
-    const adminNotify = await lookupAdminNotifyEmail();
+        : "/engineer?tab=meetings";
     const updatedTimes = formatMeetingScheduleSummary(slotIso, safeTz);
-    const externalCredsBlock = isExternalLive
-      ? `\nPlatform: ${platformLabel}\nMeeting Link: ${externalMeetingUrl}${externalMeetingId ? `\nMeeting ID: ${externalMeetingId}` : ""}${externalMeetingPassword ? `\nPassword / Passcode: ${externalMeetingPassword}` : ""}`
-      : `\nOpen /engineer or join at: ${engineerJoinPath}`;
 
     try {
-      await Promise.all([
-        dispatchEmail({
-          toEmail: engineerEmail || adminNotify,
-          subject: `Interview Updated [${interviewMode === "LIVE" ? platformLabel : "AI"}]: ${existing.pipelineRequest.talent.profileCode} with ${session.companyName}`,
-          bodyText: `${session.companyName} updated your Step 3 session to ${interviewMode === "LIVE" ? `Live Real-Time Meeting (${platformLabel})` : "AI Interview"}.\n\nSri Lanka (LK) Time: ${updatedTimes.lkTimeLabel}\nClient Time (${updatedTimes.clientTimezone}): ${updatedTimes.clientTimeLabel}${externalCredsBlock}`,
-          relatedEntity: `AiInterviewSession:${updated.id}`,
-        }),
-        dispatchEmail({
+      if (interviewMode === "AGENT") {
+        const questionsBlock =
+          questions.length > 0
+            ? `\n\nOptional Client Interview Questions:\n${questions.map((q: string, idx: number) => `${idx + 1}. ${q}`).join("\n")}`
+            : "\n\nOptional Client Interview Questions: None provided.";
+        await Promise.all([
+          dispatchEmail({
+            toEmail: await lookupAdminNotifyEmail(),
+            subject: `Updated Via Codos Agent Interview Request [${existing.pipelineRequest.talent.profileCode}] — ${session.companyName}`,
+            bodyText: `${session.companyName} (${session.name}) updated their Via Codos Agent Interview request for ${existing.pipelineRequest.talent.profileCode}.\n\nRequested Sri Lanka (LK) Time: ${updatedTimes.lkTimeLabel}\nClient Time (${updatedTimes.clientTimezone}): ${updatedTimes.clientTimeLabel}${questionsBlock}`,
+            relatedEntity: `AiInterviewSession:${updated.id}`,
+          }),
+          dispatchEmail({
+            toEmail: session.email,
+            subject: `Via Codos Agent Interview Request Updated: ${existing.pipelineRequest.talent.profileCode} (${updatedTimes.clientTimeLabel})`,
+            bodyText: `Dear ${session.name},\n\nYour Step 3 Via Codos Agent Interview request for ${existing.pipelineRequest.talent.profileCode} has been updated.\n\nPreferred Time (${updatedTimes.clientTimezone}): ${updatedTimes.clientTimeLabel}\nSri Lanka (LK) Time: ${updatedTimes.lkTimeLabel}${questionsBlock}`,
+            relatedEntity: `AiInterviewSession:${updated.id}`,
+          }),
+        ]);
+      } else {
+        await dispatchEmail({
           toEmail: session.email,
-          subject: `Interview Schedule Updated [${interviewMode === "LIVE" ? platformLabel : "AI"}]: ${existing.pipelineRequest.talent.profileCode} (${updatedTimes.clientTimeLabel})`,
+          subject: `Interview Schedule Updated [${platformLabel}]: ${existing.pipelineRequest.talent.profileCode} (${updatedTimes.clientTimeLabel})`,
           bodyText: `Dear ${session.name},\n\nYour Step 3 session with ${existing.pipelineRequest.talent.profileCode} has been updated.\n\nClient Time (${updatedTimes.clientTimezone}): ${updatedTimes.clientTimeLabel}\nSri Lanka (LK) Time: ${updatedTimes.lkTimeLabel}\nJoin Link: ${joinPath}${isExternalLive && externalMeetingId ? `\nMeeting ID: ${externalMeetingId}` : ""}${isExternalLive && externalMeetingPassword ? `\nPasscode: ${externalMeetingPassword}` : ""}`,
           relatedEntity: `AiInterviewSession:${updated.id}`,
-        }),
-        dispatchEmail({
-          toEmail: adminNotify,
-          subject: `Interview Rescheduled [${interviewMode} / ${platformLabel}]: ${existing.pipelineRequest.talent.profileCode} (${updatedTimes.lkTimeLabel})`,
-          bodyText: `${session.companyName} updated Step 3 (${interviewMode} - ${platformLabel}) for ${existing.pipelineRequest.talent.profileCode}.\n\nVia Codos (LK Time): ${updatedTimes.lkTimeLabel}\nClient Time (${updatedTimes.clientTimezone}): ${updatedTimes.clientTimeLabel}\nJoin Link: ${joinPath}`,
-          relatedEntity: `AiInterviewSession:${updated.id}`,
-        }),
-      ]);
+        });
+      }
     } catch (emailErr) {
       console.error("Interview update email dispatch warning:", emailErr);
     }
@@ -688,20 +614,24 @@ export async function PATCH(req: NextRequest) {
       : ` to ${updatedTimes.lkTimeLabel} (Client: ${updatedTimes.clientTimeLabel}).`;
 
     await createPortalNotifications([
-      {
-        recipientRole: "ENGINEER",
-        recipientId: existing.pipelineRequest.talentId,
-        category: "INTERVIEW",
-        title: `Interview Schedule Updated (${interviewMode === "LIVE" ? platformLabel : "AI"})`,
-        message: `${session.companyName} updated your Step 3 session${engUpdateMsg}`,
-        linkUrl: engineerJoinPath,
-      },
+      ...(interviewMode === "LIVE"
+        ? [
+            {
+              recipientRole: "ENGINEER" as const,
+              recipientId: existing.pipelineRequest.talentId,
+              category: "INTERVIEW" as const,
+              title: `Interview Schedule Updated (${platformLabel})`,
+              message: `${session.companyName} updated your Step 3 session${engUpdateMsg}`,
+              linkUrl: engineerJoinPath,
+            },
+          ]
+        : []),
       {
         recipientRole: "CLIENT",
         recipientId: session.clientId,
         category: "INTERVIEW",
         title: `Interview Updated (${existing.pipelineRequest.talent.profileCode})`,
-        message: `Updated ${interviewMode === "LIVE" ? platformLabel : "AI"} session for ${existing.pipelineRequest.talent.profileCode} to ${updatedTimes.clientTimeLabel}.`,
+        message: `Updated ${platformLabel} session for ${existing.pipelineRequest.talent.profileCode} to ${updatedTimes.clientTimeLabel}.`,
         linkUrl: "/portal",
       },
       {
@@ -710,7 +640,7 @@ export async function PATCH(req: NextRequest) {
         category: "INTERVIEW",
         title: `Interview Rescheduled (${existing.pipelineRequest.talent.profileCode})`,
         message: `${session.companyName} updated Step 3 (${platformLabel}) to ${updatedTimes.lkTimeLabel} (Client: ${updatedTimes.clientTimeLabel}).`,
-        linkUrl: "/admin",
+        linkUrl: interviewMode === "AGENT" ? "/admin?tab=AGENT_INTERVIEWS" : "/admin?tab=PIPELINE",
       },
     ]);
 
@@ -721,10 +651,26 @@ export async function PATCH(req: NextRequest) {
         meetingCode: meta.meetingCode,
         meetingUrl: meta.meetingCode ? `/meeting/${meta.meetingCode}` : null,
         targetDriveFolderId: meta.targetDriveFolderId,
-        meetingPlatform: isExternalLive ? meetingPlatform : meta.interviewMode === "LIVE" ? "VIACODOS" : null,
-        externalMeetingUrl: isExternalLive ? externalMeetingUrl : null,
-        externalMeetingId: isExternalLive ? externalMeetingId || null : null,
-        externalMeetingPassword: isExternalLive ? externalMeetingPassword || null : null,
+        meetingPlatform: isExternalLive
+          ? meetingPlatform
+          : meta.interviewMode === "LIVE"
+            ? "VIACODOS"
+            : prevMeta?.meetingPlatform ?? null,
+        externalMeetingUrl: isExternalLive
+          ? externalMeetingUrl
+          : meta.interviewMode === "AGENT"
+            ? prevMeta?.externalMeetingUrl ?? null
+            : null,
+        externalMeetingId: isExternalLive
+          ? externalMeetingId || null
+          : meta.interviewMode === "AGENT"
+            ? prevMeta?.externalMeetingId ?? null
+            : null,
+        externalMeetingPassword: isExternalLive
+          ? externalMeetingPassword || null
+          : meta.interviewMode === "AGENT"
+            ? prevMeta?.externalMeetingPassword ?? null
+            : null,
       },
       meetingUrl: isExternalLive
         ? externalMeetingUrl

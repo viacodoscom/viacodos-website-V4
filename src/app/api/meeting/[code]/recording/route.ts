@@ -14,7 +14,7 @@ import {
   upsertInterviewMeta,
 } from "@/lib/google-drive";
 import { dispatchEmail } from "@/lib/email";
-import { createPortalNotifications, lookupAdminNotifyEmail } from "@/lib/notifications";
+import { createPortalNotifications } from "@/lib/notifications";
 
 export async function POST(
   req: NextRequest,
@@ -144,13 +144,11 @@ export async function POST(
           recordedAt: now.toISOString(),
         });
 
-        const adminEmail = await lookupAdminNotifyEmail();
         const profileCode = ivSession.pipelineRequest.talent.profileCode;
         const client = ivSession.pipelineRequest.client;
         try {
           await dispatchEmail({
             toEmail: client.email,
-            ccEmail: adminEmail,
             subject: `Live Interview Recording Saved: ${profileCode}`,
             bodyText: `Dear ${client.name},\n\nYour Live Interview video recording for ${profileCode} (${client.companyName}) is saved and ready.\n\nWatch in Portal: /interview/${ivSession.token}\nDirect Video: ${recordingUrl}${driveUpload.webViewLink ? `\nGoogle Drive Video: ${driveUpload.webViewLink}` : ""}`,
             relatedEntity: `AiInterviewSession:${ivSession.id}`,
@@ -203,12 +201,10 @@ export async function POST(
         where: { id: auth.clientId },
         select: { id: true, name: true, email: true, companyName: true },
       });
-      const adminEmail = await lookupAdminNotifyEmail();
       if (client) {
         try {
           await dispatchEmail({
             toEmail: client.email,
-            ccEmail: adminEmail,
             subject: `Meeting Recording Saved: ${auth.title}`,
             bodyText: `Dear ${client.name},\n\nYour Via Codos online meeting recording ("${auth.title}", room ${code}) is saved.${driveUpload.webViewLink ? `\nGoogle Drive Video: ${driveUpload.webViewLink}` : ""}\nCheck your Client Portal (/portal) or Management Hub for meeting records.`,
             relatedEntity: `MeetingRoom:${code}`,

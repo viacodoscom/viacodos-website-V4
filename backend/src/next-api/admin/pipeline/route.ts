@@ -8,9 +8,8 @@ import { dispatchEmail } from "../../../next-lib/email";
 import {
   createPortalNotifications,
   lookupAdminNotifyEmail,
-  lookupEngineerNotificationContact,
 } from "../../../next-lib/notifications";
-import { anonymizeTalentText, safeJsonParse, validateEmailAddress, validatePhoneNumber } from "../../../next-lib/sanitize";
+import { anonymizeTalentText, safeJsonParse, validateEmailAddress, validatePhoneNumber, validateRequiredHttpUrl } from "../../../next-lib/sanitize";
 import { sanitizeRichHtml, validateAndScanUploadBuffer } from "../../../next-lib/security";
 import { storeFileBytes } from "../../../next-lib/storage";
 import type { CustomCvDossierData } from "../../../next-lib/custom-cv-pdf";
@@ -36,7 +35,20 @@ import {
   deleteClientCompletely,
   releaseEngineerToAvailableBench,
 } from "../../../next-lib/admin-cleanup";
-import { listInterviewMetaMap } from "../../../next-lib/google-drive";
+import {
+  listInterviewMetaMap,
+  upsertExternalInterviewMeeting,
+  upsertInterviewMeta,
+} from "../../../next-lib/google-drive";
+import {
+  getLiveMeetingPlatformLabel,
+  normalizeLiveMeetingPlatform,
+} from "../../../next-lib/interview-policy";
+import {
+  formatMeetingScheduleSummary,
+  isValidIanaTimezone,
+  localSlotToUtcIso,
+} from "../../../next-lib/timezone";
 import { listManagementMeetingMetaMap } from "../../../next-lib/management-store";
 import {
   canAdminEditSignatureRequest,
@@ -446,6 +458,34 @@ async function releaseCustomCvForPipelineRequest(params: {
       ? String(cvInput.educationAndCertifications).trim()
       : undefined,
     customHighlights: cvInput.customHighlights ? String(cvInput.customHighlights).trim() : undefined,
+    projectPlan:
+      cvInput.projectPlan &&
+      (cvInput.projectPlan.isProjectBased ||
+        cvInput.projectPlan.planDescription ||
+        cvInput.projectPlan.deadline ||
+        cvInput.projectPlan.planTitle)
+        ? {
+            isProjectBased: Boolean(cvInput.projectPlan.isProjectBased ?? true),
+            planTitle: cvInput.projectPlan.planTitle
+              ? String(cvInput.projectPlan.planTitle).trim()
+              : undefined,
+            deadline: cvInput.projectPlan.deadline
+              ? String(cvInput.projectPlan.deadline).trim()
+              : undefined,
+            targetCountry: cvInput.projectPlan.targetCountry
+              ? String(cvInput.projectPlan.targetCountry).trim()
+              : undefined,
+            costSavingExpectation: cvInput.projectPlan.costSavingExpectation
+              ? String(cvInput.projectPlan.costSavingExpectation).trim()
+              : undefined,
+            expertiseLevel: cvInput.projectPlan.expertiseLevel
+              ? String(cvInput.projectPlan.expertiseLevel).trim()
+              : undefined,
+            planDescription: cvInput.projectPlan.planDescription
+              ? String(cvInput.projectPlan.planDescription).trim()
+              : undefined,
+          }
+        : existingDossier?.projectPlan,
     adminNotes: approvalNotes,
     uploadedCustomCvPath,
     uploadedCustomCvName,
@@ -464,10 +504,8 @@ async function releaseCustomCvForPipelineRequest(params: {
     },
   });
 
-  const adminNotifyEmail = await lookupAdminNotifyEmail();
   await dispatchEmail({
     toEmail: pipe.client.email,
-    ccEmail: adminNotifyEmail,
     subject: isInitialApprove
       ? `Full Anonymized CV Released: ${pipe.talent.profileCode} — Via Codos Client Portal`
       : `Updated Full Anonymized CV Released: ${pipe.talent.profileCode} — Via Codos Client Portal`,
@@ -478,20 +516,6 @@ async function releaseCustomCvForPipelineRequest(params: {
     }\n\nLog in to your Client Portal (/portal) to view/download the full CV PDF and proceed with your hiring pipeline.\n\nRegards,\nVia Codos Delivery Team`,
     relatedEntity: `ProfileRequest:${pipe.id}`,
   });
-
-  const engContact = await lookupEngineerNotificationContact(pipe.talentId);
-  if (isInitialApprove && engContact?.email) {
-    try {
-      await dispatchEmail({
-        toEmail: engContact.email,
-        subject: `Profile Released to Verified Client (${pipe.talent.profileCode})`,
-        bodyText: `Hello ${engContact.name},\n\nVia Codos Management has cleared your anonymized profile (${pipe.talent.profileCode}) for a verified enterprise opportunity with ${pipe.client.companyName}. Watch your Engineer Portal (/engineer) and email for interview scheduling updates.\n\nVia Codos Delivery Team`,
-        relatedEntity: `ProfileRequest:${pipe.id}`,
-      });
-    } catch (emailErr) {
-      console.error("Engineer dossier release email warning:", emailErr);
-    }
-  }
 
   await createPortalNotifications([
     {
@@ -582,7 +606,6 @@ export async function POST(req: NextRequest) {
       try {
         await dispatchEmail({
           toEmail: updated.email,
-          ccEmail: await lookupAdminNotifyEmail(),
           subject: isVerified
             ? `Account Verified — Via Codos Client Portal (${updated.companyName})`
             : `Account Verification Update — Via Codos (${updated.companyName})`,
@@ -846,24 +869,13 @@ export async function POST(req: NextRequest) {
         where: { id: pipe.talentId },
         data: { placementStatus: "PLACED" },
       });
-      const engContact = await lookupEngineerNotificationContact(pipe.talentId);
-      const adminEmail = await lookupAdminNotifyEmail();
       try {
         await dispatchEmail({
           toEmail: pipe.client.email,
-          ccEmail: adminEmail,
           subject: `Specialist Placed & Active: ${pipe.talent.profileCode} — ${pipe.client.companyName}`,
           bodyText: `Dear ${pipe.client.name},\n\nCandidate ${pipe.talent.profileCode} (${pipe.talent.roleTitle}) has been marked Placed & Hired for ${pipe.client.companyName}. You can now collaborate, assign tasks, and manage engagement inside /portal.\n\nVia Codos Delivery Team`,
           relatedEntity: `ProfileRequest:${pipe.id}`,
         });
-        if (engContact?.email) {
-          await dispatchEmail({
-            toEmail: engContact.email,
-            subject: `Placement Confirmed: ${pipe.client.companyName} (${pipe.talent.profileCode})`,
-            bodyText: `Hello ${engContact.name},\n\nYour engagement with ${pipe.client.companyName} (${pipe.talent.profileCode}) is now active! Open your Engineer Portal (/engineer) to view assigned tasks and collaborate.\n\nVia Codos Delivery Team`,
-            relatedEntity: `ProfileRequest:${pipe.id}`,
-          });
-        }
       } catch (emailErr) {
         console.error("Mark placed email warning:", emailErr);
       }
@@ -1018,19 +1030,24 @@ export async function POST(req: NextRequest) {
         },
       });
 
+      const isUpdatedEngineerContract =
+        String(updated.createdBy || "").startsWith("engineer-engagement:") ||
+        String(updated.createdBy || "").startsWith("careers-registration:");
+
       if (body.notifyRecipient) {
         const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || "").replace(/\/$/, "");
         const signLink = siteUrl ? `${siteUrl}/sign/${updated.token}` : `/sign/${updated.token}`;
-        try {
-          await dispatchEmail({
-            toEmail: updated.clientEmail,
-            ccEmail: await lookupAdminNotifyEmail(),
-            subject: `Contract Ready for Signature: ${updated.documentTitle}`,
-            bodyText: `Dear ${updated.clientName},\n\nVia Codos Management has prepared/updated your agreement "${updated.documentTitle}" for review and electronic signature.\n\nSign inside your portal or directly at:\n${signLink}\n\nRegards,\nVia Codos Legal & Management`,
-            relatedEntity: `SignatureRequest:${updated.id}`,
-          });
-        } catch (emailErr) {
-          console.error("Contract update email warning:", emailErr);
+        if (!isUpdatedEngineerContract) {
+          try {
+            await dispatchEmail({
+              toEmail: updated.clientEmail,
+              subject: `Contract Ready for Signature: ${updated.documentTitle}`,
+              bodyText: `Dear ${updated.clientName},\n\nVia Codos Management has prepared/updated your agreement "${updated.documentTitle}" for review and electronic signature.\n\nSign inside your portal or directly at:\n${signLink}\n\nRegards,\nVia Codos Legal & Management`,
+              relatedEntity: `SignatureRequest:${updated.id}`,
+            });
+          } catch (emailErr) {
+            console.error("Contract update email warning:", emailErr);
+          }
         }
 
         if (updated.pipelineRequestId) {
@@ -1100,18 +1117,6 @@ export async function POST(req: NextRequest) {
         );
       }
       const sig = result.signatureRequest;
-      const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || "").replace(/\/$/, "");
-      const signLink = siteUrl ? `${siteUrl}/sign/${sig.token}` : `/sign/${sig.token}`;
-
-      if (!result.alreadyReleased && result.engineerEmail) {
-        await dispatchEmail({
-          toEmail: result.engineerEmail,
-          ccEmail: await lookupAdminNotifyEmail(),
-          subject: `Action Required: Sign Employment Agreement — ${sig.clientCompany || "Via Codos"}`,
-          bodyText: `Dear ${result.engineerName || sig.clientName},\n\nFollowing your 3-way meeting with Via Codos Management and the client, Management has released your Contract of Employment for signature.\n\nReview and electronically sign it inside your Employer / Engineer Portal (/engineer) or directly at:\n${signLink}\n\nNote: Client onboarding payment remains blocked until your Employment Agreement signature is completed.\n\nRegards,\nVia Codos Legal & Management`,
-          relatedEntity: `SignatureRequest:${sig.id}`,
-        });
-      }
 
       if (!result.alreadyReleased) {
         const pipeForContract = await prisma.profileRequest.findUnique({
@@ -1174,18 +1179,6 @@ export async function POST(req: NextRequest) {
       }
       const releasedTalent = await releaseEngineerToAvailableBench(targetTalentId);
       await pauseActiveBillingPlansForTalent(targetTalentId);
-      const portalAccount = (await listEngineerPortalAccounts()).find(
-        (a) => a.talentId === targetTalentId
-      );
-      if (portalAccount?.email) {
-        await dispatchEmail({
-          toEmail: portalAccount.email,
-          ccEmail: await lookupAdminNotifyEmail(),
-          subject: `Available on Talent Bench [${releasedTalent.profileCode}] — Via Codos`,
-          bodyText: `Dear ${portalAccount.name},\n\nVia Codos Management has released your profile (${releasedTalent.profileCode}) back to the Available Talent Bench. Clients can now discover and request you for new engagements.\n\nRegards,\nVia Codos Management`,
-          relatedEntity: `TalentProfile:${releasedTalent.id}`,
-        });
-      }
       await createPortalNotifications([
         {
           recipientRole: "ENGINEER",
@@ -1273,7 +1266,6 @@ export async function POST(req: NextRequest) {
         try {
           await dispatchEmail({
             toEmail: client.email,
-            ccEmail: await lookupAdminNotifyEmail(),
             subject: `${wasConfigured ? "Updated" : "Published"} ${firstPayTag} (${planTypeLabel}): ${updated.profileCode}`,
             bodyText: `Dear ${client.name},\n\nVia Codos Management has ${wasConfigured ? "updated" : "published"} your ${firstPayTag} pricing for ${updated.profileCode} (${updated.roleTitle}).\n\nPlan Type: ${planTypeLabel}\nFull Agreed Rate: $${updated.fullMonthlyRateUsd.toLocaleString()} USD / ${cycleUnit}\n- 1st Payment / Initial Pipeline Deposit (${initTag}): $${updated.initialDepositUsd.toLocaleString()} USD\n- After 1st ${cycleUnit} finishes (${balTag}): $${updated.firstMonthBalanceUsd.toLocaleString()} USD\n- Monthly / Subsequent ${cycleUnit}s (100%): $${updated.fullMonthlyRateUsd.toLocaleString()} USD\n\nCurrent Amount Due (${updatedDue.cycleLabel}): $${updatedDue.amountUsd.toLocaleString()} USD (Due: ${updated.nextDueDate})\n\nView your invoice and choose your payment method in Client Portal (/portal -> Payments).\n\nRegards,\nVia Codos Finance`,
             relatedEntity: `MonthlyBillingPlan:${updated.id}`,
@@ -1431,7 +1423,6 @@ export async function POST(req: NextRequest) {
 
       await dispatchEmail({
         toEmail: client.email,
-        ccEmail: await lookupAdminNotifyEmail(),
         subject: `${paymentStageLabel} [${target.nextDueDate}] — ${target.profileCode} ($${due.amountUsd.toLocaleString()} USD)`,
         bodyText: `Dear ${client.name},\n\nVia Codos Management is reaching out with your ${paymentStageLabel.toLowerCase()} for ${target.profileCode} (${target.roleTitle}).\n\nInvoice No.: ${cycleInvoice?.invoiceNo || "Auto-Generated"}\nCycle: ${due.cycleLabel}\nDue Date: ${target.nextDueDate}\nAmount Due: $${due.amountUsd.toLocaleString()} USD\n\nPlease review the attached invoice and choose a payment method in your Client Portal (/portal -> Payments tab) via PayHere, Bank Transfer, Western Union, or Bank Deposit.\n\nRegards,\nVia Codos Legal & Finance`,
         attachmentPath: cycleInvoice?.pdfPath
@@ -1671,25 +1662,10 @@ export async function POST(req: NextRequest) {
 
       await dispatchEmail({
         toEmail: pipe.client.email,
-        ccEmail: await lookupAdminNotifyEmail(),
         subject: `Step 4 Completed by Management — Proceed to Contracts [${pipe.talent.profileCode}]`,
         bodyText: `Dear ${pipe.client.name},\n\nVia Codos Management has completed your 3-way session for Candidate ${pipe.talent.profileCode} (${pipe.talent.roleTitle}).\n\nStep 5 (Legal Contracts & E-Sign) is now unlocked in your Client Portal (/portal).\n\nRegards,\nVia Codos Management`,
         relatedEntity: `ProfileRequest:${pipe.id}`,
       });
-
-      const engStep4Contact = await lookupEngineerNotificationContact(pipe.talentId);
-      if (engStep4Contact?.email) {
-        try {
-          await dispatchEmail({
-            toEmail: engStep4Contact.email,
-            subject: `3-Way Alignment Meeting Completed — ${pipe.client.companyName} (${pipe.talent.profileCode})`,
-            bodyText: `Hello ${engStep4Contact.name},\n\nVia Codos Management has marked your 3-way alignment meeting with ${pipe.client.companyName} as completed. Management will release your Employment Agreement shortly in your Engineer Portal (/engineer).\n\nVia Codos Delivery Team`,
-            relatedEntity: `ProfileRequest:${pipe.id}`,
-          });
-        } catch (emailErr) {
-          console.error("Step 4 engineer email warning:", emailErr);
-        }
-      }
 
       await createPortalNotifications([
         {
@@ -1730,6 +1706,275 @@ export async function POST(req: NextRequest) {
       });
 
       return NextResponse.json({ ok: true, stage: "CONTRACT" });
+    }
+
+    if (action === "SCHEDULE_AGENT_INTERVIEW") {
+      const requestId = String(body.requestId || "").trim();
+      const interviewIdParam = String(body.interviewId || "").trim();
+      const urlCheck = validateRequiredHttpUrl(body.externalMeetingUrl, "Meeting Link");
+      if (!urlCheck.valid) {
+        return NextResponse.json(
+          { error: urlCheck.error || "Please enter a valid Meeting Link (https://...)." },
+          { status: 400 }
+        );
+      }
+      const externalMeetingUrl = urlCheck.normalized;
+      const meetingPlatform = normalizeLiveMeetingPlatform(body.meetingPlatform);
+      const externalMeetingId = body.externalMeetingId
+        ? String(body.externalMeetingId).trim().slice(0, 120)
+        : "";
+      const externalMeetingPassword = body.externalMeetingPassword
+        ? String(body.externalMeetingPassword).trim().slice(0, 120)
+        : "";
+      const rawSlot = body.scheduledSlot ? String(body.scheduledSlot).trim() : "";
+      const timezone = isValidIanaTimezone(String(body.timezone || ""))
+        ? String(body.timezone).trim()
+        : "Asia/Colombo";
+      const engineerNotes = body.engineerNotes ? String(body.engineerNotes).trim() : "";
+
+      const pipe = await prisma.profileRequest.findUnique({
+        where: { id: requestId },
+        include: { client: true, talent: true, interviews: { orderBy: { createdAt: "desc" } } },
+      });
+      if (!pipe) {
+        return NextResponse.json({ error: "Pipeline request not found." }, { status: 404 });
+      }
+
+      const existingIv =
+        (interviewIdParam ? pipe.interviews.find((iv) => iv.id === interviewIdParam) : null) ??
+        pipe.interviews[0] ??
+        null;
+
+      let slotDate: Date = existingIv?.scheduledSlot ?? new Date();
+      if (rawSlot) {
+        if (rawSlot.endsWith("Z") || /[+-]\d{2}:\d{2}$/.test(rawSlot)) {
+          const parsed = new Date(rawSlot);
+          if (!Number.isNaN(parsed.getTime())) slotDate = parsed;
+        } else {
+          const utcIso = localSlotToUtcIso(rawSlot, timezone);
+          const parsed = new Date(utcIso);
+          if (!Number.isNaN(parsed.getTime())) slotDate = parsed;
+        }
+      }
+
+      const savedIv = existingIv
+        ? await prisma.aiInterviewSession.update({
+            where: { id: existingIv.id },
+            data: {
+              scheduledSlot: slotDate,
+              timezone,
+              candidateInviteSentAt: new Date(),
+              ...(engineerNotes ? { aiSummary: engineerNotes } : {}),
+            },
+          })
+        : await prisma.aiInterviewSession.create({
+            data: {
+              pipelineRequestId: pipe.id,
+              token: `agent-${crypto.randomBytes(8).toString("hex")}`,
+              scheduledSlot: slotDate,
+              timezone,
+              candidateInviteSentAt: new Date(),
+              questionsJson: "[]",
+              status: "SCHEDULED",
+              ...(engineerNotes ? { aiSummary: engineerNotes } : {}),
+            },
+          });
+
+      await Promise.all([
+        upsertInterviewMeta({
+          interviewId: savedIv.id,
+          token: savedIv.token,
+          interviewMode: "AGENT",
+          meetingCode: null,
+        }),
+        upsertExternalInterviewMeeting({
+          interviewId: savedIv.id,
+          platform: meetingPlatform,
+          meetingUrl: externalMeetingUrl,
+          meetingCodeId: externalMeetingId || null,
+          passcode: externalMeetingPassword || null,
+        }),
+      ]);
+
+      if (pipe.stage === "APPROVED") {
+        await prisma.profileRequest.update({
+          where: { id: pipe.id },
+          data: { stage: "INTERVIEW" },
+        });
+      }
+
+      const platformLabel = getLiveMeetingPlatformLabel(meetingPlatform, externalMeetingUrl);
+      const times = formatMeetingScheduleSummary(slotDate.toISOString(), timezone);
+
+      await createPortalNotifications([
+        {
+          recipientRole: "ENGINEER",
+          recipientId: pipe.talentId,
+          category: "INTERVIEW",
+          title: `Agent Interview Scheduled (${platformLabel})`,
+          message: `Via Codos Admin scheduled your Agent Interview for ${times.lkTimeLabel} (Client: ${times.clientTimeLabel}). Link: ${externalMeetingUrl}${externalMeetingId ? ` | Meeting ID: ${externalMeetingId}` : ""}${externalMeetingPassword ? ` | Password: ${externalMeetingPassword}` : ""}`,
+          linkUrl: "/engineer",
+        },
+        {
+          recipientRole: "CLIENT",
+          recipientId: pipe.clientId,
+          category: "INTERVIEW",
+          title: `Agent Interview Scheduled w/ Engineer (${pipe.talent.profileCode})`,
+          message: `Via Codos Admin scheduled the Agent Interview for ${pipe.talent.profileCode} (${times.clientTimeLabel}). Once completed, the recording link will appear in your portal.`,
+          linkUrl: "/portal",
+        },
+        {
+          recipientRole: "ADMIN",
+          recipientId: "ALL_ADMINS",
+          category: "INTERVIEW",
+          title: `Agent Interview Sent to ${pipe.talent.profileCode}`,
+          message: `Sent ${platformLabel} link & credentials to ${pipe.talent.profileCode} for ${times.lkTimeLabel}.`,
+          linkUrl: "/admin?tab=AGENT_INTERVIEWS",
+        },
+      ]);
+
+      await recordAuditLog({
+        actorId: session.userId,
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: "SCHEDULE_AGENT_INTERVIEW",
+        entityType: "AiInterviewSession",
+        entityId: savedIv.id,
+        entityLabel: pipe.talent.profileCode,
+        summary: `Dispatched Agent Interview (${platformLabel}) link to engineer ${pipe.talent.profileCode} for ${times.lkTimeLabel}.`,
+      });
+
+      return NextResponse.json({
+        ok: true,
+        interview: {
+          ...savedIv,
+          interviewMode: "AGENT",
+          meetingPlatform,
+          externalMeetingUrl,
+          externalMeetingId: externalMeetingId || null,
+          externalMeetingPassword: externalMeetingPassword || null,
+        },
+      });
+    }
+
+    if (action === "COMPLETE_AGENT_INTERVIEW") {
+      const requestId = String(body.requestId || "").trim();
+      const interviewIdParam = String(body.interviewId || "").trim();
+      const recordingCheck = validateRequiredHttpUrl(body.recordingUrl, "Meeting Recording Link");
+      if (!recordingCheck.valid) {
+        return NextResponse.json(
+          { error: recordingCheck.error || "Please enter a valid meeting recording link (https://...)." },
+          { status: 400 }
+        );
+      }
+      const recordingUrl = recordingCheck.normalized;
+      const summaryNote = String(body.notes || "").trim();
+
+      const pipe = await prisma.profileRequest.findUnique({
+        where: { id: requestId },
+        include: { client: true, talent: true, interviews: { orderBy: { createdAt: "desc" } } },
+      });
+      if (!pipe) {
+        return NextResponse.json({ error: "Pipeline request not found." }, { status: 404 });
+      }
+
+      const existingIv =
+        (interviewIdParam ? pipe.interviews.find((iv) => iv.id === interviewIdParam) : null) ??
+        pipe.interviews[0] ??
+        null;
+
+      const aiSummaryText =
+        summaryNote ||
+        `Via Codos Agent Interview completed for ${pipe.talent.profileCode}. Meeting recording link delivered by Via Codos Admin.`;
+
+      const savedIv = existingIv
+        ? await prisma.aiInterviewSession.update({
+            where: { id: existingIv.id },
+            data: {
+              status: "COMPLETED",
+              recordingUrl,
+              aiSummary: aiSummaryText,
+              completedAt: existingIv.completedAt ?? new Date(),
+            },
+          })
+        : await prisma.aiInterviewSession.create({
+            data: {
+              pipelineRequestId: pipe.id,
+              token: `agent-${crypto.randomBytes(8).toString("hex")}`,
+              scheduledSlot: new Date(),
+              timezone: "Asia/Colombo",
+              candidateInviteSentAt: new Date(),
+              questionsJson: "[]",
+              status: "COMPLETED",
+              recordingUrl,
+              aiSummary: aiSummaryText,
+              completedAt: new Date(),
+            },
+          });
+
+      await upsertInterviewMeta({
+        interviewId: savedIv.id,
+        token: savedIv.token,
+        interviewMode: "AGENT",
+        driveFileUrl: recordingUrl,
+        driveUploadStatus: "UPLOADED",
+        recordedAt: new Date().toISOString(),
+      });
+
+      if (["APPROVED", "INTERVIEW"].includes(pipe.stage)) {
+        await prisma.profileRequest.update({
+          where: { id: pipe.id },
+          data: { stage: "MEETING" },
+        });
+      }
+
+      try {
+        await dispatchEmail({
+          toEmail: pipe.client.email,
+          subject: `Via Codos Agent Interview Done & Recording Ready: ${pipe.talent.profileCode}`,
+          bodyText: `Dear ${pipe.client.name},\n\nVia Codos Management has completed the Agent Interview for ${pipe.talent.profileCode} (${pipe.talent.roleTitle}).\n\nMeeting Recording Link:\n${recordingUrl}${summaryNote ? `\n\nNotes:\n${summaryNote}` : ""}\n\nYou can also view the recording directly inside Step 3 of your Client Portal (/portal) and proceed to Step 4.\n\nRegards,\nVia Codos Delivery Team`,
+          relatedEntity: `AiInterviewSession:${savedIv.id}`,
+        });
+      } catch (emailErr) {
+        console.error("Agent interview recording email warning:", emailErr);
+      }
+
+      await createPortalNotifications([
+        {
+          recipientRole: "CLIENT",
+          recipientId: pipe.clientId,
+          category: "INTERVIEW",
+          title: `Agent Meeting Done — Recording Ready (${pipe.talent.profileCode})`,
+          message: `Via Codos Admin completed the Agent Interview for ${pipe.talent.profileCode}. Recording link is now available in Step 3.`,
+          linkUrl: "/portal",
+        },
+        {
+          recipientRole: "ADMIN",
+          recipientId: "ALL_ADMINS",
+          category: "INTERVIEW",
+          title: `Agent Interview Done: ${pipe.talent.profileCode}`,
+          message: `Sent Agent Interview recording link to ${pipe.client.companyName}.`,
+          linkUrl: "/admin?tab=AGENT_INTERVIEWS",
+        },
+      ]);
+
+      await recordAuditLog({
+        actorId: session.userId,
+        actorEmail: session.email,
+        actorRole: session.role,
+        action: "COMPLETE_AGENT_INTERVIEW",
+        entityType: "AiInterviewSession",
+        entityId: savedIv.id,
+        entityLabel: pipe.talent.profileCode,
+        summary: `Completed Via Codos Agent Interview for ${pipe.client.companyName} -> ${pipe.talent.profileCode} and sent recording link (${recordingUrl}).`,
+      });
+
+      return NextResponse.json({
+        ok: true,
+        interview: savedIv,
+        recordingUrl,
+        stage: ["APPROVED", "INTERVIEW"].includes(pipe.stage) ? "MEETING" : pipe.stage,
+      });
     }
 
     if (action === "DELETE_CLIENT") {

@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "../../../shims/next-server";
 import { prisma } from "../../../next-lib/prisma";
 import { getAdminSession, hasAdminRole } from "../../../next-lib/auth";
-import { dispatchEmail } from "../../../next-lib/email";
 import { recordAuditLog } from "../../../next-lib/audit";
 import { anonymizeTalentText, slugify } from "../../../next-lib/sanitize";
 import { deleteApplicationCompletely } from "../../../next-lib/admin-cleanup";
@@ -173,15 +172,6 @@ export async function POST(req: NextRequest) {
         applicationId: app.id,
         email: app.applicantEmail,
         status: "ACTIVE",
-      });
-
-      const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL || "").replace(/\/$/, "");
-      const portalUrl = siteUrl ? `${siteUrl}/engineer` : "/engineer";
-      await dispatchEmail({
-        toEmail: app.applicantEmail,
-        subject: "Via Codos Approved Your Application — Engineer Portal Now Active",
-        bodyText: `Dear ${app.applicantName},\n\nCongratulations! Via Codos Admin has approved your ${app.domainName} registration.\n\nYour Employer / Engineer Portal access is now ACTIVE and unlocked. Sign in at:\n${portalUrl}\n\nNote: Once you complete your client interviews and Management meeting, Management will release your Employment Contract for electronic signature inside the portal.\n\nRegards,\nVia Codos Talent & Operations`,
-        relatedEntity: `JobApplication:${app.id}`,
       });
 
       await recordAuditLog({

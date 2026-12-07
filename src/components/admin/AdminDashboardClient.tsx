@@ -41,6 +41,7 @@ import {
   AdminTalentPipelinePanel,
   AdminCareersScreeningPanel,
 } from "./AdminTalentPipelinePanel";
+import { AdminAgentInterviewsPanel } from "./AdminAgentInterviewsPanel";
 import {
   AdminBillingPlansPanel,
   CompleteThreeWayMeetingModal,
@@ -54,6 +55,7 @@ type AdminTab =
   | "TEAM"
   | "LEGAL"
   | "PIPELINE"
+  | "AGENT_INTERVIEWS"
   | "PAYMENTS"
   | "CLIENTS"
   | "EMPLOYEES"
@@ -70,6 +72,7 @@ const VALID_TABS: AdminTab[] = [
   "TEAM",
   "LEGAL",
   "PIPELINE",
+  "AGENT_INTERVIEWS",
   "PAYMENTS",
   "CLIENTS",
   "EMPLOYEES",
@@ -191,6 +194,7 @@ export function AdminDashboardClient({
       TEAM: ["content"],
       LEGAL: ["legal", "pipeline", "engineers"],
       PIPELINE: ["pipeline", "engineers", "talent"],
+      AGENT_INTERVIEWS: ["pipeline", "engineers"],
       PAYMENTS: ["pipeline"],
       CLIENTS: ["pipeline"],
       EMPLOYEES: ["engineers"],
@@ -351,6 +355,7 @@ export function AdminDashboardClient({
     { id: "TEAM", label: "Meet Our Team", icon: UserCog },
     { id: "LEGAL", label: "Legal & E-Sign", icon: Scale },
     { id: "PIPELINE", label: "Client Pipeline & Talent", icon: Users },
+    { id: "AGENT_INTERVIEWS", label: "Agent Interviews", icon: Video },
     { id: "PAYMENTS", label: "Payments & Billing", icon: CreditCard },
     { id: "CLIENTS", label: "Client Management", icon: Building2 },
     { id: "EMPLOYEES", label: "Employee Management", icon: UserCheck },
@@ -857,6 +862,15 @@ export function AdminDashboardClient({
                   projectUnits={pipelineData.projectUnits || []}
                   engineers={engineersData.engineers || []}
                   talentData={talentData}
+                  onReload={loadAll}
+                  notify={notify}
+                />
+              )}
+
+              {tab === "AGENT_INTERVIEWS" && (
+                <AdminAgentInterviewsPanel
+                  requests={pipelineData.requests || []}
+                  engineers={engineersData.engineers || []}
                   onReload={loadAll}
                   notify={notify}
                 />

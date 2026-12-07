@@ -3,7 +3,7 @@ import { prisma } from "../../../next-lib/prisma";
 import { generateSignedAgreementPdf } from "../../../next-lib/pdf";
 import { dispatchEmail } from "../../../next-lib/email";
 import { recordAuditLog } from "../../../next-lib/audit";
-import { createPortalNotifications, lookupEngineerNotificationContact } from "../../../next-lib/notifications";
+import { createPortalNotifications } from "../../../next-lib/notifications";
 import { updateEngineerAccountStatus } from "../../../next-lib/engineer-store";
 import {
   ensurePipelineSignatureSuiteForRequest,
@@ -158,14 +158,18 @@ export async function POST(
     const bodyText = `Dear ${sigReq.clientName} & ${sigReq.partyBName},\n\nThe agreement "${sigReq.documentTitle}" (v${sigReq.documentVersion}) has been electronically executed by ${signerFullName} on ${signedDateText}.\n\nVerification SHA-256: ${pdfResult.verificationHash}\nSigned PDF is attached and archived securely.\n\nRegards,\nVia Codos Legal & Operations`;
 
     await Promise.all([
-      dispatchEmail({
-        toEmail: sigReq.clientEmail,
-        subject,
-        bodyText,
-        attachmentPath: pdfResult.absolutePath,
-        attachmentName: `${sigReq.documentTitle.replace(/[^a-z0-9]+/gi, "-")}-SIGNED.pdf`,
-        relatedEntity: `SignatureRequest:${sigReq.id}`,
-      }),
+      ...(!isEngineerContract
+        ? [
+            dispatchEmail({
+              toEmail: sigReq.clientEmail,
+              subject,
+              bodyText,
+              attachmentPath: pdfResult.absolutePath,
+              attachmentName: `${sigReq.documentTitle.replace(/[^a-z0-9]+/gi, "-")}-SIGNED.pdf`,
+              relatedEntity: `SignatureRequest:${sigReq.id}`,
+            }),
+          ]
+        : []),
       dispatchEmail({
         toEmail: sigReq.partyBEmail,
         subject: `[Executed Copy] ${subject}`,

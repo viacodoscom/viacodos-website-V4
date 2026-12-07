@@ -47,8 +47,14 @@ export function CustomInquiryCard({
               {inq.company}
             </span>
           )}
-          <span className="rounded-full bg-indigo-100 text-indigo-800 px-2.5 py-0.5 text-[10px] font-bold">
-            Custom Request
+          <span
+            className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+              inq.engagementModel === "PROJECT_BASED"
+                ? "bg-amber-100 text-amber-900 border border-amber-200"
+                : "bg-indigo-100 text-indigo-800"
+            }`}
+          >
+            {inq.engagementModel === "PROJECT_BASED" ? "Project Quote" : "Custom Request"}
           </span>
           {inq.engagementModel && (
             <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-[#0A192F]">
@@ -141,7 +147,9 @@ export function CustomInquiryCard({
           className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#1D4ED8] px-4 py-2 font-bold text-white hover:bg-[#0A192F] transition"
         >
           <FileText className="h-3.5 w-3.5" />
-          Customize &amp; Send Custom CV →
+          {inq.engagementModel === "PROJECT_BASED"
+            ? "Approve & Release CV + Project Plan →"
+            : "Customize & Send Custom CV →"}
         </button>
       </div>
     </div>
