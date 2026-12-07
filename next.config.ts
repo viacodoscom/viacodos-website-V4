@@ -28,6 +28,17 @@ const nextConfig: NextConfig = {
     }
     return config;
   },
+  async redirects() {
+    return [
+      { source: "/legal/terms-and-conditions.html", destination: "/legal/terms-and-conditions", permanent: true },
+      { source: "/legal/staff-augmentation-docs.html", destination: "/legal/staff-augmentation-docs", permanent: true },
+      { source: "/legal/sla.html", destination: "/legal/sla", permanent: true },
+      { source: "/legal/acceptable-use.html", destination: "/legal/acceptable-use", permanent: true },
+      { source: "/legal/dpa.html", destination: "/legal/dpa", permanent: true },
+      { source: "/legal/privacy-policy-2.html", destination: "/legal/privacy-policy", permanent: true },
+      { source: "/legal/refund-policy.html", destination: "/legal/refund-policy", permanent: true },
+    ];
+  },
   async rewrites() {
     const backendUrl = (process.env.BACKEND_API_URL || "").trim().replace(/\/+$/, "");
     if (!backendUrl) {
