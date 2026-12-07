@@ -4,17 +4,17 @@ import { PageBanner } from "@/components/PageBanner";
 import { buildPageMetadata } from "@/lib/seo";
 
 export const metadata = buildPageMetadata({
-  title: "Our Promise | Transparent Pricing & Delivery Guarantee",
+  title: "Our Promise | Transparent Pricing & Delivery Commitment",
   description:
-    "Three commitments on every Via Codos engagement: plain executive communication, transparent pricing with zero haggling, and a 100% satisfaction guarantee.",
+    "Three commitments on every Via Codos engagement: plain executive communication, transparent upfront pricing, and a clear replacement commitment.",
   path: "/why/our-promise",
 });
 
 export default function OurPromisePage() {
   const promises = [
     { title: "No Tech Talk", desc: "Plain, accountable executive communication—never hiding behind technical jargon." },
-    { title: "No Haggling", desc: "One transparent, fair price quoted upfront with zero scope-creep surprises." },
-    { title: "100% Satisfaction Guarantee", desc: "Every deliverable and staff placement is backed by our replacement and satisfaction guarantee." },
+    { title: "No Haggling", desc: "One transparent, fair price quoted upfront with clear scope milestones." },
+    { title: "Replacement Commitment", desc: "Every staff placement is backed by our 14-day replacement commitment under your SOW." },
   ];
   return (
     <PublicShell>
