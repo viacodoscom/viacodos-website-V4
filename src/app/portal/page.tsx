@@ -25,7 +25,7 @@ export default async function ClientPortalPage() {
         crumbs={[{ label: "Client Portal" }]}
         eyebrow="Staff Augmentation Governance"
         title="Client Hiring Pipeline & Verification Portal"
-        subtitle="Track requested talent profiles through Admin Approval, AI Interviews, 3-Way Management Meetings, Electronic Contract Sign-Off, and Placement."
+        subtitle="Track requested talent profiles through Admin Approval, Agent Interviews & Live Meetings, 3-Way Management Meetings, Electronic Contract Sign-Off, and Placement."
       />
       <section className="py-12 bg-[#F8FAFC]">
         <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">

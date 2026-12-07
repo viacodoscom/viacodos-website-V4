@@ -98,7 +98,7 @@ export function ClientRegisterForm() {
             Client Registration &amp; Company Verification
           </h1>
           <p className="mt-1 text-xs text-slate-600">
-            Register your company to request full anonymized talent dossiers, run AI interviews, and sign staff augmentation agreements.
+            Register your company to request full anonymized talent dossiers, schedule Agent interviews, and sign staff augmentation agreements.
           </p>
         </div>
 

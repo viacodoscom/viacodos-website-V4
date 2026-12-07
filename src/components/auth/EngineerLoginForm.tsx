@@ -53,7 +53,7 @@ export function EngineerLoginForm() {
             Engineer Portal Login
           </h1>
           <p className="text-xs text-slate-500">
-            Access your assigned engineering tasks, live AI interviews, and client communication workspace.
+            Access your assigned engineering tasks, Agent interviews, and client communication workspace.
           </p>
         </div>
 

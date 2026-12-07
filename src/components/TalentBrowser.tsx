@@ -904,7 +904,7 @@ export function TalentBrowser({
                 ) : (
                   <div className="space-y-3">
                     <p className="text-xs text-slate-600">
-                      To protect candidate privacy, full profile dossiers, AI interviews, and management meetings require a registered Client Portal account with company verification.
+                      To protect candidate privacy, full profile dossiers, Agent interviews, and management meetings require a registered Client Portal account with company verification.
                     </p>
                     <div className="flex flex-wrap gap-2.5">
                       <Link

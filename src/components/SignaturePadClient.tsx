@@ -376,7 +376,7 @@ export function SignaturePadClient({
                 </span>
               </div>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Your dual-party <strong>Contract of Employment</strong> has been cryptographically executed and your Employer / Engineer Portal account is now <strong>ACTIVE</strong>. Enter your portal workspace to view assigned client tasks, AI interviews, and management syncs.
+                Your dual-party <strong>Contract of Employment</strong> has been cryptographically executed and your Employer / Engineer Portal account is now <strong>ACTIVE</strong>. Enter your portal workspace to view assigned client tasks, Agent interviews, and management syncs.
               </p>
             </div>
           ) : nextUnsignedDoc ? (

@@ -25,7 +25,7 @@ interface WorkflowStage {
 const ROW_TOP: WorkflowStage[] = [
   { step: 1, name: "Requested", desc: "Shortlist specialist from bench", icon: Users },
   { step: 2, name: "Approved", desc: "Admin releases full dossier", icon: ShieldCheck },
-  { step: 3, name: "Interview", desc: "AI interview & transcript", icon: MessageSquare },
+  { step: 3, name: "Agent Interview", desc: "Agent interview & recording", icon: MessageSquare },
 ];
 
 // Stored in logical progression order (4 -> 5 -> 6) for mobile stacking;

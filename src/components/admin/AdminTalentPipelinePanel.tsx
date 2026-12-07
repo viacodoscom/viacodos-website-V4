@@ -298,7 +298,7 @@ export function AdminTalentPipelinePanel({
     setCvNotes(
       isProjectQuote
         ? `Project Quote ${inq?.referenceCode || ""} approved — anonymized CV + Project Plan & Deadline interface attached for Step 2.`
-        : `Custom CV matched & tailored from request ${inq?.referenceCode || ""} for AI interview & 6-stage pipeline.`
+        : `Custom CV matched & tailored from request ${inq?.referenceCode || ""} for Agent interview & 6-stage pipeline.`
     );
   };
 
@@ -407,7 +407,7 @@ export function AdminTalentPipelinePanel({
     setCvPlanDescription(plan?.planDescription || "");
     setCvNotes(
       r.adminApprovalNotes ||
-        "Approved for full anonymized Custom CV release and AI interview scheduling."
+        "Approved for full anonymized Custom CV release and Agent interview scheduling."
     );
     setCvPdfFile(null);
   };

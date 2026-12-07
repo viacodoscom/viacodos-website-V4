@@ -174,7 +174,7 @@ export default async function HomePage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
                 {[
                   "Request Full Profile with Admin Approval",
-                  "In-Browser AI Interviewer + Transcripts",
+                  "Via Codos Agent Interviews & Live Meetings",
                   "3-Way Meet via Codos Management",
                   "Integrated PDF E-Sign & Placement",
                 ].map((item) => (

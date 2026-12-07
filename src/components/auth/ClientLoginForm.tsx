@@ -51,7 +51,7 @@ export function ClientLoginForm() {
             Client Portal Sign In
           </h1>
           <p className="mt-1 text-xs text-slate-600">
-            Access approved talent dossiers, AI interviews, 3-way management meetings &amp; contracts.
+            Access approved talent dossiers, Agent interviews, 3-way management meetings &amp; contracts.
           </p>
         </div>
 
