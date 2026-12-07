@@ -3,7 +3,7 @@ import { MoneyPageTemplate, type MoneyPageData } from "@/components/MoneyPageTem
 import { buildPageMetadata } from "@/lib/seo";
 
 export const metadata = buildPageMetadata({
-  title: "Hire Developers in Sri Lanka | Vetted Remote Talent",
+  title: "Hire Vetted Software Developers in Sri Lanka",
   description:
     "Hire pre-vetted software developers in Sri Lanka for full-stack, AI, cloud, and mobile projects. Interview shortlisted engineers and start under NDA.",
   path: "/hire-developers-sri-lanka",

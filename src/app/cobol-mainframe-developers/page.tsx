@@ -3,7 +3,7 @@ import { MoneyPageTemplate, type MoneyPageData } from "@/components/MoneyPageTem
 import { buildPageMetadata } from "@/lib/seo";
 
 export const metadata = buildPageMetadata({
-  title: "Hire COBOL, Mainframe & AS/400 Developers | Via Codos",
+  title: "Hire COBOL, Mainframe & AS/400 Developers",
   description:
     "Hire vetted COBOL, PL/I, IBM mainframe, AS/400 (IBM i), and Pick/UniVerse developers for maintenance and modernization—request profiles under NDA.",
   path: "/cobol-mainframe-developers",

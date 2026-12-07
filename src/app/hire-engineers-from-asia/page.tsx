@@ -3,7 +3,7 @@ import { MoneyPageTemplate, type MoneyPageData } from "@/components/MoneyPageTem
 import { buildPageMetadata } from "@/lib/seo";
 
 export const metadata = buildPageMetadata({
-  title: "Hire Engineers from Asia | Vetted Remote Tech Talent",
+  title: "Hire Vetted Software Engineers from Asia",
   description:
     "Hire vetted software, AI, cloud, and legacy engineers from Asia. Compare South and Southeast Asian talent hubs and request candidates under NDA.",
   path: "/hire-engineers-from-asia",

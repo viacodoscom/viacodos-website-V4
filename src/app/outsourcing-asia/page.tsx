@@ -3,7 +3,7 @@ import { MoneyPageTemplate, type MoneyPageData } from "@/components/MoneyPageTem
 import { buildPageMetadata } from "@/lib/seo";
 
 export const metadata = buildPageMetadata({
-  title: "IT Outsourcing Asia | Honest Country Comparison Guide",
+  title: "IT Outsourcing in Asia — Country Comparison",
   description:
     "Compare IT outsourcing in Asia across Sri Lanka, India, Vietnam, and the Philippines. Review retention, English, time zones, and request vetted engineers.",
   path: "/outsourcing-asia",

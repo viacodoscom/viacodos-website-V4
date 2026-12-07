@@ -3,7 +3,7 @@ import { MoneyPageTemplate, type MoneyPageData } from "@/components/MoneyPageTem
 import { buildPageMetadata } from "@/lib/seo";
 
 export const metadata = buildPageMetadata({
-  title: "IT Staff Augmentation Sri Lanka | Dedicated Engineers",
+  title: "IT Staff Augmentation Sri Lanka — Vetted Teams",
   description:
     "Scale your software team with IT staff augmentation in Sri Lanka. Hire vetted full-stack, AI, cloud, and QA engineers under NDA—request profiles today.",
   path: "/staff-augmentation-sri-lanka",
