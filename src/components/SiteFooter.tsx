@@ -2,6 +2,7 @@ import React from "react";
 import Link from "next/link";
 import { Mail, Phone, MapPin, Terminal } from "lucide-react";
 import { ViaCodosLogo } from "./ViaCodosLogo";
+import { MONEY_PAGE_LINKS } from "./HiringLinksStrip";
 
 interface FooterLink {
   id: string;
@@ -128,7 +129,16 @@ export function SiteFooter({
           </div>
         </div>
 
-        <div className="mt-12 pt-8 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
+        <div className="mt-10 pt-6 border-t border-white/10 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-400">
+          <span className="font-semibold text-slate-300">Global Hiring:</span>
+          {MONEY_PAGE_LINKS.map((item) => (
+            <Link key={item.href} href={item.href} prefetch={false} className="hover:text-white transition">
+              {item.label}
+            </Link>
+          ))}
+        </div>
+
+        <div className="mt-6 pt-6 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
           <span>© 2026 {brand.companyName || "Via Codos (PVT) LTD"}. All rights reserved.</span>
           <div className="flex items-center gap-5">
             <Link href="/talent" className="hover:text-slate-300">

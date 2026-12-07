@@ -6,6 +6,7 @@ import { getOrSetTtlCache } from "@/lib/ttl-cache";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
 import { TalentBrowser } from "@/components/TalentBrowser";
+import { HiringLinksStrip } from "@/components/HiringLinksStrip";
 import { buildPageMetadata } from "@/lib/seo";
 
 export const metadata = buildPageMetadata({
@@ -117,6 +118,7 @@ export default async function TalentPage() {
             clientVerificationStatus={verificationStatus}
             clientRequestedTalentIds={clientRequestedTalentIds}
           />
+          <HiringLinksStrip />
         </div>
       </section>
     </PublicShell>

@@ -9,6 +9,7 @@ import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
 import { DynamicIcon } from "@/components/IconResolver";
 import { JsonLd } from "@/components/JsonLd";
+import { HiringLinksStrip } from "@/components/HiringLinksStrip";
 import { breadcrumbJsonLd, buildPageMetadata, serviceJsonLd } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
@@ -180,6 +181,11 @@ export default async function ServiceDetailPage({
                       </Link>
                     ))}
                   </div>
+                </div>
+              )}
+              {service.slug === "it-outsourcing" && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-6">
+                  <HiringLinksStrip />
                 </div>
               )}
             </aside>

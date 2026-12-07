@@ -30,6 +30,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { path: "/why/sri-lanka-advantage", changeFrequency: "monthly", priority: 0.7 },
     { path: "/why/feedback", changeFrequency: "monthly", priority: 0.7 },
     { path: "/legal", changeFrequency: "monthly", priority: 0.5 },
+    { path: "/staff-augmentation-sri-lanka", changeFrequency: "weekly", priority: 0.9 },
+    { path: "/hire-developers-sri-lanka", changeFrequency: "weekly", priority: 0.9 },
+    { path: "/hire-engineers-from-asia", changeFrequency: "weekly", priority: 0.9 },
+    { path: "/outsourcing-sri-lanka", changeFrequency: "weekly", priority: 0.9 },
+    { path: "/cobol-mainframe-developers", changeFrequency: "weekly", priority: 0.9 },
+    { path: "/outsourcing-asia", changeFrequency: "weekly", priority: 0.9 },
   ];
 
   const entries: MetadataRoute.Sitemap = staticRoutes.map((r) => ({
