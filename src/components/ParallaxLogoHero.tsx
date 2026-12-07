@@ -26,8 +26,8 @@ const PILLARS = [
   {
     id: "talent",
     dotColor: "#0A192F",
-    title: "Top 1% Vetted Bench",
-    caption: "40+ IT, Legacy & Management Profiles",
+    title: "Pre-Vetted Talent Bench",
+    caption: "IT, Legacy & Management Profiles",
     href: "/talent",
   },
   {
@@ -47,16 +47,16 @@ const PILLARS = [
 ];
 
 export function ParallaxLogoHero({
-  badge = "GLOBAL IT & SAAS ECOSYSTEM • 2025",
+  badge = "GLOBAL IT & SAAS ECOSYSTEM • 2026",
   eyebrow = "Enterprise Engineering · Staff Augmentation · Codos Console",
   headline = "Precision Engineering & Global Talent, Delivered.",
-  subheadline = "Scale with vetted IT, legacy mainframe, and management specialists alongside our Codos Console SaaS suite — built on NDA-first governance and 40–70% cost efficiency.",
+  subheadline = "Scale with vetted IT, legacy mainframe, and management specialists alongside our Codos Console SaaS suite — built on NDA-first governance and cost-efficient global delivery.",
   primaryCtaLabel = "Request Talent or Consultation",
   primaryCtaHref = "/talent",
   secondaryCtaLabel = "Explore Codos Console",
   secondaryCtaHref = "/codos-console",
   callouts = [
-    { label: "Top 1% Vetted Bench", detail: "IT, Legacy COBOL/AS400 & Management" },
+    { label: "Pre-Vetted Talent Bench", detail: "IT, Legacy COBOL/AS400 & Management" },
     { label: "Codos Console SaaS", detail: "SkyBeak · AI Colleague" },
     { label: "NDA-First & E-Sign", detail: "Instant Stamped PDF Governance" },
   ],
@@ -152,7 +152,7 @@ export function ParallaxLogoHero({
     scheduleTransformUpdate();
   };
 
-  const c1 = callouts[0] || { label: "Top 1% Vetted Bench", detail: "IT & Management" };
+  const c1 = callouts[0] || { label: "Pre-Vetted Talent Bench", detail: "IT & Management" };
   const c2 = callouts[1] || { label: "Codos Console SaaS", detail: "Unified Cloud Suite" };
   const c3 = callouts[2] || { label: "NDA-First & E-Sign", detail: "Audit-Ready Contracts" };
 
@@ -247,12 +247,12 @@ export function ParallaxLogoHero({
           <div className="mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11px] font-medium text-slate-600">
             <span className="inline-flex items-center gap-1 text-[#0A192F] font-semibold">
               <ShieldCheck className="h-3.5 w-3.5 text-[#1D4ED8]" />
-              500+ Enterprise Projects Delivered
+              NDA-First Governance
             </span>
             <span className="text-slate-300">•</span>
-            <span>200+ Global Clients</span>
+            <span>4-Stage Technical Vetting</span>
             <span className="text-slate-300">•</span>
-            <span>40–70% Cost Efficiency</span>
+            <span>US, UK, EU &amp; AU Overlap</span>
           </div>
         </div>
 

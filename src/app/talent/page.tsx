@@ -11,7 +11,7 @@ import { buildPageMetadata } from "@/lib/seo";
 export const metadata = buildPageMetadata({
   title: "Talent Bench | Pre-Vetted Software, Legacy & Management Specialists",
   description:
-    "Browse 400+ anonymized, pre-vetted software engineers, AI/ML specialists, DevOps architects, legacy Mainframe/MultiValue developers, and operations leaders under NDA.",
+    "Browse anonymized, pre-vetted software engineers, AI/ML specialists, DevOps architects, legacy Mainframe/MultiValue developers, and operations leaders under NDA.",
   path: "/talent",
 });
 

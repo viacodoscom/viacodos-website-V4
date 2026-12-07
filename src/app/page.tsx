@@ -127,15 +127,15 @@ export default async function HomePage() {
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-8 items-center">
             <Reveal delay={0}>
               <div className="font-heading text-3xl font-extrabold text-white">
-                <CountUpStat end={500} suffix="+" />
+                <CountUpStat end={4} endSecondary={8} suffix=" hrs" />
               </div>
-              <div className="text-xs text-slate-300 mt-1">Global Projects Delivered</div>
+              <div className="text-xs text-slate-300 mt-1">Daily US, UK, EU &amp; AU Overlap</div>
             </Reveal>
             <Reveal delay={90}>
               <div className="font-heading text-3xl font-extrabold text-sky-300">
-                <CountUpStat end={40} endSecondary={70} suffix="%" />
+                <CountUpStat end={40} endSecondary={70} prefix="Up to " suffix="%" />
               </div>
-              <div className="text-xs text-slate-300 mt-1">Onshore Engineering Cost Savings</div>
+              <div className="text-xs text-slate-300 mt-1">Estimated Onshore Cost Savings</div>
             </Reveal>
             <Reveal delay={180}>
               <div className="font-heading text-3xl font-extrabold text-white">
@@ -147,9 +147,9 @@ export default async function HomePage() {
             </Reveal>
             <Reveal delay={270}>
               <div className="font-heading text-3xl font-extrabold text-sky-300">
-                <CountUpStat end={100} suffix="%" />
+                NDA-First
               </div>
-              <div className="text-xs text-slate-300 mt-1">NDA-First Security &amp; E-Sign Governance</div>
+              <div className="text-xs text-slate-300 mt-1">Security &amp; E-Sign Governance</div>
             </Reveal>
           </div>
         </div>

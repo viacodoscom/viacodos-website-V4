@@ -25,10 +25,10 @@ export default async function AboutPage() {
   const richSection = cmsPage?.sections.find((s) => s.type === "RICH_TEXT");
   const statsSection = cmsPage?.sections.find((s) => s.type === "STATS_GRID");
   const stats = safeJsonParse<Array<{ value: string; label: string }>>(statsSection?.dataJson, [
-    { value: "500+", label: "Projects Completed" },
-    { value: "200+", label: "Clients Worldwide" },
-    { value: "40–70%", label: "Cost Savings" },
-    { value: "100+", label: "Pre-Vetted Engineers" },
+    { value: "4–8 hrs", label: "US, UK, EU & AU Overlap" },
+    { value: "Up to 40–70%", label: "Estimated Cost Savings" },
+    { value: "4-Stage", label: "Technical Vetting" },
+    { value: "NDA-First", label: "IP & E-Sign Governance" },
   ]);
 
   return (
@@ -70,10 +70,6 @@ export default async function AboutPage() {
 
           <aside className="lg:col-span-4">
             <div className="rounded-2xl bg-[#0A192F] p-7 text-white shadow-lg space-y-4">
-              <div className="font-heading text-3xl font-extrabold text-sky-300">Sept 2024</div>
-              <div className="text-xs text-slate-300 pb-4 border-b border-white/15">
-                Established in Galle, Sri Lanka — Serving Worldwide
-              </div>
               <h4 className="font-heading text-lg font-bold">Meet the Leadership Team</h4>
               <p className="text-sm text-slate-300">
                 Senior leadership across software architecture, AI automation, and talent vetting.

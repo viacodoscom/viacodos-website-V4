@@ -32,6 +32,11 @@ export const metadata: Metadata = {
   alternates: {
     canonical: "/",
   },
+  verification: {
+    other: {
+      "msvalidate.01": "BCCE261F13268D39A361ABC154C6CA3C",
+    },
+  },
   robots: {
     index: true,
     follow: true,
