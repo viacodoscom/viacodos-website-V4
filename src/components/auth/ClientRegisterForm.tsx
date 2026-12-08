@@ -18,6 +18,7 @@ export function ClientRegisterForm() {
     name: "",
     email: "",
     password: "",
+    confirmPassword: "",
     companyName: "",
     companyWebsite: "",
     companyCountry: "",
@@ -42,6 +43,10 @@ export function ClientRegisterForm() {
     }
     if (form.password.length < 8) {
       setError("Password must be at least 8 characters long.");
+      return;
+    }
+    if (form.password !== form.confirmPassword) {
+      setError("Password and Confirm Password do not match.");
       return;
     }
     if (form.companyName.trim().length < 2) {
@@ -143,17 +148,18 @@ export function ClientRegisterForm() {
             </div>
           </div>
 
+          <div>
+            <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">Work Email *</label>
+            <input
+              required
+              type="email"
+              value={form.email}
+              onChange={(e) => setForm({ ...form, email: e.target.value })}
+              className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-[#0A192F] focus:outline-none"
+            />
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">Work Email *</label>
-              <input
-                required
-                type="email"
-                value={form.email}
-                onChange={(e) => setForm({ ...form, email: e.target.value })}
-                className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-[#0A192F] focus:outline-none"
-              />
-            </div>
             <div>
               <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">Password *</label>
               <input
@@ -165,6 +171,25 @@ export function ClientRegisterForm() {
                 placeholder="Min. 8 characters"
                 className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-[#0A192F] focus:outline-none"
               />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-[#0A0F1A] mb-1">
+                Confirm Password *
+              </label>
+              <input
+                required
+                minLength={8}
+                type="password"
+                value={form.confirmPassword}
+                onChange={(e) => setForm({ ...form, confirmPassword: e.target.value })}
+                placeholder="Re-enter password"
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-[#0A192F] focus:outline-none"
+              />
+              {form.confirmPassword && form.password !== form.confirmPassword && (
+                <p className="mt-1 text-[11px] font-medium text-red-600">
+                  Passwords do not match.
+                </p>
+              )}
             </div>
           </div>
 
