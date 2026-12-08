@@ -139,7 +139,13 @@ export function organizationJsonLd() {
     name: SITE_NAME,
     alternateName: SITE_SHORT_NAME,
     url,
-    logo: resolveAbsoluteUrl(DEFAULT_LOGO_IMAGE),
+    logo: {
+      "@type": "ImageObject",
+      url: resolveAbsoluteUrl("/icon-512x512.png"),
+      width: 512,
+      height: 512,
+    },
+    image: resolveAbsoluteUrl(DEFAULT_LOGO_IMAGE),
     email: "info@viacodos.com",
     address: {
       "@type": "PostalAddress",
