@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "../../../shims/next-server";
 import { prisma } from "../../../next-lib/prisma";
 import { getClientSession } from "../../../next-lib/auth";
 import { anonymizeTalentProfile } from "../../../next-lib/sanitize";
-import { dispatchEmail } from "../../../next-lib/email";
+import { dispatchEmail, resolvePublicSiteUrl } from "../../../next-lib/email";
 import { createPortalNotifications, lookupAdminNotifyEmail } from "../../../next-lib/notifications";
 import {
   ensurePipelineSignatureSuiteForRequest,
@@ -294,6 +294,15 @@ export async function POST(req: NextRequest) {
     .map((r) => `${r.profileCode} (${r.roleTitle})`)
     .join(", ");
 
+  const siteUrl = resolvePublicSiteUrl(req);
+  const primaryPipelineUrl =
+    createdRequests.length === 1
+      ? `${siteUrl}/portal?tab=staff&request=${createdRequests[0].id}`
+      : `${siteUrl}/portal?tab=staff`;
+  const pipelineLinksBlock = createdRequests
+    .map((r) => `• ${r.profileCode} (${r.roleTitle}): ${siteUrl}/portal?tab=staff&request=${r.id}`)
+    .join("\n");
+
   const adminEmail = await lookupAdminNotifyEmail();
   const isFullCvReq = requestType === "FULL_CV";
   await dispatchEmail({
@@ -302,7 +311,7 @@ export async function POST(req: NextRequest) {
       createdRequests.length === 1
         ? `${isFullCvReq ? "Full CV Request" : "Profile Request"} [${createdRequests[0].profileCode}] from ${session.companyName}`
         : `Multi-Engineer ${isFullCvReq ? "Full CV " : ""}Request (${createdRequests.length}) from ${session.companyName}`,
-    bodyText: `Client ${session.name} (${session.companyName}) ${isFullCvReq ? "requested the Full Anonymized CV for" : "requested"} ${createdRequests.length} specialist(s):\n${summaryList}\n\nNotes: ${requestNotes || "None"}\n\nReview & release CV in /admin.`,
+    bodyText: `Client ${session.name} (${session.companyName}) ${isFullCvReq ? "requested the Full Anonymized CV for" : "requested"} ${createdRequests.length} specialist(s):\n${summaryList}\n\nNotes: ${requestNotes || "None"}\n\nReview & release CV in ${siteUrl}/admin?tab=PIPELINE.`,
     relatedEntity: `ProfileRequest:${createdRequests[0].id}`,
   });
 
@@ -311,9 +320,9 @@ export async function POST(req: NextRequest) {
       toEmail: session.email,
       subject:
         createdRequests.length === 1
-          ? `${isFullCvReq ? "Full CV" : "Profile"} Request Submitted: ${createdRequests[0].profileCode}`
-          : `${createdRequests.length} ${isFullCvReq ? "Full CV " : "Profile "}Requests Submitted`,
-      bodyText: `Hello ${session.name},\n\nYour ${isFullCvReq ? "Full CV" : "profile"} request for ${summaryList} has been submitted to Via Codos Management. You will receive an email & portal notification once the full anonymized CV dossier is approved and released to your Client Portal (/portal).\n\nVia Codos Delivery Team`,
+          ? `Your Hiring Pipeline Started: ${createdRequests[0].profileCode} (${createdRequests[0].roleTitle})`
+          : `Your Hiring Pipeline Started (${createdRequests.length} Specialists) — Via Codos`,
+      bodyText: `Hello ${session.name},\n\nYour hiring pipeline for ${session.companyName} has started!\n\nCurrent Stage: Stage 1 (Requested — Awaiting Admin Anonymized CV & Dossier Approval)\n\nStarted Pipeline(s) & Direct Links:\n${pipelineLinksBlock}\n\nOpen Your Relevant Client Pipeline Directly:\n${primaryPipelineUrl}\n\nPipeline Steps:\n1. Requested (Submitted)\n2. Approved & Full Anonymized CV Released\n3. Agent Interview / Live Meeting\n4. 3-Way Management Meeting\n5. Agreements & Contract E-Sign\n6. Payment & Hired\n\nYou will receive updates as soon as Via Codos Management releases the full anonymized dossier to your pipeline.\n\nRegards,\nVia Codos Delivery Team`,
       relatedEntity: `ProfileRequest:${createdRequests[0].id}`,
     });
   } catch (emailErr) {

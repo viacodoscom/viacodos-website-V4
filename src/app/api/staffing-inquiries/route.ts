@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "node:crypto";
 import { prisma } from "@/lib/prisma";
-import { dispatchEmail } from "@/lib/email";
+import { dispatchEmail, resolvePublicSiteUrl } from "@/lib/email";
 import { createPortalNotifications } from "@/lib/notifications";
 import { checkRateLimit, getClientIp } from "@/lib/security";
 import { validateEmailAddress, validatePhoneNumber } from "@/lib/sanitize";
@@ -116,17 +116,27 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    await dispatchEmail({
-      toEmail: String(email),
-      ccEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
-      subject: `Via Codos Request Received [${referenceCode}]`,
-      bodyText: `Hello ${name},\n\nThank you for submitting your staff augmentation / engineering inquiry (${referenceCode}).\n\nOur delivery leadership team has received your requirements (${roleNeeded || serviceLine}) and will contact you shortly with suitable vetted engineering or management resources${ndaRequired ? " under NDA" : ""}.\n\nRegards,\nVia Codos (PVT) LTD`,
-      relatedEntity: `StaffingInquiry:${inquiry.id}`,
-    });
-
     const existingClient = await prisma.clientUser.findUnique({
       where: { email: emailCheck.normalized },
       select: { id: true },
+    });
+
+    const siteUrl = resolvePublicSiteUrl(req);
+    const pipelineDirectUrl = `${siteUrl}/portal?tab=staff`;
+    const pipelineEntryUrl = existingClient
+      ? pipelineDirectUrl
+      : `${siteUrl}/portal/login?next=${encodeURIComponent("/portal?tab=staff")}`;
+
+    await dispatchEmail({
+      toEmail: String(email),
+      ccEmail: process.env.ADMIN_NOTIFY_EMAIL || "info@viacodos.com",
+      subject: isProjectQuote
+        ? `Your Project Quote Pipeline Started [${referenceCode}] — Via Codos`
+        : `Via Codos Request Received [${referenceCode}]`,
+      bodyText: isProjectQuote
+        ? `Hello ${name},\n\nYour Project Quote Pipeline (${referenceCode}) with Via Codos has started!\n\nProject: ${projectTitle || resolvedRole || "Project-Based Engineering Team"}\nTarget Deadline: ${projectDeadline || "To be confirmed"}\nCountry Market: ${targetCountry || "Global"}\nCost Saving Expectation: ${costSavingExpectation || "Tailored quote"}\nExpertise Level: ${expertiseLevel || "Dedicated Specialist"}\n\nOpen Your Client Portal Pipeline:\n${pipelineDirectUrl}\n\nSign In Link:\n${pipelineEntryUrl}\n\nNext Steps: Our delivery team is preparing matched anonymized specialist CVs together with your Project Plan & Deadline breakdown inside your Client Portal pipeline.\n\nRegards,\nVia Codos (PVT) LTD`
+        : `Hello ${name},\n\nThank you for submitting your staff augmentation / engineering inquiry (${referenceCode}).\n\nOur delivery leadership team has received your requirements (${roleNeeded || serviceLine}) and will contact you shortly with suitable vetted engineering or management resources${ndaRequired ? " under NDA" : ""}.\n\nView Your Client Portal Pipeline:\n${pipelineDirectUrl}\n\nSign In Link:\n${pipelineEntryUrl}\n\nRegards,\nVia Codos (PVT) LTD`,
+      relatedEntity: `StaffingInquiry:${inquiry.id}`,
     });
 
     await createPortalNotifications([

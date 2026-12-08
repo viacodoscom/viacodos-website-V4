@@ -428,6 +428,7 @@ export function ClientPortalDashboard() {
 
   // Clear separation: Staff Augmentation | Project-Only Task-Unit | Unified Payments | Via Codos Management
   const [portalTab, setPortalTab] = useState<"staff" | "project" | "payments" | "management">("staff");
+  const [highlightedRequestId, setHighlightedRequestId] = useState<string | null>(null);
   const [projectUnits, setProjectUnits] = useState<ProjectTaskUnitItem[]>([]);
   const [billingPlans, setBillingPlans] = useState<BillingPlanItem[]>([]);
   const [sharedRecordings, setSharedRecordings] = useState<
@@ -572,6 +573,27 @@ export function ClientPortalDashboard() {
       setClient(data.client);
       setRequests(data.requests || []);
       setSharedRecordings(data.sharedRecordings || []);
+      if (typeof window !== "undefined") {
+        const sp = new URLSearchParams(window.location.search);
+        const tabParam = sp.get("tab");
+        if (
+          tabParam === "staff" ||
+          tabParam === "project" ||
+          tabParam === "payments" ||
+          tabParam === "management"
+        ) {
+          setPortalTab(tabParam);
+        }
+        const reqParam = sp.get("request");
+        if (reqParam) {
+          setPortalTab("staff");
+          setHighlightedRequestId(reqParam);
+          window.setTimeout(() => {
+            const el = document.getElementById(`pipeline-${reqParam}`);
+            if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+          }, 200);
+        }
+      }
     } finally {
       setLoading(false);
     }
@@ -1734,7 +1756,12 @@ export function ClientPortalDashboard() {
             return (
               <div
                 key={pipe.id}
-                className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden"
+                id={`pipeline-${pipe.id}`}
+                className={`rounded-2xl border bg-white shadow-sm overflow-hidden transition ${
+                  highlightedRequestId === pipe.id
+                    ? "border-[#1D4ED8] ring-2 ring-[#1D4ED8]/30"
+                    : "border-slate-200"
+                }`}
               >
                 {/* Header */}
                 <div className="bg-[#0A192F] text-white px-6 py-4 flex flex-wrap items-center justify-between gap-3">

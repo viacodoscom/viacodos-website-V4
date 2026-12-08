@@ -13,10 +13,19 @@ export const metadata = buildNoIndexMetadata(
 
 export const dynamic = "force-dynamic";
 
-export default async function ClientPortalPage() {
+export default async function ClientPortalPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string; request?: string }>;
+}) {
   const session = await getClientSession();
   if (!session) {
-    redirect("/portal/login");
+    const params = await searchParams;
+    const qs = new URLSearchParams();
+    if (params?.tab) qs.set("tab", params.tab);
+    if (params?.request) qs.set("request", params.request);
+    const nextTarget = qs.toString() ? `/portal?${qs.toString()}` : "/portal";
+    redirect(`/portal/login?next=${encodeURIComponent(nextTarget)}`);
   }
 
   return (

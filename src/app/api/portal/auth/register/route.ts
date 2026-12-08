@@ -21,8 +21,17 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { name, email, password, companyName, companyWebsite, companyCountry, jobTitle, phone } =
-      body;
+    const {
+      name,
+      email,
+      password,
+      confirmPassword,
+      companyName,
+      companyWebsite,
+      companyCountry,
+      jobTitle,
+      phone,
+    } = body;
 
     if (!name || String(name).trim().length < 2 || !companyName || String(companyName).trim().length < 2) {
       return NextResponse.json(
@@ -50,6 +59,12 @@ export async function POST(req: NextRequest) {
     if (!password || String(password).length < 8) {
       return NextResponse.json(
         { error: "Password must be at least 8 characters long." },
+        { status: 400 }
+      );
+    }
+    if (confirmPassword !== undefined && String(password) !== String(confirmPassword)) {
+      return NextResponse.json(
+        { error: "Password and Confirm Password do not match." },
         { status: 400 }
       );
     }

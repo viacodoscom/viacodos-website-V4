@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from "../../../shims/next-server";
 import { prisma } from "../../../next-lib/prisma";
 import { getAdminSession, hasAdminRole, hashPassword } from "../../../next-lib/auth";
 import { recordAuditLog } from "../../../next-lib/audit";
-import { dispatchEmail } from "../../../next-lib/email";
+import { dispatchEmail, resolvePublicSiteUrl } from "../../../next-lib/email";
 import {
   createPortalNotifications,
   lookupAdminNotifyEmail,
@@ -372,9 +372,18 @@ async function releaseCustomCvForPipelineRequest(params: {
   clearUploadedCustomCv?: boolean;
   isInitialApprove: boolean;
   actorEmail: string;
+  siteUrl?: string;
 }) {
-  const { pipe, cvInput, rawNotes, uploadedCustomCvFile, clearUploadedCustomCv, isInitialApprove, actorEmail } =
-    params;
+  const {
+    pipe,
+    cvInput,
+    rawNotes,
+    uploadedCustomCvFile,
+    clearUploadedCustomCv,
+    isInitialApprove,
+    actorEmail,
+    siteUrl,
+  } = params;
 
   const existingDossier = safeJsonParse<CustomCvDossierData | null>(pipe.releasedDossierJson, null);
   let uploadedCustomCvPath: string | null = existingDossier?.uploadedCustomCvPath ?? null;
@@ -504,6 +513,9 @@ async function releaseCustomCvForPipelineRequest(params: {
     },
   });
 
+  const baseUrl = (siteUrl || resolvePublicSiteUrl()).replace(/\/+$/, "");
+  const directPipelineUrl = `${baseUrl}/portal?tab=staff&request=${pipe.id}`;
+
   await dispatchEmail({
     toEmail: pipe.client.email,
     subject: isInitialApprove
@@ -513,7 +525,7 @@ async function releaseCustomCvForPipelineRequest(params: {
       isInitialApprove
         ? `Your request for ${pipe.talent.profileCode} (${dossier.headline || pipe.talent.roleTitle}) has been approved and their full anonymized CV dossier is now released.`
         : `The full anonymized CV dossier for ${pipe.talent.profileCode} (${dossier.headline || pipe.talent.roleTitle}) has been updated and released.`
-    }\n\nLog in to your Client Portal (/portal) to view/download the full CV PDF and proceed with your hiring pipeline.\n\nRegards,\nVia Codos Delivery Team`,
+    }\n\nOpen Your Relevant Pipeline Directly:\n${directPipelineUrl}\n\nRegards,\nVia Codos Delivery Team`,
     relatedEntity: `ProfileRequest:${pipe.id}`,
   });
 
@@ -663,6 +675,7 @@ export async function POST(req: NextRequest) {
         clearUploadedCustomCv: Boolean(body.clearUploadedCustomCv),
         isInitialApprove,
         actorEmail: session.email,
+        siteUrl: resolvePublicSiteUrl(req),
       });
       if ("error" in result) {
         return NextResponse.json({ error: result.error }, { status: result.status });
@@ -805,6 +818,7 @@ export async function POST(req: NextRequest) {
         include: { client: true, talent: true },
       });
 
+      const siteUrl = resolvePublicSiteUrl(req);
       const result = await releaseCustomCvForPipelineRequest({
         pipe,
         cvInput: (body.customCv || {}) as Partial<CustomCvDossierData>,
@@ -812,6 +826,7 @@ export async function POST(req: NextRequest) {
         uploadedCustomCvFile,
         isInitialApprove: true,
         actorEmail: session.email,
+        siteUrl,
       });
       if ("error" in result) {
         return NextResponse.json({ error: result.error }, { status: result.status });
@@ -823,10 +838,11 @@ export async function POST(req: NextRequest) {
       });
 
       if (newlyCreatedAccount) {
+        const nextPath = `/portal?tab=staff&request=${pipe.id}`;
         await dispatchEmail({
           toEmail: clientUser.email,
           subject: `Client Portal Ready [${inquiry.referenceCode}] — Inspect Your Released CV`,
-          bodyText: `Dear ${clientUser.name},\n\nYour Via Codos Client Portal account (${clientUser.companyName}) has been provisioned for request ${inquiry.referenceCode}.\n\nOpen /portal/login and click "Forgot Password" with this email to set your password via OTP, then review the released CV dossier for ${talent.profileCode} and schedule your Step 3 Interview.\n\nVia Codos Delivery Team`,
+          bodyText: `Dear ${clientUser.name},\n\nYour Via Codos Client Portal account (${clientUser.companyName}) has been provisioned for request ${inquiry.referenceCode}.\n\nSign in here (click "Forgot Password" with this email to set your password via OTP):\n${siteUrl}/portal/login?next=${encodeURIComponent(nextPath)}\n\nDirect Pipeline Link:\n${siteUrl}${nextPath}\n\nReview the released CV dossier for ${talent.profileCode} and schedule your Step 3 Interview.\n\nVia Codos Delivery Team`,
           relatedEntity: `StaffingInquiry:${inquiry.id}`,
         });
       }

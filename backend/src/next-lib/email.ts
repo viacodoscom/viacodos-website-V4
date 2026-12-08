@@ -47,6 +47,29 @@ export function isEmailJsConfigured(): boolean {
   );
 }
 
+export function resolvePublicSiteUrl(req?: {
+  headers: { get(name: string): string | null };
+  url?: string;
+}): string {
+  const configured = String(process.env.NEXT_PUBLIC_SITE_URL || "")
+    .trim()
+    .replace(/\/+$/, "");
+  if (configured) return configured;
+  if (req) {
+    const proto = req.headers.get("x-forwarded-proto") || "https";
+    const host = req.headers.get("x-forwarded-host") || req.headers.get("host");
+    if (host) return `${proto}://${host}`.replace(/\/+$/, "");
+    if (req.url) {
+      try {
+        return new URL(req.url).origin.replace(/\/+$/, "");
+      } catch {
+        // ignore invalid url
+      }
+    }
+  }
+  return "https://viacodos.com";
+}
+
 export function isSmtpConfigured(): boolean {
   return Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
 }
