@@ -17,6 +17,7 @@ import { PublicShell } from "@/components/SiteChrome";
 import { ParallaxLogoHero } from "@/components/ParallaxLogoHero";
 import { DynamicIcon } from "@/components/IconResolver";
 import { Reveal, CountUpStat } from "@/components/ScrollAnimator";
+import { HiringLinksStrip } from "@/components/HiringLinksStrip";
 import { HiringWorkflowDiagram } from "@/components/HiringWorkflowDiagram";
 import { TeamMemberCard } from "@/components/TeamMemberCard";
 import { listTeamMembers } from "@/lib/team-store";
@@ -502,7 +503,7 @@ export default async function HomePage() {
           <div className="mx-auto max-w-4xl px-4 sm:px-6 text-center">
             <div className="inline-flex items-center gap-2 text-xs font-semibold text-sky-300 mb-5">
               <ShieldCheck className="h-4 w-4" />
-              NDA-First · Fixed Transparency · 100% Satisfaction Commitment
+              NDA-First · Fixed Transparency · Replacement Commitment
             </div>
             <h2 className="font-heading text-3xl sm:text-4xl font-extrabold tracking-tight">
               Ready to Scale Your Engineering or Operations Team?
@@ -524,6 +525,9 @@ export default async function HomePage() {
               >
                 Book a Free Consultation
               </Link>
+            </div>
+            <div className="text-left">
+              <HiringLinksStrip dark />
             </div>
           </div>
         </Reveal>
