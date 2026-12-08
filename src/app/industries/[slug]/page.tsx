@@ -8,6 +8,7 @@ import { safeJsonParse } from "@/lib/sanitize";
 import { PublicShell } from "@/components/SiteChrome";
 import { PageBanner } from "@/components/PageBanner";
 import { JsonLd } from "@/components/JsonLd";
+import { HiringLinksStrip } from "@/components/HiringLinksStrip";
 import { breadcrumbJsonLd, buildPageMetadata } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
@@ -101,6 +102,7 @@ export default async function IndustryDetailPage({
               <ArrowRight className="h-4 w-4" />
             </Link>
           </div>
+          {industry.slug === "it-sector" && <HiringLinksStrip />}
         </div>
       </section>
     </PublicShell>
