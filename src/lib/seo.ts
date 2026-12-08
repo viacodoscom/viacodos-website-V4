@@ -26,11 +26,13 @@ export function getSiteUrl(): string {
     const withProto = /^https?:\/\//i.test(configured) ? configured : `https://${configured}`;
     return withProto.replace(/\/+$/, "");
   }
-  const vercelUrl = (process.env.VERCEL_URL || "").trim();
-  if (vercelUrl) {
-    return `https://${vercelUrl.replace(/\/+$/, "")}`;
+  if (process.env.VERCEL_ENV === "preview") {
+    const vercelUrl = (process.env.VERCEL_URL || "").trim();
+    if (vercelUrl) {
+      return `https://${vercelUrl.replace(/\/+$/, "")}`;
+    }
   }
-  return "https://viacodos.com";
+  return "https://www.viacodos.com";
 }
 
 export function resolveAbsoluteUrl(pathOrUrl: string): string {

@@ -124,8 +124,8 @@ export function CountUpStat({
   duration?: number;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
-  const [val, setVal] = useState(0);
-  const [val2, setVal2] = useState(0);
+  const [val, setVal] = useState(end);
+  const [val2, setVal2] = useState(endSecondary ?? 0);
   const rafRef = useRef<number>(0);
 
   useEffect(() => {

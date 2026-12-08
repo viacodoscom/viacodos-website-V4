@@ -6,35 +6,35 @@ import { PageBanner } from "@/components/PageBanner";
 import { buildPageMetadata } from "@/lib/seo";
 
 export const metadata = buildPageMetadata({
-  title: "Why Via Codos | Top 1% Sri Lankan Engineering Talent",
+  title: "Why Via Codos | Pre-Vetted Sri Lankan Engineering Talent",
   description:
-    "Discover why global teams partner with Via Codos: 4-stage engineering vetting, 40–70% cost efficiency, 6 time zone overlap, and strict NDA governance.",
+    "Discover why global teams partner with Via Codos: 4-stage engineering vetting, cost-efficient offshore delivery, multi-timezone overlap, and strict NDA governance.",
   path: "/why/why-us",
 });
 
 const FEATURES = [
   {
     icon: Award,
-    title: "Top 1% Talent Pool",
-    stat: "100+ Pre-Vetted Engineers",
+    title: "Pre-Vetted Talent Pool",
+    stat: "4-Stage Vetted Engineers",
     desc: "Four-stage vetting across technical assessments, live coding challenges, architecture review, and business-English communication.",
   },
   {
     icon: TrendingUp,
-    title: "40–70% Cost Efficiency",
-    stat: "$15,000+ Avg. Monthly Savings / Pod",
-    desc: "Enterprise engineering quality at significant cost savings compared to onshore hiring in the US, UK, EU, or Australia.",
+    title: "Cost-Efficient Offshore Delivery",
+    stat: "Up to 40–70% Estimated Savings",
+    desc: "Enterprise engineering quality at competitive offshore rates compared to onshore hiring in the US, UK, EU, or Australia.",
   },
   {
     icon: Globe,
     title: "Global Delivery Experience",
-    stat: "200+ Clients Across 6 Continents",
+    stat: "6 Time Zones Served",
     desc: "Seamless timezone overlap, structured two-week sprint demos, and senior delivery governance.",
   },
   {
     icon: ShieldCheck,
     title: "NDA-First Security & Governance",
-    stat: "100% NDA Compliance",
+    stat: "NDA & E-Sign Governance",
     desc: "Every engagement starts under bilateral NDA with role-based access, encrypted environments, and strict IP ownership.",
   },
 ];
