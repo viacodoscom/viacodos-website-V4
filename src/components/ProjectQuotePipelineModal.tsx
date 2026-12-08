@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   ArrowRight,
@@ -9,6 +10,7 @@ import {
   CheckCircle2,
   Globe2,
   Layers,
+  Lock,
   ShieldCheck,
   Sparkles,
   User,
@@ -52,18 +54,86 @@ const COST_SAVING_PRESETS = [
   "Fixed milestone budget optimization",
 ];
 
+export interface ProjectQuoteClientPrefill {
+  name?: string | null;
+  email?: string | null;
+  company?: string | null;
+  phone?: string | null;
+  verificationStatus?: string | null;
+}
+
 export function ProjectQuotePipelineForm({
   onClose,
+  isClientLoggedIn = false,
+  clientPrefill = null,
+  onLoginSuccess,
 }: {
   onClose?: () => void;
+  isClientLoggedIn?: boolean;
+  clientPrefill?: ProjectQuoteClientPrefill | null;
+  onLoginSuccess?: (client: ProjectQuoteClientPrefill) => void;
 }) {
+  const router = useRouter();
+  const [isAuthenticated, setIsAuthenticated] = useState(Boolean(isClientLoggedIn));
+  const [loginEmail, setLoginEmail] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginLoading, setLoginLoading] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+
   const [step, setStep] = useState<1 | 2 | 3>(1);
 
   // Step 1: Client Info
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [company, setCompany] = useState("");
-  const [phone, setPhone] = useState("");
+  const [name, setName] = useState(clientPrefill?.name || "");
+  const [email, setEmail] = useState(clientPrefill?.email || "");
+  const [company, setCompany] = useState(clientPrefill?.company || "");
+  const [phone, setPhone] = useState(clientPrefill?.phone || "");
+
+  useEffect(() => {
+    setIsAuthenticated(Boolean(isClientLoggedIn));
+  }, [isClientLoggedIn]);
+
+  useEffect(() => {
+    if (!clientPrefill) return;
+    if (clientPrefill.name) setName((prev) => prev || clientPrefill.name || "");
+    if (clientPrefill.email) setEmail((prev) => prev || clientPrefill.email || "");
+    if (clientPrefill.company) setCompany((prev) => prev || clientPrefill.company || "");
+    if (clientPrefill.phone) setPhone((prev) => prev || clientPrefill.phone || "");
+  }, [clientPrefill]);
+
+  const handleInlineClientLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (loginLoading) return;
+    setLoginError(null);
+    setLoginLoading(true);
+    try {
+      const res = await fetch("/api/portal/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: loginEmail, password: loginPassword }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setLoginError(data.error || "Invalid email or password.");
+        return;
+      }
+      const signedClient: ProjectQuoteClientPrefill = {
+        name: data.client?.name || "",
+        email: data.client?.email || loginEmail.trim(),
+        company: data.client?.companyName || "",
+        verificationStatus: data.client?.verificationStatus || null,
+      };
+      if (signedClient.name) setName(signedClient.name);
+      if (signedClient.email) setEmail(signedClient.email);
+      if (signedClient.company) setCompany(signedClient.company);
+      setIsAuthenticated(true);
+      onLoginSuccess?.(signedClient);
+      router.refresh();
+    } catch {
+      setLoginError("Network error signing in. Please try again.");
+    } finally {
+      setLoginLoading(false);
+    }
+  };
 
   // Step 2: Project Details (Deadline, Country, Cost Saving Expectations)
   const [projectTitle, setProjectTitle] = useState("");
@@ -157,6 +227,92 @@ export function ProjectQuotePipelineForm({
       setSubmitting(false);
     }
   };
+
+  if (!isAuthenticated) {
+    return (
+      <div className="space-y-5">
+        <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-4 flex items-start gap-3 text-xs text-amber-950">
+          <Lock className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+          <div>
+            <strong>Client Portal Login Required First:</strong> Please sign in with your Via Codos client account (or register your company) before sharing your project details and requesting a custom quote. Your quote and tailored CVs will sync directly into your Client Portal pipeline.
+          </div>
+        </div>
+
+        <form onSubmit={handleInlineClientLogin} className="space-y-4">
+          {loginError && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700">
+              {loginError}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label className="block text-xs font-bold text-[#0A0F1A] mb-1">
+                Business Email *
+              </label>
+              <input
+                type="email"
+                required
+                value={loginEmail}
+                onChange={(e) => setLoginEmail(e.target.value)}
+                placeholder="you@company.com"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs focus:border-[#1D4ED8] focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[#0A0F1A] mb-1">
+                Password *
+              </label>
+              <input
+                type="password"
+                required
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                placeholder="••••••••"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs focus:border-[#1D4ED8] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div className="flex flex-wrap items-center gap-3 text-xs">
+              <Link
+                href="/portal/register?next=/project-quote"
+                className="font-bold text-[#1D4ED8] hover:underline"
+              >
+                New organization? Register Company →
+              </Link>
+              <Link
+                href="/portal/login?next=/project-quote"
+                className="text-slate-500 hover:text-[#0A0F1A] underline"
+              >
+                Forgot password?
+              </Link>
+            </div>
+            <div className="flex items-center gap-2">
+              {onClose && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="rounded-full border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700"
+                >
+                  Cancel
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={loginLoading}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#0A192F] px-6 py-2.5 text-xs font-bold text-white hover:bg-[#1D4ED8] disabled:opacity-50 transition"
+              >
+                <Lock className="h-3.5 w-3.5" />
+                {loginLoading ? "Signing In..." : "Sign In & Proceed →"}
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    );
+  }
 
   if (referenceCode) {
     return (
@@ -538,9 +694,15 @@ export function ProjectQuotePipelineForm({
 export function ProjectQuotePipelineModal({
   open,
   onClose,
+  isClientLoggedIn = false,
+  clientPrefill = null,
+  onLoginSuccess,
 }: {
   open: boolean;
   onClose: () => void;
+  isClientLoggedIn?: boolean;
+  clientPrefill?: ProjectQuoteClientPrefill | null;
+  onLoginSuccess?: (client: ProjectQuoteClientPrefill) => void;
 }) {
   if (!open) return null;
   return (
@@ -567,7 +729,12 @@ export function ProjectQuotePipelineModal({
           </button>
         </div>
 
-        <ProjectQuotePipelineForm onClose={onClose} />
+        <ProjectQuotePipelineForm
+          onClose={onClose}
+          isClientLoggedIn={isClientLoggedIn}
+          clientPrefill={clientPrefill}
+          onLoginSuccess={onLoginSuccess}
+        />
       </div>
     </div>
   );

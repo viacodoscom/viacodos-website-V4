@@ -21,7 +21,10 @@ import {
   FileText,
 } from "lucide-react";
 import type { PublicTalentProfile } from "@/lib/sanitize";
-import { ProjectQuotePipelineModal } from "@/components/ProjectQuotePipelineModal";
+import {
+  ProjectQuotePipelineModal,
+  type ProjectQuoteClientPrefill,
+} from "@/components/ProjectQuotePipelineModal";
 
 interface DomainItem {
   slug: string;
@@ -36,6 +39,7 @@ interface TalentBrowserProps {
   isClientLoggedIn?: boolean;
   clientVerificationStatus?: string | null;
   clientRequestedTalentIds?: string[];
+  clientPrefill?: ProjectQuoteClientPrefill | null;
   totalCount?: number;
   categoryCounts?: { ALL: number; IT: number; MANAGEMENT: number };
   initialIndustries?: string[];
@@ -49,12 +53,19 @@ export function TalentBrowser({
   isClientLoggedIn = false,
   clientVerificationStatus = null,
   clientRequestedTalentIds = [],
+  clientPrefill = null,
   totalCount,
   categoryCounts,
   initialIndustries,
   pageSize = 24,
 }: TalentBrowserProps) {
   const isServerPaginated = typeof totalCount === "number";
+  const [clientAuth, setClientAuth] = useState(Boolean(isClientLoggedIn));
+  const [clientVerification, setClientVerification] = useState<string | null>(
+    clientVerificationStatus
+  );
+  const [clientProfilePrefill, setClientProfilePrefill] =
+    useState<ProjectQuoteClientPrefill | null>(clientPrefill);
   const [profiles, setProfiles] = useState<PublicTalentProfile[]>(initialProfiles);
   const [totalProfiles, setTotalProfiles] = useState<number>(
     typeof totalCount === "number" ? totalCount : initialProfiles.length
@@ -828,11 +839,11 @@ export function TalentBrowser({
                       Specialist <strong>{selectedProfile.profileCode}</strong> is currently assigned to an active client pipeline. New profile requests are temporarily blocked until released.
                     </p>
                   </div>
-                ) : isClientLoggedIn ? (
+                ) : clientAuth ? (
                   <>
-                    {clientVerificationStatus !== "VERIFIED" && (
+                    {clientVerification !== "VERIFIED" && (
                       <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-800">
-                        Your company verification is currently <strong>{clientVerificationStatus}</strong>. You can submit this request now; admin will verify your company before releasing full profile details.
+                        Your company verification is currently <strong>{clientVerification}</strong>. You can submit this request now; admin will verify your company before releasing full profile details.
                       </div>
                     )}
                     <textarea
@@ -1004,7 +1015,7 @@ export function TalentBrowser({
                   </span>
                 ))}
             </div>
-            {isClientLoggedIn ? (
+            {clientAuth ? (
               <>
                 <textarea
                   value={batchNotes}
@@ -1079,6 +1090,15 @@ export function TalentBrowser({
       <ProjectQuotePipelineModal
         open={projectQuoteOpen}
         onClose={() => setProjectQuoteOpen(false)}
+        isClientLoggedIn={clientAuth}
+        clientPrefill={clientProfilePrefill}
+        onLoginSuccess={(signed) => {
+          setClientAuth(true);
+          setClientProfilePrefill(signed);
+          if (signed.verificationStatus !== undefined) {
+            setClientVerification(signed.verificationStatus ?? null);
+          }
+        }}
       />
     </div>
   );

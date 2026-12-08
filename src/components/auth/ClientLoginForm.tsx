@@ -30,7 +30,15 @@ export function ClientLoginForm() {
       if (!res.ok) {
         setError(data.error || "Invalid credentials");
       } else {
-        router.push("/portal");
+        const nextParam =
+          typeof window !== "undefined"
+            ? new URLSearchParams(window.location.search).get("next")
+            : null;
+        const safeNext =
+          nextParam && nextParam.startsWith("/") && !nextParam.startsWith("//")
+            ? nextParam
+            : "/portal";
+        router.push(safeNext);
         router.refresh();
       }
     } catch {

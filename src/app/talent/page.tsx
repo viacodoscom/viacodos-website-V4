@@ -77,6 +77,13 @@ export default async function TalentPage() {
 
   let verificationStatus: string | null = null;
   let clientRequestedTalentIds: string[] = [];
+  let clientPrefill: {
+    name?: string | null;
+    email?: string | null;
+    company?: string | null;
+    phone?: string | null;
+    verificationStatus?: string | null;
+  } | null = null;
   if (session) {
     const [client, clientOpenReqs] = await Promise.all([
       prisma.clientUser.findUnique({ where: { id: session.clientId } }),
@@ -91,6 +98,15 @@ export default async function TalentPage() {
     ]);
     verificationStatus = client?.verificationStatus ?? null;
     clientRequestedTalentIds = clientOpenReqs.map((r) => r.talentId);
+    if (client) {
+      clientPrefill = {
+        name: client.name,
+        email: client.email,
+        company: client.companyName,
+        phone: client.phone,
+        verificationStatus: client.verificationStatus,
+      };
+    }
   }
 
   return (
@@ -116,6 +132,7 @@ export default async function TalentPage() {
             isClientLoggedIn={Boolean(session)}
             clientVerificationStatus={verificationStatus}
             clientRequestedTalentIds={clientRequestedTalentIds}
+            clientPrefill={clientPrefill}
           />
         </div>
       </section>
