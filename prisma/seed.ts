@@ -61,25 +61,7 @@ async function main() {
   });
 
   // 2. Demo Client Users
-  const verifiedClient = await prisma.clientUser.upsert({
-    where: { email: "client@enterprise-demo.com" },
-    update: {},
-    create: {
-      name: "Fayazil Fahim",
-      email: "client@enterprise-demo.com",
-      passwordHash: hashPassword(clientPassword),
-      companyName: "NorthStar Aerospace & Logistics Ltd.",
-      companyWebsite: "https://northstar-demo.example.com",
-      companyCountry: "Canada",
-      jobTitle: "VP of Engineering & Operations",
-      phone: "+1 514 555 0198",
-      verificationStatus: "VERIFIED",
-      verificationNotes: "Verified corporate registration and active NDA on file.",
-      verifiedAt: new Date(),
-    },
-  });
-
-  await prisma.clientUser.upsert({
+  const pendingClient = await prisma.clientUser.upsert({
     where: { email: "pending@acme-demo.com" },
     update: {},
     create: {
@@ -591,7 +573,7 @@ async function main() {
     if (sampleTalent) {
       await prisma.profileRequest.create({
         data: {
-          clientId: verifiedClient.id,
+          clientId: pendingClient.id,
           talentId: sampleTalent.id,
           stage: "APPROVED",
           requestNotes: "Need a Principal Full-Stack Architect for our Q3 logistics platform modernization.",

@@ -106,6 +106,7 @@ import {
 } from "../src/lib/google-drive";
 import { findCountryByCode, findCountryByName, WORLD_COUNTRIES } from "../src/lib/countries";
 import { canDownloadAgreementForActor } from "../src/lib/legal-templates";
+import { dispatchEmail, isBlockedRecipientEmail } from "../src/lib/email";
 
 test("Authentication: scrypt password hashing uses random salt and rejects bad passwords", () => {
   const pw = `Test-${crypto.randomBytes(12).toString("hex")}!`;
@@ -1114,6 +1115,19 @@ test("Notification Email Mirror Gate: blocks ADMIN and ENGINEER hiring/bell-mirr
   assert.equal(shouldMirrorNotificationEmail({ recipientRole: "ENGINEER", sendEmail: true }), true);
   assert.equal(shouldMirrorNotificationEmail({ recipientRole: "CLIENT" }), true);
   assert.equal(shouldMirrorNotificationEmail({ recipientRole: "CLIENT" }, { sendEmail: false }), false);
+});
+
+test("Blocked Recipient Suppression: never dispatches outbound emails to client@enterprise-demo.com", async () => {
+  assert.equal(isBlockedRecipientEmail("client@enterprise-demo.com"), true);
+  assert.equal(isBlockedRecipientEmail(" CLIENT@ENTERPRISE-DEMO.COM "), true);
+  assert.equal(isBlockedRecipientEmail("realclient@company.com"), false);
+
+  const res = await dispatchEmail({
+    toEmail: "client@enterprise-demo.com",
+    subject: "Should be skipped",
+    bodyText: "Suppressed",
+  });
+  assert.equal(res, null);
 });
 
 
