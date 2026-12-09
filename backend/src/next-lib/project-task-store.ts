@@ -55,43 +55,14 @@ export async function ensureProjectTaskUnitSchema(): Promise<void> {
 
 export async function listClientProjectTaskUnits(
   clientId: string,
-  clientEmail?: string
+  _clientEmail?: string
 ): Promise<ProjectTaskUnitRow[]> {
   await ensureProjectTaskUnitSchema();
-  let rows = await prisma.$queryRaw<ProjectTaskUnitRow[]>`
+  const rows = await prisma.$queryRaw<ProjectTaskUnitRow[]>`
     SELECT * FROM "ProjectTaskUnit"
     WHERE "clientId" = ${clientId}
     ORDER BY "createdAt" DESC
   `;
-
-  // Seed clear sample project units once for the demo verified client so project-only billing is immediately demonstrable
-  if (rows.length === 0 && clientEmail === "client@enterprise-demo.com") {
-    const now = new Date().toISOString();
-    await prisma.$executeRaw`
-      INSERT INTO "ProjectTaskUnit" ("id", "clientId", "projectName", "title", "description", "unitPriceUsd", "taskUnitsCount", "totalAmountUsd", "status", "paymentStatus", "paymentRef", "paidAt", "createdAt", "updatedAt")
-      VALUES (
-        ${crypto.randomUUID()},
-        ${clientId},
-        ${"Logistics EDI Webhook Modernization"},
-        ${"Task Unit 1 — AS2/REST Payload Mapper & Schema Validator"},
-        ${"Standalone project deliverable without monthly staff augmentation. Delivered & verified for unit sign-off."},
-        ${450},
-        ${1},
-        ${450},
-        ${"DELIVERED"},
-        ${"UNPAID"},
-        ${null},
-        ${null},
-        ${now},
-        ${now}
-      )
-    `;
-    rows = await prisma.$queryRaw<ProjectTaskUnitRow[]>`
-      SELECT * FROM "ProjectTaskUnit"
-      WHERE "clientId" = ${clientId}
-      ORDER BY "createdAt" DESC
-    `;
-  }
 
   return rows;
 }

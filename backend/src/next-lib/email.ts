@@ -84,10 +84,32 @@ interface SendEmailParams {
   relatedEntity?: string;
 }
 
+const BLOCKED_RECIPIENT_EMAILS = new Set(["client@enterprise-demo.com"]);
+
+export function isBlockedRecipientEmail(email?: string | null): boolean {
+  const clean = String(email || "").trim().toLowerCase();
+  return Boolean(clean && BLOCKED_RECIPIENT_EMAILS.has(clean));
+}
+
+export function stripBlockedRecipients(raw?: string | null): string[] {
+  return String(raw || "")
+    .split(",")
+    .map((addr) => addr.trim())
+    .filter((addr) => addr && !isBlockedRecipientEmail(addr));
+}
+
 export async function dispatchEmail(params: SendEmailParams) {
-  markRecentEmailDispatched(params.toEmail);
-  if (params.ccEmail) {
-    for (const cc of params.ccEmail.split(",")) {
+  const allowedTo = stripBlockedRecipients(params.toEmail);
+  const allowedCc = stripBlockedRecipients(params.ccEmail);
+  if (allowedTo.length === 0) {
+    return null;
+  }
+  const normalizedTo = allowedTo.join(", ");
+  const normalizedCc = allowedCc.length > 0 ? allowedCc.join(", ") : undefined;
+
+  markRecentEmailDispatched(normalizedTo);
+  if (normalizedCc) {
+    for (const cc of allowedCc) {
       markRecentEmailDispatched(cc);
     }
   }
@@ -141,8 +163,8 @@ export async function dispatchEmail(params: SendEmailParams) {
       });
       await transporter.sendMail({
         from,
-        to: params.toEmail,
-        cc: params.ccEmail,
+        to: normalizedTo,
+        cc: normalizedCc,
         subject: params.subject,
         text: params.bodyText,
         attachments: attachmentItem ? [attachmentItem] : undefined,
@@ -159,8 +181,8 @@ export async function dispatchEmail(params: SendEmailParams) {
         template_id: process.env.EMAILJS_TEMPLATE_ID!.trim(),
         user_id: process.env.EMAILJS_PUBLIC_KEY!.trim(),
         template_params: {
-          to_email: params.toEmail,
-          cc_email: params.ccEmail || "",
+          to_email: normalizedTo,
+          cc_email: normalizedCc || "",
           subject: params.subject,
           message: params.bodyText,
           body_text: params.bodyText,
@@ -193,8 +215,8 @@ export async function dispatchEmail(params: SendEmailParams) {
 
   return prisma.emailOutbox.create({
     data: {
-      toEmail: params.toEmail,
-      ccEmail: params.ccEmail ?? null,
+      toEmail: normalizedTo,
+      ccEmail: normalizedCc ?? null,
       subject: params.subject,
       bodyText: params.bodyText,
       attachmentPath: params.attachmentPath ?? null,
