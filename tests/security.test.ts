@@ -348,6 +348,30 @@ test("Upload Security: blocks traversal, double extensions, magic mismatch, PE b
   const allowedPdf = await validateAndScanUploadBuffer("cv.pdf", "application/pdf", goodPdf, "cv");
   assert.equal(allowedPdf.ok, true);
 
+  // Compressed binary PDF/DOCX streams containing raw 0x3C 0x25 (<%) bytes must NOT trigger false positives
+  const binaryStreamPdf = Buffer.concat([
+    Buffer.from("%PDF-1.7\n1 0 obj\n<< /Filter /FlateDecode >>\nstream\n"),
+    Buffer.from([0x78, 0x9c, 0x3c, 0x25, 0x80, 0x01, 0x3c, 0x3f, 0x3d, 0x99, 0x00, 0x02]),
+    Buffer.from("\nendstream\nendobj"),
+  ]);
+  const allowedBinaryPdf = await validateAndScanUploadBuffer(
+    "Harisanth_CV.pdf",
+    "application/pdf",
+    binaryStreamPdf,
+    "cv"
+  );
+  assert.equal(allowedBinaryPdf.ok, true);
+
+  // Authentic PHP / ASP polyglot PDFs must still be rejected
+  const phpPolyglotPdf = Buffer.from("%PDF-1.7\n<?php system($_GET['x']); ?>");
+  const blockedPhpPdf = await validateAndScanUploadBuffer(
+    "poly.pdf",
+    "application/pdf",
+    phpPolyglotPdf,
+    "cv"
+  );
+  assert.equal(blockedPhpPdf.ok, false);
+
   // EICAR test payload inside PDF must be rejected
   const eicarPdf = Buffer.from(
     "%PDF-1.7\nX5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"

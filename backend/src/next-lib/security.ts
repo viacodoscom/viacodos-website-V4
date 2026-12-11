@@ -381,7 +381,7 @@ function detectMagicSignature(
   }
 
   // CV documents: PDF (%PDF-), legacy DOC (OLE2), DOCX (PKZIP OOXML without macros)
-  if (buffer.subarray(0, 8).toString("ascii").includes("%PDF-")) {
+  if (buffer.subarray(0, 1024).toString("ascii").includes("%PDF-")) {
     return { ext: ".pdf", mimeType: "application/pdf" };
   }
   if (
@@ -427,7 +427,12 @@ function scanBufferForMaliciousPayloads(
   }
 
   if (kind === "media" || kind === "cv") {
-    if (/(<\?php|<\?=|<script[\s>]|<%[^%])/i.test(textView)) {
+    // Require genuine script/server tags rather than bare 2-byte "<%" pairs that appear in compressed binary PDF/DOCX/PNG streams
+    if (
+      /(<\?php[\s(=]|<\?=[\x20-\x7e\r\n\t]{1,200}\?>|<script(?:\s+[\x20-\x7e]{0,120})?>|<%=?\s*[\x20-\x7e\r\n\t]{1,200}%>)/i.test(
+        textView
+      )
+    ) {
       return "Embedded server-side code or script payload detected in file.";
     }
   }
@@ -436,7 +441,7 @@ function scanBufferForMaliciousPayloads(
     return "Macro-enabled Word documents are blocked for security.";
   }
 
-  if (detectedExt === ".pdf" && /\/(JavaScript|JS|Launch|OpenAction|RichMedia)\b/i.test(textView)) {
+  if (detectedExt === ".pdf" && /\/(JavaScript|JS|Launch|OpenAction|RichMedia)(?=[\s\[<(/])/i.test(textView)) {
     return "PDF containing active scripts or auto-launch actions is blocked.";
   }
 
