@@ -149,14 +149,158 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ job });
     }
 
+    async function allocateUniqueProfileCode(prefix: "VC-IT" | "VC-MG"): Promise<string> {
+      for (let i = 0; i < 12; i++) {
+        const candidate = `${prefix}-${Math.floor(300 + Math.random() * 699)}`;
+        const exists = await prisma.talentProfile.findUnique({
+          where: { profileCode: candidate },
+          select: { id: true },
+        });
+        if (!exists) return candidate;
+      }
+      return `${prefix}-${Date.now().toString().slice(-4)}`;
+    }
+
+    async function publishApplicantToTalentBench(
+      app: {
+        id: string;
+        applicantName: string;
+        applicantEmail: string;
+        domainSlug: string;
+        domainName: string;
+        skillsJson: string;
+        yearsExperience: number;
+        expectedMonthlyRateUsd: number | null;
+        summary: string | null;
+        convertedProfileId: string | null;
+      },
+      overrides?: {
+        roleTitle?: unknown;
+        anonymizedSummary?: unknown;
+        monthlyRateUsd?: unknown;
+      }
+    ) {
+      const dom = await prisma.jobDomain.findUnique({ where: { slug: app.domainSlug } });
+      const category = dom?.category === "MANAGEMENT" ? "MANAGEMENT" : "IT";
+      const prefix: "VC-IT" | "VC-MG" = category === "MANAGEMENT" ? "VC-MG" : "VC-IT";
+
+      const existingDraft =
+        (app.convertedProfileId
+          ? await prisma.talentProfile.findUnique({ where: { id: app.convertedProfileId } })
+          : null) ||
+        (await prisma.talentProfile.findFirst({ where: { internalCandidateId: app.id } }));
+
+      const profileCode =
+        existingDraft && !existingDraft.profileCode.includes("-PEND-")
+          ? existingDraft.profileCode
+          : await allocateUniqueProfileCode(prefix);
+
+      const monthlyRate = Number(
+        overrides?.monthlyRateUsd ||
+          existingDraft?.monthlyRateUsd ||
+          app.expectedMonthlyRateUsd ||
+          4500
+      );
+      const hourlyRate = Math.max(12, Math.round(monthlyRate / 160));
+      const parsedSkills = (() => {
+        try {
+          const arr = JSON.parse(app.skillsJson || "[]");
+          return Array.isArray(arr) ? arr : [];
+        } catch {
+          return [];
+        }
+      })();
+
+      const resolvedRoleTitle = String(
+        overrides?.roleTitle ||
+          existingDraft?.roleTitle ||
+          `Senior ${app.domainName} Specialist`
+      ).trim();
+
+      const profilePayload = {
+        profileCode,
+        displayName: app.applicantName,
+        category,
+        domainSlug: app.domainSlug,
+        domainName: app.domainName,
+        roleTitle: resolvedRoleTitle,
+        summary: anonymizeTalentText(
+          String(
+            overrides?.anonymizedSummary ||
+              app.summary ||
+              existingDraft?.summary ||
+              `${app.yearsExperience}+ years vetted specialist in ${app.domainName}.`
+          ),
+          { displayName: app.applicantName }
+        ),
+        skillsJson: app.skillsJson,
+        yearsExperience: app.yearsExperience,
+        projectsJson:
+          existingDraft?.projectsJson ||
+          JSON.stringify([
+            {
+              title: `${app.domainName} Production Engagement`,
+              scope: `Verified track record across ${app.yearsExperience} years of commercial delivery.`,
+              outcome: "Screened and approved through Via Codos 4-stage vetting.",
+              stack: parsedSkills.slice(0, 4),
+            },
+          ]),
+        industriesJson:
+          existingDraft?.industriesJson ||
+          JSON.stringify(["External IT Sector", "Mid & Small Business"]),
+        availability: existingDraft?.availability || "IMMEDIATE",
+        hourlyRateUsd: hourlyRate,
+        monthlyRateUsd: monthlyRate,
+        visibilityFlag: "REAL",
+        placementStatus: existingDraft?.placementStatus || "AVAILABLE",
+        internalCandidateId: app.id,
+        status: "PUBLISHED",
+      };
+
+      const published = existingDraft
+        ? await prisma.talentProfile.update({
+            where: { id: existingDraft.id },
+            data: {
+              ...profilePayload,
+              ...(existingDraft.status !== "PUBLISHED" ? { createdAt: new Date() } : {}),
+            },
+          })
+        : await prisma.talentProfile.create({ data: profilePayload });
+
+      await updateEngineerAccountStatus({
+        applicationId: app.id,
+        email: app.applicantEmail,
+        status: "ACTIVE",
+        talentId: published.id,
+        profileCode: published.profileCode,
+      });
+
+      invalidateTtlCacheByPrefix("public:talent");
+      return published;
+    }
+
     async function approveApplicantForPortal(applicationId: string) {
       const app = await prisma.jobApplication.findUnique({ where: { id: applicationId } });
       if (!app) {
         return { error: "Application not found.", status: 404 as const };
       }
 
+      const publishedProfile = app.consentToProfile
+        ? await publishApplicantToTalentBench(app)
+        : null;
+
+      if (!publishedProfile) {
+        await updateEngineerAccountStatus({
+          applicationId: app.id,
+          email: app.applicantEmail,
+          status: "ACTIVE",
+        });
+      }
+
       const baseNotes = String(app.screeningNotes || "").trim();
-      const noteAddition = "Admin Approved — Employer / Engineer Portal Access Unlocked";
+      const noteAddition = publishedProfile
+        ? `Admin Approved — Portal Unlocked & Published to Talent Bench (${publishedProfile.profileCode})`
+        : "Admin Approved — Employer / Engineer Portal Access Unlocked";
       const updatedNotes = baseNotes.includes(noteAddition)
         ? baseNotes
         : `${baseNotes ? `${baseNotes} | ` : ""}${noteAddition}`;
@@ -166,13 +310,8 @@ export async function POST(req: NextRequest) {
         data: {
           screeningStatus: "APPROVED",
           screeningNotes: updatedNotes,
+          ...(publishedProfile ? { convertedProfileId: publishedProfile.id } : {}),
         },
-      });
-
-      await updateEngineerAccountStatus({
-        applicationId: app.id,
-        email: app.applicantEmail,
-        status: "ACTIVE",
       });
 
       await recordAuditLog({
@@ -183,10 +322,12 @@ export async function POST(req: NextRequest) {
         entityType: "JobApplication",
         entityId: app.id,
         entityLabel: `${app.applicantName} (${app.applicantEmail})`,
-        summary: `Admin approved engineer application and unlocked Employer/Engineer Portal login (${app.applicantEmail}).`,
+        summary: publishedProfile
+          ? `Admin approved engineer and published ${publishedProfile.profileCode} to Talent Bench (${app.applicantEmail}).`
+          : `Admin approved engineer application and unlocked Employer/Engineer Portal login (${app.applicantEmail}).`,
       });
 
-      return { application: updatedApp };
+      return { application: updatedApp, profile: publishedProfile };
     }
 
     if (action === "ACCEPT_AND_SEND_CONTRACT" || action === "APPROVE_ENGINEER") {
@@ -240,67 +381,10 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const dom = await prisma.jobDomain.findUnique({ where: { slug: app.domainSlug } });
-      const category = dom?.category === "MANAGEMENT" ? "MANAGEMENT" : "IT";
-      const prefix = category === "MANAGEMENT" ? "VC-MG" : "VC-IT";
-      const randomNum = Math.floor(300 + Math.random() * 699);
-      const profileCode = `${prefix}-${randomNum}`;
-
-      const monthlyRate = Number(body.monthlyRateUsd || app.expectedMonthlyRateUsd || 4500);
-      const hourlyRate = Math.max(12, Math.round(monthlyRate / 160));
-
-      const existingDraft = await prisma.talentProfile.findFirst({
-        where: { internalCandidateId: app.id },
-      });
-
-      const profilePayload = {
-        profileCode,
-        displayName: app.applicantName,
-        category,
-        domainSlug: app.domainSlug,
-        domainName: app.domainName,
-        roleTitle: String(body.roleTitle || `${app.domainName} Specialist`),
-        summary: anonymizeTalentText(
-          String(
-            body.anonymizedSummary ||
-              app.summary ||
-              `${app.yearsExperience}+ years vetted specialist in ${app.domainName}.`
-          ),
-          { displayName: app.applicantName }
-        ),
-        skillsJson: app.skillsJson,
-        yearsExperience: app.yearsExperience,
-        projectsJson: JSON.stringify([
-          {
-            title: `${app.domainName} Production Engagement`,
-            scope: `Verified track record across ${app.yearsExperience} years of commercial delivery.`,
-            outcome: "Screened and approved through Via Codos 4-stage vetting.",
-            stack: JSON.parse(app.skillsJson).slice(0, 4),
-          },
-        ]),
-        industriesJson: JSON.stringify(["External IT Sector", "Mid & Small Business"]),
-        availability: "IMMEDIATE",
-        hourlyRateUsd: hourlyRate,
-        monthlyRateUsd: monthlyRate,
-        visibilityFlag: "REAL",
-        placementStatus: "AVAILABLE",
-        internalCandidateId: app.id,
-        status: "PUBLISHED",
-      };
-
-      const newProfile = existingDraft
-        ? await prisma.talentProfile.update({
-            where: { id: existingDraft.id },
-            data: profilePayload,
-          })
-        : await prisma.talentProfile.create({ data: profilePayload });
-
-      await updateEngineerAccountStatus({
-        applicationId: app.id,
-        email: app.applicantEmail,
-        status: "ACTIVE",
-        talentId: newProfile.id,
-        profileCode: newProfile.profileCode,
+      const newProfile = await publishApplicantToTalentBench(app, {
+        roleTitle: body.roleTitle,
+        anonymizedSummary: body.anonymizedSummary,
+        monthlyRateUsd: body.monthlyRateUsd,
       });
 
       // Optionally archive/replace a Sample profile
@@ -309,6 +393,7 @@ export async function POST(req: NextRequest) {
           where: { id: body.replaceSampleProfileId },
           data: { status: "ARCHIVED" },
         });
+        invalidateTtlCacheByPrefix("public:talent");
       }
 
       await prisma.jobApplication.update({
@@ -319,8 +404,6 @@ export async function POST(req: NextRequest) {
           replacedSampleProfileId: body.replaceSampleProfileId || null,
         },
       });
-
-      invalidateTtlCacheByPrefix("public:talent");
 
       await recordAuditLog({
         actorId: session.userId,

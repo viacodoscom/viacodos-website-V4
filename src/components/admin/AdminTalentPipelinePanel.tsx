@@ -2760,7 +2760,9 @@ export function AdminCareersScreeningPanel({
     if (res.ok) {
       notify(
         d.application?.screeningStatus === "APPROVED"
-          ? "Applicant approved — Engineer Portal is now unlocked (Employment Agreement releases after client 3-way meeting)."
+          ? d.profile?.profileCode
+            ? `Applicant approved — Engineer Portal unlocked & ${d.profile.profileCode} published to Talent Bench!`
+            : "Applicant approved — Engineer Portal is now unlocked."
           : `Applicant moved to ${d.application?.screeningStatus || screeningStatus}`
       );
       onReload();
@@ -2778,7 +2780,9 @@ export function AdminCareersScreeningPanel({
     const d = await res.json();
     if (res.ok) {
       notify(
-        `${app.applicantName} approved — Engineer Portal login is now unlocked!`
+        d.profile?.profileCode
+          ? `${app.applicantName} approved — Portal unlocked & published to Talent Bench (${d.profile.profileCode})!`
+          : `${app.applicantName} approved — Engineer Portal login is now unlocked!`
       );
       onReload();
     } else {
@@ -3069,7 +3073,10 @@ export function AdminCareersScreeningPanel({
                         }}
                         className="inline-flex items-center gap-1 rounded-full bg-emerald-700 px-3.5 py-1.5 font-bold text-white hover:bg-emerald-800 disabled:opacity-40 disabled:cursor-not-allowed"
                       >
-                        <Sparkles className="h-3.5 w-3.5" /> Convert to Live Profile
+                        <Sparkles className="h-3.5 w-3.5" />{" "}
+                        {app.convertedProfileId
+                          ? "Update Bench Profile / Replace Sample"
+                          : "Convert to Live Profile"}
                       </button>
                     )}
                   </>
