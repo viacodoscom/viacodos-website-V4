@@ -4,6 +4,7 @@ import { getAdminSession, hasAdminRole } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { anonymizeTalentText, slugify } from "@/lib/sanitize";
 import { deleteApplicationCompletely } from "@/lib/admin-cleanup";
+import { invalidateTtlCacheByPrefix } from "@/lib/ttl-cache";
 import {
   listEngineerPortalAccounts,
   updateEngineerAccountStatus,
@@ -318,6 +319,8 @@ export async function POST(req: NextRequest) {
           replacedSampleProfileId: body.replaceSampleProfileId || null,
         },
       });
+
+      invalidateTtlCacheByPrefix("public:talent");
 
       await recordAuditLog({
         actorId: session.userId,

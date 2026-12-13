@@ -26,7 +26,7 @@ export default async function TalentPage() {
       const [rawProfiles, domains, categoryGroups, industryRows] = await Promise.all([
         prisma.talentProfile.findMany({
           where: { status: "PUBLISHED" },
-          orderBy: [{ visibilityFlag: "asc" }, { profileCode: "asc" }],
+          orderBy: [{ visibilityFlag: "asc" }, { createdAt: "desc" }, { profileCode: "desc" }],
           take: INITIAL_TALENT_PAGE_SIZE,
         }),
         prisma.talentDomain.findMany({ orderBy: { sortOrder: "asc" } }),

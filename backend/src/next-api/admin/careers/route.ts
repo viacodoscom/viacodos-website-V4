@@ -4,6 +4,7 @@ import { getAdminSession, hasAdminRole } from "../../../next-lib/auth";
 import { recordAuditLog } from "../../../next-lib/audit";
 import { anonymizeTalentText, slugify } from "../../../next-lib/sanitize";
 import { deleteApplicationCompletely } from "../../../next-lib/admin-cleanup";
+import { invalidateTtlCacheByPrefix } from "../../../next-lib/ttl-cache";
 import {
   listEngineerPortalAccounts,
   updateEngineerAccountStatus,
@@ -318,6 +319,8 @@ export async function POST(req: NextRequest) {
           replacedSampleProfileId: body.replaceSampleProfileId || null,
         },
       });
+
+      invalidateTtlCacheByPrefix("public:talent");
 
       await recordAuditLog({
         actorId: session.userId,

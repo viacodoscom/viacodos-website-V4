@@ -46,7 +46,7 @@ export default async function TalentDomainPage({
     getOrSetTtlCache("public:talent_published_all", 120_000, () =>
       prisma.talentProfile.findMany({
         where: { status: "PUBLISHED" },
-        orderBy: [{ visibilityFlag: "asc" }, { profileCode: "asc" }],
+        orderBy: [{ visibilityFlag: "asc" }, { createdAt: "desc" }, { profileCode: "desc" }],
       })
     ),
     getClientSession(),

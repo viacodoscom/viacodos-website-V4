@@ -31,7 +31,7 @@ export async function GET(req: NextRequest) {
   const [raw, dbTotal, activePipelineRows, categoryGroups] = await Promise.all([
     prisma.talentProfile.findMany({
       where,
-      orderBy: [{ visibilityFlag: "asc" }, { profileCode: "asc" }],
+      orderBy: [{ visibilityFlag: "asc" }, { createdAt: "desc" }, { profileCode: "desc" }],
       ...(canDbPaginate ? { skip: (page - 1) * limit, take: limit } : {}),
     }),
     canDbPaginate ? prisma.talentProfile.count({ where }) : Promise.resolve(0),
