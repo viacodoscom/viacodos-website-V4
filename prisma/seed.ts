@@ -173,7 +173,7 @@ async function main() {
         slug: "about",
         title: "About Via Codos",
         subtitle: "We Take Care of Your IT. So You May Focus on Your Business.",
-        metaTitle: "About Via Codos | Global IT Outsourcing & AI Solutions Company",
+        metaTitle: "Sri Lanka's Leading IT Staff Augmentation & Software Development Partner",
         metaDescription: "Via Codos is an international technology, staff augmentation, and SaaS company based in Sri Lanka serving 200+ global clients.",
         categoryId: corpCat?.id,
         template: "STANDARD",
@@ -187,7 +187,7 @@ async function main() {
               sectionKey: "story",
               type: "RICH_TEXT",
               title: "Our Story",
-              subtitle: "Established September 2024 in Sri Lanka — Serving Clients Across Six Continents",
+              subtitle: "Based in Sri Lanka — Serving Clients Worldwide",
               bodyHtml:
                 "<p>Founded to bridge global enterprises with Sri Lanka's exceptional engineering and management talent, Via Codos has delivered 500+ projects across custom software, vertical ERPs (BeltKit, Qalam, Realtor Grow), AI automation, and the Codos Console SaaS suite.</p><p>We operate with an IFS-inspired standard of governance: disciplined two-week sprint delivery, transparent fixed-rate augmentation, NDA-first confidentiality, and accountable senior leadership on every engagement.</p>",
               sortOrder: 1,

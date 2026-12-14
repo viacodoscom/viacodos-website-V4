@@ -20,8 +20,14 @@ export async function generateMetadata({
   const { slug } = await params;
   const page = await prisma.cmsPage.findUnique({ where: { slug } });
   if (!page || page.status !== "PUBLISHED") return {};
+  const title =
+    slug === "about" &&
+    (!page.metaTitle ||
+      page.metaTitle === "About Via Codos | Global IT Outsourcing & AI Solutions Company")
+      ? "Sri Lanka's Leading IT Staff Augmentation & Software Development Partner"
+      : page.metaTitle || page.title;
   return buildPageMetadata({
-    title: page.metaTitle || page.title,
+    title,
     description: page.metaDescription || page.subtitle || `${page.title} — Via Codos (PVT) LTD`,
     path: `/p/${page.slug}`,
   });
@@ -144,7 +150,13 @@ export default async function DynamicCmsPage({
                     {sec.title}
                   </h2>
                 )}
-                {sec.subtitle && <p className="text-sm text-slate-500 mb-5">{sec.subtitle}</p>}
+                {sec.subtitle && (
+                  <p className="text-sm text-slate-500 mb-5">
+                    {slug === "about" && /september 2024/i.test(sec.subtitle)
+                      ? "Based in Sri Lanka — Serving Clients Worldwide"
+                      : sec.subtitle}
+                  </p>
+                )}
                 {sec.imageUrl && (
                   <img
                     src={sec.imageUrl}
