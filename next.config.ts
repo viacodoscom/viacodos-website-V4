@@ -37,6 +37,13 @@ const nextConfig: NextConfig = {
       { source: "/legal/dpa.html", destination: "/legal/dpa", permanent: true },
       { source: "/legal/privacy-policy-2.html", destination: "/legal/privacy-policy", permanent: true },
       { source: "/legal/refund-policy.html", destination: "/legal/refund-policy", permanent: true },
+      { source: "/services/cloud-devops.html", destination: "/services/cloud-devops", permanent: true },
+      { source: "/services/erp-development.html", destination: "/services/erp-development", permanent: true },
+      { source: "/industries/healthcare.html", destination: "/industries/healthcare", permanent: true },
+      { source: "/industries/financial-services.html", destination: "/industries/financial-services", permanent: true },
+      { source: "/industries/it-sector.html", destination: "/industries/it-sector", permanent: true },
+      { source: "/industries/retail-ecommerce.html", destination: "/industries/retail-ecommerce", permanent: true },
+      { source: "/portfolio/index.html", destination: "/portfolio", permanent: true },
     ];
   },
   async rewrites() {
