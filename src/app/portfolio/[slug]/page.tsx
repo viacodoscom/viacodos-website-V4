@@ -21,7 +21,7 @@ export async function generateMetadata({
   const c = await prisma.caseStudy.findUnique({ where: { slug } });
   if (!c || c.status !== "PUBLISHED") return {};
   return buildPageMetadata({
-    title: c.metaTitle || `${c.name} Case Study`,
+    title: (c.metaTitle || `${c.name} Case Study`).replace(/\s*\|\s*Via Codos$/i, ""),
     description: c.metaDescription || c.headline,
     path: `/portfolio/${c.slug}`,
     image: c.posterUrl || c.imageUrl,

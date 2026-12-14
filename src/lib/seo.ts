@@ -282,14 +282,18 @@ export function jobPostingJsonLd(input: {
   employmentType: string;
   location: string;
   datePosted: Date;
+  validThrough?: Date;
   skills: string[];
 }) {
+  const validThroughDate =
+    input.validThrough ?? new Date(input.datePosted.getTime() + 90 * 24 * 60 * 60 * 1000);
   return {
     "@context": "https://schema.org",
     "@type": "JobPosting",
     title: input.title,
     description: input.description,
     datePosted: input.datePosted.toISOString(),
+    validThrough: validThroughDate.toISOString(),
     employmentType: input.employmentType.toUpperCase().includes("PART") ? "PART_TIME" : "FULL_TIME",
     hiringOrganization: {
       "@type": "Organization",
