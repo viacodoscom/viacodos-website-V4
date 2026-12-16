@@ -121,13 +121,20 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === "CREATE_JOB") {
-      const dom = await prisma.jobDomain.findUnique({ where: { slug: body.domainSlug } });
+      const domainSlug = typeof body.domainSlug === "string" ? body.domainSlug.trim() : "";
+      const dom = domainSlug
+        ? await prisma.jobDomain.findUnique({ where: { slug: domainSlug } })
+        : null;
+      if (!dom) {
+        return NextResponse.json({ error: "Select a valid job domain." }, { status: 400 });
+      }
+
       const job = await prisma.jobPosting.create({
         data: {
           title: body.title,
-          domainId: dom?.id || null,
-          domainSlug: body.domainSlug,
-          domainName: dom?.name || body.domainName || body.domainSlug,
+          domainId: dom.id,
+          domainSlug: dom.slug,
+          domainName: dom.name,
           employmentType: body.employmentType || "Full-time",
           location: body.location || "Remote",
           experienceRequired: body.experienceRequired || "3+ years experience",

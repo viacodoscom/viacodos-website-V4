@@ -38,14 +38,36 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
+    const domainSlug = typeof body.domainSlug === "string" ? body.domainSlug.trim() : "";
+    const domain = domainSlug
+      ? await prisma.talentDomain.findUnique({ where: { slug: domainSlug } })
+      : null;
+    if (!domain) {
+      return NextResponse.json({ error: "Select a valid talent domain." }, { status: 400 });
+    }
+
+    const submittedName =
+      typeof body.domainName === "string" ? body.domainName.trim().toLowerCase() : null;
+    const submittedCategory =
+      typeof body.category === "string" ? body.category.trim().toUpperCase() : null;
+    if (
+      (submittedName && submittedName !== domain.name.trim().toLowerCase()) ||
+      (submittedCategory && submittedCategory !== domain.category.trim().toUpperCase())
+    ) {
+      return NextResponse.json(
+        { error: "Talent domain name and category must match the selected domain." },
+        { status: 400 }
+      );
+    }
+
     const saved = body.id
       ? await prisma.talentProfile.update({
           where: { id: body.id },
           data: {
             displayName: body.displayName ?? null,
-            category: body.category,
-            domainSlug: body.domainSlug,
-            domainName: body.domainName,
+            category: domain.category,
+            domainSlug: domain.slug,
+            domainName: domain.name,
             roleTitle: body.roleTitle,
             summary: body.summary,
             skillsJson: JSON.stringify(body.skills || []),
@@ -63,9 +85,9 @@ export async function POST(req: NextRequest) {
           data: {
             profileCode: body.profileCode,
             displayName: body.displayName ?? null,
-            category: body.category || "IT",
-            domainSlug: body.domainSlug,
-            domainName: body.domainName,
+            category: domain.category,
+            domainSlug: domain.slug,
+            domainName: domain.name,
             roleTitle: body.roleTitle,
             summary: body.summary,
             skillsJson: JSON.stringify(body.skills || []),

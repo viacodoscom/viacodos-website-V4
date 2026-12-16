@@ -6,7 +6,14 @@ import { getOrSetTtlCache } from "@/lib/ttl-cache";
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const category = searchParams.get("category");
-  const domain = searchParams.get("domain");
+  const domainSlugs = Array.from(
+    new Set(
+      searchParams
+        .getAll("domain")
+        .map((domainSlug) => domainSlug.trim())
+        .filter((domainSlug) => domainSlug && domainSlug !== "ALL")
+    )
+  );
   const skill = searchParams.get("skill")?.toLowerCase().trim();
   const industry = searchParams.get("industry")?.toLowerCase().trim();
   const availability = searchParams.get("availability");
@@ -22,7 +29,8 @@ export async function GET(req: NextRequest) {
 
   const where: Record<string, unknown> = { status: "PUBLISHED" };
   if (category && category !== "ALL") where.category = category;
-  if (domain && domain !== "ALL") where.domainSlug = domain;
+  if (domainSlugs.length === 1) where.domainSlug = domainSlugs[0];
+  if (domainSlugs.length > 1) where.domainSlug = { in: domainSlugs };
   if (availability && availability !== "ALL") where.availability = availability;
   if (minExp > 0) where.yearsExperience = { gte: minExp };
 
