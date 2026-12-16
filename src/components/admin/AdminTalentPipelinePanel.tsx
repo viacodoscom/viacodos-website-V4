@@ -2862,7 +2862,7 @@ export function AdminCareersScreeningPanel({
           <div className="flex flex-wrap gap-1.5">
             {careersData.domains.map((d) => (
               <span key={d.id} className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px]">
-                {d.name} {d.isAutoCreated && "(Auto)"}
+                {d.name} · {d.slug} {d.isAutoCreated && "(Auto)"}
               </span>
             ))}
           </div>
@@ -2885,7 +2885,7 @@ export function AdminCareersScreeningPanel({
             >
               {careersData.domains.map((d) => (
                 <option key={d.id} value={d.slug}>
-                  {d.name}
+                  {d.name} ({d.slug})
                 </option>
               ))}
             </select>

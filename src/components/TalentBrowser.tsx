@@ -32,6 +32,13 @@ interface DomainItem {
   category: string;
 }
 
+interface DomainGroup {
+  selectionSlug: string;
+  name: string;
+  category: string;
+  slugs: string[];
+}
+
 interface TalentBrowserProps {
   initialProfiles: PublicTalentProfile[];
   domains: DomainItem[];
@@ -125,10 +132,41 @@ export function TalentBrowser({
     return Array.from(set).sort();
   }, [initialIndustries, profiles]);
 
+  const domainGroups = useMemo(() => {
+    const groups = new Map<string, DomainGroup>();
+    for (const domain of domains) {
+      const normalizedName = domain.name.trim().toLowerCase();
+      const normalizedCategory = domain.category.trim().toUpperCase();
+      const key = `${normalizedCategory}:${normalizedName}`;
+      const group = groups.get(key);
+      if (group) {
+        group.slugs.push(domain.slug);
+      } else {
+        groups.set(key, {
+          selectionSlug: domain.slug,
+          name: domain.name.trim(),
+          category: domain.category,
+          slugs: [domain.slug],
+        });
+      }
+    }
+    return Array.from(groups.values());
+  }, [domains]);
+
   const filteredDomains = useMemo(() => {
-    if (category === "ALL") return domains;
-    return domains.filter((d) => d.category === category);
-  }, [domains, category]);
+    if (category === "ALL") return domainGroups;
+    return domainGroups.filter((domain) => domain.category === category);
+  }, [domainGroups, category]);
+
+  const selectedDomainGroup = useMemo(
+    () => domainGroups.find((domain) => domain.slugs.includes(domainSlug)),
+    [domainGroups, domainSlug]
+  );
+  const selectedDomainSlugs = useMemo(
+    () => selectedDomainGroup?.slugs ?? (domainSlug === "ALL" ? [] : [domainSlug]),
+    [domainSlug, selectedDomainGroup]
+  );
+  const domainSelectValue = selectedDomainGroup?.selectionSlug ?? domainSlug;
 
   const fetchFilteredPage = React.useCallback(
     async (pageNum: number, append: boolean) => {
@@ -139,7 +177,7 @@ export function TalentBrowser({
           limit: String(pageSize),
         });
         if (category !== "ALL") params.set("category", category);
-        if (domainSlug !== "ALL") params.set("domain", domainSlug);
+        for (const slug of selectedDomainSlugs) params.append("domain", slug);
         if (skillQuery.trim()) params.set("skill", skillQuery.trim());
         if (minExperience > 0) params.set("minExp", String(minExperience));
         if (industryFilter !== "ALL") params.set("industry", industryFilter);
@@ -162,11 +200,11 @@ export function TalentBrowser({
     [
       availabilityFilter,
       category,
-      domainSlug,
       industryFilter,
       minExperience,
       pageSize,
       searchQuery,
+      selectedDomainSlugs,
       skillQuery,
     ]
   );
@@ -191,7 +229,7 @@ export function TalentBrowser({
     if (isServerPaginated) return profiles;
     return profiles.filter((p) => {
       if (category !== "ALL" && p.category !== category) return false;
-      if (domainSlug !== "ALL" && p.domainSlug !== domainSlug) return false;
+      if (selectedDomainSlugs.length > 0 && !selectedDomainSlugs.includes(p.domainSlug)) return false;
       if (minExperience > 0 && p.yearsExperience < minExperience) return false;
       if (availabilityFilter !== "ALL" && p.availability !== availabilityFilter) return false;
       if (
@@ -216,13 +254,14 @@ export function TalentBrowser({
     isServerPaginated,
     profiles,
     category,
-    domainSlug,
+    selectedDomainSlugs,
     minExperience,
     availabilityFilter,
     industryFilter,
     skillQuery,
     searchQuery,
   ]);
+  const resultTotal = isServerPaginated ? totalProfiles : filteredProfiles.length;
 
   const handleRequestFullProfile = async () => {
     if (!selectedProfile) return;
@@ -367,7 +406,7 @@ export function TalentBrowser({
 
         <div className="text-xs font-semibold text-slate-500">
           Showing <span className="text-[#0A0F1A]">{filteredProfiles.length}</span> of{" "}
-          <span className="text-[#0A0F1A]">{totalProfiles}</span> profiles
+          <span className="text-[#0A0F1A]">{resultTotal}</span> profiles
           {loadingPage ? " · Updating..." : ""}
         </div>
       </div>
@@ -386,13 +425,25 @@ export function TalentBrowser({
         </div>
 
         <select
-          value={domainSlug}
-          onChange={(e) => setDomainSlug(e.target.value)}
+          value={domainSelectValue}
+          onChange={(e) => {
+            const selectedSlug = e.target.value;
+            setDomainSlug(selectedSlug);
+            const selectedGroup = domainGroups.find(
+              (domain) => domain.selectionSlug === selectedSlug
+            );
+            if (
+              selectedGroup?.category === "IT" ||
+              selectedGroup?.category === "MANAGEMENT"
+            ) {
+              setCategory(selectedGroup.category);
+            }
+          }}
           className="rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-700 focus:border-[#0A192F] focus:outline-none"
         >
           <option value="ALL">All Domains</option>
           {filteredDomains.map((d) => (
-            <option key={d.slug} value={d.slug}>
+            <option key={d.selectionSlug} value={d.selectionSlug}>
               {d.name}
             </option>
           ))}
@@ -577,7 +628,7 @@ export function TalentBrowser({
       {hasMore && (
         <div className="flex flex-col items-center gap-2 pt-2">
           <div className="text-xs text-slate-500">
-            Loaded {filteredProfiles.length} of {totalProfiles} specialists
+            Loaded {filteredProfiles.length} of {resultTotal} specialists
           </div>
           <button
             type="button"
@@ -585,7 +636,7 @@ export function TalentBrowser({
             onClick={() => void fetchFilteredPage(currentPage + 1, true)}
             className="inline-flex items-center gap-2 rounded-full bg-[#0A192F] px-6 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-[#1D4ED8] disabled:opacity-50 transition"
           >
-            {loadingPage ? "Loading more specialists..." : `Load More Engineers (${Math.min(pageSize, totalProfiles - filteredProfiles.length)} more) →`}
+            {loadingPage ? "Loading more specialists..." : `Load More Engineers (${Math.min(pageSize, resultTotal - filteredProfiles.length)} more) →`}
           </button>
         </div>
       )}
