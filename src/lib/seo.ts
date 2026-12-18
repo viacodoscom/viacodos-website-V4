@@ -131,28 +131,37 @@ export function buildNoIndexMetadata(title: string, description: string): Metada
   };
 }
 
+const BRAND_NAME_VARIANTS = [SITE_SHORT_NAME, "ViaCodos", "viacodos.com"];
+
 export function organizationJsonLd() {
   const url = getSiteUrl();
   return {
     "@context": "https://schema.org",
-    "@type": "Organization",
+    "@type": ["Organization", "ProfessionalService"],
     name: SITE_NAME,
-    alternateName: SITE_SHORT_NAME,
+    alternateName: BRAND_NAME_VARIANTS,
     url,
     logo: resolveAbsoluteUrl(DEFAULT_LOGO_IMAGE),
     email: "info@viacodos.com",
+    telephone: "+94 76 904 7552",
     address: {
       "@type": "PostalAddress",
+      streetAddress: "Ginthota",
       addressLocality: "Galle",
       addressRegion: "Southern Province",
       addressCountry: "LK",
     },
+    sameAs: [
+      "https://www.linkedin.com/company/via-codos",
+      "https://github.com/viacodos",
+    ],
     description:
       "International IT solutions, custom enterprise software, legacy systems engineering, dedicated engineering & management staff augmentation, and the Codos Console SaaS platform.",
     contactPoint: [
       {
         "@type": "ContactPoint",
         contactType: "sales",
+        telephone: "+94 76 904 7552",
         email: "info@viacodos.com",
         availableLanguage: ["English"],
       },
@@ -166,7 +175,7 @@ export function websiteJsonLd() {
     "@context": "https://schema.org",
     "@type": "WebSite",
     name: SITE_NAME,
-    alternateName: SITE_SHORT_NAME,
+    alternateName: BRAND_NAME_VARIANTS,
     url,
     potentialAction: {
       "@type": "SearchAction",
